@@ -470,7 +470,7 @@ async fn cancel_run(
     State(project): State<Arc<Project>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<Json<RunView>, Failure> {
-    let run = project.runs.get(&id)?;
+    let run = project.runs.steerable(&id)?;
     let stopping = run.clone();
     tokio::task::spawn_blocking(move || stopping.cancel()).await??;
     Ok(Json(RunView::of(&run)?))
@@ -485,7 +485,7 @@ async fn check_run(
     State(project): State<Arc<Project>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<Json<RunView>, Failure> {
-    let run = project.runs.get(&id)?;
+    let run = project.runs.steerable(&id)?;
     run.check_again()?;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
@@ -535,7 +535,7 @@ async fn continue_run(
     id: &str,
     start: impl FnOnce(&RunDir) -> Result<()>,
 ) -> Result<Json<RunView>, Failure> {
-    let run = project.runs.get(id)?;
+    let run = project.runs.steerable(id)?;
     // The app would keep running the code from before this turn.
     let preview = project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
     tokio::task::spawn_blocking(move || drop(preview)).await?;
@@ -685,7 +685,9 @@ async fn write_ticket(
     UrlPath(id): UrlPath<String>,
     Json(ticket): Json<Ticket>,
 ) -> Result<Json<View>, Failure> {
-    project.features.write_ticket(&id, ticket)?;
+    // It waits for its turn, which can take long.
+    let (features, feature) = (project.features.clone(), id.clone());
+    tokio::task::spawn_blocking(move || features.write_ticket(&feature, ticket)).await??;
     Ok(Json(project.features.view(&id)?))
 }
 
@@ -746,7 +748,8 @@ async fn accept_ticket(
     UrlPath((id, number)): UrlPath<(String, u32)>,
 ) -> Result<Json<View>, Failure> {
     let (features, feature) = (project.features.clone(), id.clone());
-    drive(tokio::task::spawn_blocking(move || features.accept(&feature, number)).await??);
+    tokio::task::spawn_blocking(move || features.accept(&feature, number)).await??;
+    tokio::spawn(project.features.clone().drive(id.clone()));
     Ok(Json(project.features.view(&id)?))
 }
 

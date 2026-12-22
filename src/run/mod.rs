@@ -50,6 +50,8 @@ use crate::{
 /// The files the agent wrote itself, one per line.
 const WRITTEN: &str = "written.txt";
 const FINDINGS: &str = "findings.json";
+/// What the last checks asked a person, see `RunDir::question`.
+const ASKED: &str = "asked.json";
 const BASE_GRAPH: &str = "base-graph.json";
 /// The version of fastproj that made the base graph.
 const ANALYZER: &str = "analyzer.json";
@@ -189,6 +191,12 @@ pub struct Run {
     pub source: Option<Source>,
     #[serde(default)]
     pub part: Option<PartOf>,
+    /// What its agent still has to be told. Kept until an agent has started with it.
+    #[serde(default)]
+    pub unheard: Vec<String>,
+    /// Whether its work was on the branch of the user when they last looked at it.
+    #[serde(default)]
+    pub is_merged: bool,
     /// What the user told the agent after the design, in their own words.
     #[serde(default)]
     pub messages: Vec<String>,
@@ -214,8 +222,10 @@ pub struct Incoming {
     commit: String,
     /// The name of the branch that the commit is from.
     from: String,
-    /// What the user told the agent in the meantime.
-    message: Option<String>,
+    /// The commit of the run before the merge, from when it begins. As long as this is here, the worktree can be half
+    /// merged.
+    #[serde(default)]
+    start: Option<String>,
 }
 
 const NOTHING_LOST: &str = "nothing of your branch is lost";
@@ -225,6 +235,14 @@ const BUILT: &str = "something was built";
 const QUESTIONS: [&str; 3] = [NOTHING_LOST, NOT_WEAKENED, BUILT];
 
 impl Run {
+    /// Keeps a message for the agent. One that it already has to hear is not added again.
+    fn tell(&mut self, message: &str) {
+        let message = message.trim();
+        if !message.is_empty() && !self.unheard.iter().any(|known| known == message) {
+            self.unheard.push(message.to_owned());
+        }
+    }
+
     /// One ticket of a feature cannot be shown or measured on its own yet.
     pub fn is_ticket(&self) -> bool {
         self.part.as_ref().is_some_and(|part| part.ticket.is_some())
@@ -299,36 +317,58 @@ impl RunDir {
 
     /// The graph of the code from before the run.
     ///
-    /// It is only comparable with a graph from the same version of fastproj, so another version makes it again.
+    /// It is only comparable with a graph from the same version of fastproj, so another version makes it again. So does
+    /// another base.
     fn base_graph(&self, run: &Run) -> Result<Graph> {
-        if self.read::<String>(ANALYZER).ok() != Some(analyzer()?) {
-            self.save_base_graph(&worktree::base_code(run, &self.bases()?)?)?;
+        if self.read::<String>(ANALYZER).ok() != Some(basis(run)?) {
+            self.save_base_graph(run, &worktree::base_code(run, &self.bases()?)?)?;
         }
         self.read(BASE_GRAPH)
+    }
+
+    /// Puts the worktree back when a merge that fastproj began there was cut short. A merge of the user is left alone.
+    fn undo_merge(&self) -> Result<()> {
+        let run = self.run()?;
+        let Some(Incoming { commit, start: Some(start), .. }) = &run.incoming else { return Ok(()) };
+        worktree::undo_merge(&run, start, commit)?;
+        self.update(|run| {
+            if let Some(incoming) = &mut run.incoming {
+                incoming.start = None;
+            }
+        })
     }
 
     /// Merges what is incoming into the worktree. The agent goes on when it has something to settle, and otherwise the
     /// checks run again. When this is cut short, it starts from the beginning.
     fn take_in(&self) -> Result<()> {
+        self.undo_merge()?;
         let run = self.run()?;
-        let Incoming { commit, from, message } = run.incoming.clone().context("nothing is incoming")?;
-        worktree::undo_merge(&run)?;
-        // Everything that can fail comes first, because the run has to stay usable.
-        let run = Run { base: commit.clone(), ..run };
+        let incoming = run.incoming.clone().context("nothing is incoming")?;
+        // Also a merge that the user made here by hand.
+        worktree::commit(&run)?;
+        let start = git(&run.workspace, &["rev-parse", "HEAD"])?;
+        self.update(|run| run.incoming = Some(Incoming { start: Some(start), ..incoming.clone() }))?;
+        let is_done = self.merge(&run, &incoming);
+        // Its agent has to hear about the conflicts, so a run that was stopped does all of this again when it goes on.
+        if !matches!(is_done, Ok(true)) {
+            self.undo_merge()?;
+        }
+        is_done.map(drop)
+    }
+
+    /// Returns whether everything was saved. It is not when the user stopped the run.
+    fn merge(&self, run: &Run, Incoming { commit, from, .. }: &Incoming) -> Result<bool> {
+        let run = Run { base: commit.clone(), ..run.clone() };
         let before = worktree::base_code(&run, &self.bases()?)?;
         let graph = analyze(&before)?.architecture;
         let packages = checks::detect(&before)?;
         // What nobody decided the last time is still open.
         let earlier = self.conflicts()?.into_iter().filter(|conflict| conflict.is_undecided(&run)).collect::<Vec<_>>();
-        let conflicts = worktree::bring_in(&run, &commit)?;
+        let conflicts = worktree::bring_in(&run, commit)?;
         let is_known = |file: &str| conflicts.iter().any(|conflict| conflict.file == file);
         let earlier =
             earlier.into_iter().filter(|conflict| !is_known(&conflict.file)).map(|conflict| conflict.renewed(&run));
         let conflicts: Vec<_> = earlier.chain(conflicts.iter().cloned()).collect();
-        self.write(CONFLICTS, &conflicts)?;
-        self.write(BASE_GRAPH, &graph)?;
-        self.write(ANALYZER, &analyzer()?)?;
-        self.write("packages.json", &packages)?;
         let place = Place {
             root: &run.workspace,
             surroundings: &Surroundings::default(),
@@ -340,24 +380,26 @@ impl RunDir {
         if let Ok(packages) = checks::detect(&run.workspace) {
             checks::set_up_untrusted(&place, &packages);
         }
-        // Its agent has to hear about the conflicts, so a run that was stopped does all of this again when it goes on.
         if self.run()?.state == State::Cancelled {
-            return worktree::undo_merge(&run);
+            return Ok(false);
         }
+        self.write(CONFLICTS, &conflicts)?;
+        self.write(BASE_GRAPH, &graph)?;
+        self.write(ANALYZER, &basis(&run)?)?;
+        self.write("packages.json", &packages)?;
         hooks::forget_checked(self)?;
         self.forget_results()?;
         self.update(|run| {
             run.base = commit.clone();
             run.taken_in = Some(commit.clone());
             run.incoming = None;
+            run.is_merged = false;
             run.checks.clear();
+            if !conflicts.is_empty() {
+                run.tell(&describe_conflicts(&conflicts, commit, from));
+            }
         })?;
-        let conflicts = (!conflicts.is_empty()).then(|| describe_conflicts(&conflicts, &commit, &from));
-        let text = [conflicts, message].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
-        if !text.is_empty() {
-            self.begin(self.next_turn(&text), |state| *state == State::Checking)?;
-        }
-        Ok(())
+        Ok(true)
     }
 
     fn unsettled(&self, run: &Run) -> Result<Unsettled> {
@@ -368,9 +410,9 @@ impl RunDir {
         if self.file(CONFLICTS).exists() { self.read(CONFLICTS) } else { Ok(Vec::new()) }
     }
 
-    fn save_base_graph(&self, code: &Path) -> Result<()> {
+    fn save_base_graph(&self, run: &Run, code: &Path) -> Result<()> {
         self.write(BASE_GRAPH, &analyze(code)?.architecture)?;
-        self.write(ANALYZER, &analyzer()?)
+        self.write(ANALYZER, &basis(run)?)
     }
 
     /// Where the code from before the runs of this repo is.
@@ -422,8 +464,8 @@ fn build() -> Result<&'static (PathBuf, String)> {
     Ok(BUILD.get_or_init(|| (program, format!("{}-{changed}", info.len()))))
 }
 
-fn analyzer() -> Result<String> {
-    Ok(build()?.1.clone())
+fn basis(run: &Run) -> Result<String> {
+    Ok(format!("{} {}", build()?.1, run.base))
 }
 
 /// All runs of one repo.
@@ -507,13 +549,18 @@ impl Runs {
     /// What merging a run into the branch the user is on would do.
     pub fn plan_merge(&self, id: &str) -> Result<MergePlan> {
         let run = self.mergeable(id)?;
-        let undecided = self.get(id)?.unsettled(&run)?.undecided;
-        Ok(MergePlan { undecided, ..local::plan_merge(&self.repo, &run.branch, &run.base)? })
+        let dir = self.get(id)?;
+        let undecided = dir.unsettled(&run)?.undecided;
+        let plan = MergePlan { undecided, ..local::plan_merge(&self.repo, &run.branch, &run.base)? };
+        dir.note_merge(&run, &plan)?;
+        Ok(plan)
     }
 
     pub fn merge(&self, id: &str) -> Result<MergePlan> {
         let run = self.mergeable(id)?;
-        local::merge(&self.repo, &run.branch, &run.base, &run.design.title)
+        let plan = local::merge(&self.repo, &run.branch, &run.base, &run.design.title)?;
+        self.get(id)?.note_merge(&run, &plan)?;
+        Ok(plan)
     }
 
     /// Brings what changed on the user's branch into a run. Its agent settles the conflicts, and the checks run again.
@@ -525,8 +572,19 @@ impl Runs {
         let _driver = Driver::take(&dir.0).context("the last turn is still stopping, try again in a moment")?;
         dir.expect(&commit, &into)?;
         dir.take_in().inspect_err(|_| {
-            let _ = dir.update(|now| (now.state, now.incoming) = (run.state, None));
+            let _ = dir.update(|now| {
+                now.state = run.state;
+                // One that could not be undone yet is still noted, so that it is undone before anything else happens.
+                now.incoming.take_if(|incoming| incoming.start.is_none());
+            });
         })
+    }
+
+    /// A run that the user can steer on its own. Tickets share their agents and are steered through their feature.
+    pub fn steerable(&self, id: &str) -> Result<RunDir> {
+        let run = self.get(id)?;
+        ensure!(!run.run()?.is_ticket(), "this is one ticket of a feature. Steer it on the page of the feature");
+        Ok(run)
     }
 
     /// A run that stands still, with all of its work on its branch.
@@ -541,9 +599,7 @@ impl Runs {
         ensure!(is_waiting(&run.state) && !Driver::is_active(&dir.0), "wait until the run has stopped");
         let is_whole = !matches!(run.source, Some(Source::PullRequest(_) | Source::Local { branch: None }));
         ensure!(is_whole, "this run is a copy of work that lives elsewhere");
-        if run.incoming.is_some() {
-            worktree::undo_merge(&run)?;
-        }
+        dir.undo_merge()?;
         let marked = dir.unsettled(&run)?.marked.join(", ");
         ensure!(marked.is_empty(), "Conflicts are not settled yet in {marked}. Tell the agent to continue.");
         worktree::commit(&run)?;
@@ -612,6 +668,8 @@ impl Runs {
             effort: Effort::default(),
             review_usd: 0.0,
             incoming: None,
+            unheard: Vec::new(),
+            is_merged: false,
             taken_in: None,
             accepted: BTreeSet::new(),
             checks: Vec::new(),
@@ -705,7 +763,7 @@ impl RunDir {
                         continue;
                     }
                     let task = if self.run()?.is_whole() { FINISH } else { BUILD };
-                    self.begin(claude::Start::New(task), |state| *state == State::Queued)?;
+                    self.begin(Some(task), |state| *state == State::Queued)?;
                 }
                 State::Working { process, from } => {
                     // Without a process, the server stopped while it was starting the agent.
@@ -735,6 +793,9 @@ impl RunDir {
                 State::Checking if run.incoming.is_some() => {
                     let dir = self.clone();
                     tokio::task::spawn_blocking(move || dir.take_in()).await??;
+                }
+                State::Checking if !run.unheard.is_empty() => {
+                    self.begin(None, |state| *state == State::Checking)?;
                 }
                 State::Checking => {
                     let dir = self.clone();
@@ -786,7 +847,7 @@ impl RunDir {
         }
         // The tickets have already changed the code of a whole feature.
         let before = if run.is_whole() { worktree::base_code(run, &self.bases()?)? } else { run.workspace.clone() };
-        self.save_base_graph(&before)?;
+        self.save_base_graph(run, &before)?;
         let packages = checks::detect(&before)?;
         for step in checks::set_up(&run.workspace, &checks::detect(&run.workspace)?) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
@@ -798,7 +859,7 @@ impl RunDir {
     fn prepare_untrusted(&self, run: &Run) -> Result<()> {
         let bases = self.bases()?;
         let before = worktree::base_code(run, &bases)?;
-        self.save_base_graph(&before)?;
+        self.save_base_graph(run, &before)?;
         self.write("packages.json", &checks::detect(&before)?)?;
         let place = Place {
             root: &run.workspace,
@@ -856,10 +917,16 @@ impl RunDir {
             })
         };
         // Other tickets can have made the same change first. Then nothing is left of this one, and that is fine.
-        let is_built = !changed.is_empty() || run.is_ticket() && worktree::has_commits(run)?;
+        let is_built = !changed.is_empty() || run.is_ticket() && worktree::made_the_same(run)?;
         let nothing = if is_built { "" } else { "No file was changed, so the feature is not built." };
-        let open = |questions: Vec<String>| {
-            let is_open = |question: &String| !run.accepted.contains(&self.question(run, &changed, question));
+        let mut asked = Vec::new();
+        let mut open = |questions: Vec<String>| {
+            let is_open = |question: &String| {
+                let name = self.question(run, &changed, question);
+                let is_open = !question.is_empty() && !run.accepted.contains(&name);
+                asked.extend(is_open.then_some(name));
+                is_open
+            };
             questions.into_iter().filter(is_open).collect::<Vec<_>>()
         };
         result(BUILT, true, open(vec![nothing.to_owned()]).concat());
@@ -884,6 +951,7 @@ impl RunDir {
         let problems = run.design.problems(&self.base_graph(run)?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
         result(NOT_WEAKENED, false, open(edited).join("\n"));
+        self.write(ASKED, &asked)?;
         // A pull request has no design, and may take things away on purpose. The graph shows them.
         if run.source.is_none() {
             result("code matches the design", true, problems.join("\n"));
@@ -919,17 +987,17 @@ impl RunDir {
         format!("{text} {:x}", content.finish())
     }
 
-    /// A person says that what only a person can judge is right. The checks run again.
+    /// A person says that what only a person can judge is right. `try_again` has to follow.
     pub fn accept(&self) -> Result<()> {
         let run = self.run()?;
         ensure!(run.is_question(), "there is more to fix here than you can accept");
-        let changed = worktree::changed_files(&run)?;
-        let failed = run.checks.iter().filter(|check| check.is_blocking());
-        // The first line of some only says what the others are.
-        let lines = failed.flat_map(|check| check.output.lines());
-        let accepted: Vec<_> = lines.map(|line| self.question(&run, &changed, line)).collect();
-        self.update(|run| run.accepted.extend(accepted))?;
-        self.check_again()
+        ensure!(
+            self.file(ASKED).exists(),
+            "try it again first, because it was checked by an older version of fastproj"
+        );
+        // What the files said when it was asked. A change since then has to be asked about again.
+        let asked: Vec<String> = self.read(ASKED)?;
+        self.update(|run| run.accepted.extend(asked))
     }
 
     /// Runs tests that need the whole app against one that nobody has used yet.
@@ -1130,10 +1198,12 @@ impl RunDir {
     pub fn fix(&self, chosen: &[usize], note: &str) -> Result<()> {
         let findings: Findings = self.read(FINDINGS)?;
         let instruction = findings.instruction(chosen, note)?;
+        // Kept first, so that nothing is marked as sent that the agent never hears.
+        self.update(|run| run.tell(&instruction))?;
         for index in chosen {
             self.mark_finding(*index, Status::Sent)?;
         }
-        self.carry_on(&instruction)?;
+        self.carry_on("")?;
         self.remember(note)
     }
 
@@ -1245,8 +1315,11 @@ impl RunDir {
         if run.state == State::Ready {
             return Ok(());
         }
-        if run.incoming.is_some() || run.is_question() {
+        if run.incoming.is_some() || (run.unheard.is_empty() && run.is_question()) {
             return self.check_again();
+        }
+        if !run.unheard.is_empty() {
+            return self.carry_on("");
         }
         let failed: Vec<_> = run.checks.iter().filter(|check| check.is_blocking()).map(|c| c.name.as_str()).collect();
         if failed.is_empty() {
@@ -1268,7 +1341,7 @@ impl RunDir {
     fn expect(&self, commit: &str, from: &str) -> Result<()> {
         self.locked(|run| {
             ensure!(is_waiting(&run.state), "this run is still in progress");
-            run.incoming = Some(Incoming { commit: commit.to_owned(), from: from.to_owned(), message: None });
+            run.incoming = Some(Incoming { commit: commit.to_owned(), from: from.to_owned(), start: None });
             run.state = State::Checking;
             self.save(run)
         })
@@ -1322,25 +1395,24 @@ impl RunDir {
         if message.is_empty() { Ok(()) } else { self.update(|run| run.messages.push(message.to_owned())) }
     }
 
-    /// Continues the same agent conversation with a new instruction.
+    /// Continues the same agent conversation with a new instruction, and with what it did not hear before.
     fn carry_on(&self, message: &str) -> Result<()> {
         ensure!(!Driver::is_active(&self.0), "the last turn is still stopping, try again in a moment");
-        let run = self.run()?;
-        if run.incoming.is_some() || (!self.has_conversation() && run.source.is_none()) {
-            return self.locked(|run| {
-                ensure!(is_waiting(&run.state), "this run is still in progress");
-                run.state = match &mut run.incoming {
-                    Some(incoming) => {
-                        let earlier = incoming.message.take().map(|text| text + "\n\n").unwrap_or_default();
-                        incoming.message = Some(earlier + message);
-                        State::Checking
-                    }
-                    None => State::Queued,
-                };
-                self.save(run)
-            });
-        }
-        ensure!(self.begin(self.next_turn(message), is_waiting)?, "this run is still in progress");
+        let is_next = self.locked(|run| {
+            ensure!(is_waiting(&run.state), "this run is still in progress");
+            run.tell(message);
+            // The driver starts the agent when these are done.
+            let first = if run.incoming.is_some() {
+                Some(State::Checking)
+            } else {
+                (!self.has_conversation() && run.source.is_none()).then_some(State::Queued)
+            };
+            let is_next = first.is_none();
+            run.state = first.unwrap_or(run.state.clone());
+            self.save(run)?;
+            Ok(is_next)
+        })?;
+        ensure!(!is_next || self.begin(None, is_waiting)?, "this run is still in progress");
         Ok(())
     }
 
@@ -1348,13 +1420,9 @@ impl RunDir {
         fs::metadata(self.file("events.jsonl")).is_ok_and(|info| info.len() > 0)
     }
 
-    /// An agent that never got going has no conversation to continue.
-    fn next_turn<'a>(&self, message: &'a str) -> claude::Start<'a> {
-        if self.has_conversation() { claude::Start::Resume(message) } else { claude::Start::New(message) }
-    }
-
-    /// Starts the agent if the run is in a state that allows it. Returns whether it did.
-    fn begin(&self, start: claude::Start, is_allowed: impl Fn(&State) -> bool) -> Result<bool> {
+    /// Starts the agent with `task` and what it did not hear yet, if the run is in a state that allows it. Returns
+    /// whether it did, or tried to.
+    fn begin(&self, task: Option<&str>, is_allowed: impl Fn(&State) -> bool) -> Result<bool> {
         self.locked(|run| {
             if !is_allowed(&run.state) {
                 return Ok(false);
@@ -1363,18 +1431,44 @@ impl RunDir {
             hooks::forget_checked(self)?;
             // They are about the code from before this turn.
             self.forget_results()?;
-            run.checks.clear();
+            let checks = std::mem::take(&mut run.checks);
             let from = fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len());
             // Saved before the agent exists, so a server that stops here looks for it when it returns.
             run.state = State::Working { process: None, from };
+            run.is_merged = false;
             self.save(run)?;
-            run.state = match claude::start(self, run, start) {
-                Ok(process) => State::Working { process: Some(process), from },
-                Err(error) => State::NeedsYou { reason: format!("{error:#}") },
-            };
+            let mut message =
+                task.into_iter().chain(run.unheard.iter().map(String::as_str)).collect::<Vec<_>>().join("\n\n");
+            if message.is_empty() {
+                message = "Continue where you stopped.".to_owned();
+            }
+            // An agent that never got going has no conversation to continue.
+            let start =
+                if self.has_conversation() { claude::Start::Resume(&message) } else { claude::Start::New(&message) };
+            match claude::start(self, run, start) {
+                Ok(process) => {
+                    run.state = State::Working { process: Some(process), from };
+                    run.unheard.clear();
+                }
+                Err(error) => {
+                    run.state = State::NeedsYou { reason: format!("{error:#}") };
+                    run.checks = checks;
+                }
+            }
             self.save(run)?;
             Ok(true)
         })
+    }
+
+    /// Remembers whether the user has the work, for the list of runs.
+    fn note_merge(&self, run: &Run, plan: &MergePlan) -> Result<()> {
+        let is_merged = matches!(plan.outcome, local::Outcome::Merged);
+        if run.is_merged == is_merged { Ok(()) } else { self.update(|run| run.is_merged = is_merged) }
+    }
+
+    /// Whether something waits for its turn or watches over it.
+    pub fn is_driven(&self) -> bool {
+        Driver::is_active(&self.0)
     }
 
     fn update(&self, change: impl FnOnce(&mut Run)) -> Result<()> {

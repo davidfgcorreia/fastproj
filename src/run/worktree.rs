@@ -1,9 +1,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
+    ffi::OsStr,
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
-    io::Write,
-    os::unix::ffi::OsStringExt,
+    io::{ErrorKind, Write},
+    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
 };
 
@@ -209,55 +210,49 @@ pub struct Unsettled {
 
 /// Merges `commit` into the worktree without saving the result, and returns the conflicts.
 ///
-/// After an error the worktree is as it was before.
+/// After an error it can be half done. `undo_merge` puts the worktree back.
 pub fn bring_in(run: &Run, commit: &str) -> Result<Vec<Conflict>> {
-    let merge = || -> Result<Vec<Conflict>> {
-        let ours = git(&run.workspace, &["rev-parse", "HEAD"])?;
-        let options = ["-c", "rerere.enabled=false", "merge", "--quiet", "--no-ff", "--no-commit", commit];
-        let merged = output(&run.workspace, None, &options)?;
-        // `<mode> <commit> <side>\t<path>`. Side 1 is from before both, 2 is the run, and 3 is the user.
-        let list = output(&run.workspace, None, &["ls-files", "--unmerged", "-z", "--full-name", ":/"])?.stdout;
-        let mut files: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for entry in list.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
-            let Ok(entry) = str::from_utf8(entry) else {
-                let entry = String::from_utf8_lossy(entry);
-                let name = entry.split_once('\t').map_or(&*entry, |(_, name)| name);
-                bail!("{name} has a conflict, and its name is not valid text. Merge it yourself.");
-            };
-            let (about, file) = entry.split_once('\t').context("read the conflicts")?;
-            files.entry(file).or_default().push(about.rsplit(' ').next().unwrap_or_default());
-        }
-        let errors = String::from_utf8_lossy(&merged.stderr);
-        ensure!(merged.status.success() || !files.is_empty(), "git merge: {}", errors.trim());
-        let prefix = git(&run.workspace, &["rev-parse", "--show-prefix"])?;
-        let conflicts = files.into_iter().map(|(file, versions)| {
-            let inside = file.strip_prefix(&prefix);
-            let file = inside.with_context(|| format!("{file} has a conflict, and is outside of this project"))?;
-            // Both sides moved the file away, each to another place. Those places are in the list too.
-            let Some(content) = content_of(&run.workspace.join(file)) else { return Ok(None) };
-            let size = git(&run.workspace, &["check-attr", "conflict-marker-size", "--", file])?;
-            let mark = size.rsplit(' ').next().and_then(|size| size.parse().ok()).unwrap_or(7);
-            let sides = [ours.clone(), commit.to_owned()];
-            let hash = hash(&Some(&content));
-            let conflict = Conflict {
-                file: file.to_owned(),
-                is_marked: false,
-                content: hash,
-                sides,
-                mark,
-                is_of_user: !versions.contains(&"2"),
-            };
-            Ok(Some(Conflict { is_marked: conflict.is_still_marked(run), ..conflict }))
-        });
-        let conflicts = conflicts.filter_map(Result::transpose).collect::<Result<_>>()?;
-        // The agent settles the conflicts in the files. For git they are settled now.
-        git(&run.workspace, &["add", "--all", ":/"])?;
-        Ok(conflicts)
-    };
-    merge().inspect_err(|_| {
-        // Does nothing when git refused before it began.
-        let _ = git(&run.workspace, &["merge", "--abort"]);
-    })
+    let ours = git(&run.workspace, &["rev-parse", "HEAD"])?;
+    let options = ["-c", "rerere.enabled=false", "merge", "--quiet", "--no-ff", "--no-commit", commit];
+    let merged = output(&run.workspace, None, &options)?;
+    // `<mode> <commit> <side>\t<path>`. Side 1 is from before both, 2 is the run, and 3 is the user.
+    let list = output(&run.workspace, None, &["ls-files", "--unmerged", "-z", "--full-name", ":/"])?.stdout;
+    let mut files: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for entry in list.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
+        let Ok(entry) = str::from_utf8(entry) else {
+            let entry = String::from_utf8_lossy(entry);
+            let name = entry.split_once('\t').map_or(&*entry, |(_, name)| name);
+            bail!("{name} has a conflict, and its name is not valid text. Merge it yourself.");
+        };
+        let (about, file) = entry.split_once('\t').context("read the conflicts")?;
+        files.entry(file).or_default().push(about.rsplit(' ').next().unwrap_or_default());
+    }
+    let errors = String::from_utf8_lossy(&merged.stderr);
+    ensure!(merged.status.success() || !files.is_empty(), "git merge: {}", errors.trim());
+    let prefix = git(&run.workspace, &["rev-parse", "--show-prefix"])?;
+    let conflicts = files.into_iter().map(|(file, versions)| {
+        let inside = file.strip_prefix(&prefix);
+        let file = inside.with_context(|| format!("{file} has a conflict, and is outside of this project"))?;
+        // Both sides moved the file away, each to another place. Those places are in the list too.
+        let Some(content) = content_of(&run.workspace.join(file)) else { return Ok(None) };
+        let size = git(&run.workspace, &["check-attr", "conflict-marker-size", "--", file])?;
+        let mark = size.rsplit(' ').next().and_then(|size| size.parse().ok()).unwrap_or(7);
+        let sides = [ours.clone(), commit.to_owned()];
+        let hash = hash(&Some(&content));
+        let conflict = Conflict {
+            file: file.to_owned(),
+            is_marked: false,
+            content: hash,
+            sides,
+            mark,
+            is_of_user: !versions.contains(&"2"),
+        };
+        Ok(Some(Conflict { is_marked: conflict.is_still_marked(run), ..conflict }))
+    });
+    let conflicts = conflicts.filter_map(Result::transpose).collect::<Result<_>>()?;
+    // The agent settles the conflicts in the files. For git they are settled now.
+    git(&run.workspace, &["add", "--all", ":/"])?;
+    Ok(conflicts)
 }
 
 pub fn unsettled(run: &Run, conflicts: &[Conflict]) -> Result<Unsettled> {
@@ -350,6 +345,12 @@ fn hash(content: &Option<&Vec<u8>>) -> u64 {
 
 /// Saves the agent's work on the run's own branch.
 pub fn commit(run: &Run) -> Result<()> {
+    let unmerged = output(&run.workspace, None, &["ls-files", "--unmerged", "-z", ":/"])?.stdout;
+    let folder = run.workspace.display();
+    ensure!(
+        unmerged.is_empty(),
+        "A merge in {folder} is not finished. Settle its conflicts there and stage the files."
+    );
     refuse_nested_repositories(&worktree_of(&run.workspace)?)?;
     git(&run.workspace, &["add", "--all", "."])?;
     let is_merging = git(&run.workspace, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
@@ -375,17 +376,46 @@ pub fn fingerprint(run: &Run) -> Result<String> {
     Ok(format!("{:x}", hash.finish()))
 }
 
-/// Forgets a merge that was cut short. All work of the run was committed before it began.
-pub fn undo_merge(run: &Run) -> Result<()> {
-    if git(&run.workspace, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok() {
-        git(&run.workspace, &["reset", "--quiet", "--hard", "HEAD"])?;
+/// Puts the worktree back to `start`, where a merge of `commit` began. All work of the run was saved before that.
+///
+/// Git only notes that it merges after it has written the files, so nothing it says about a merge that was killed counts.
+pub fn undo_merge(run: &Run, start: &str, commit: &str) -> Result<()> {
+    // Left behind by a git that was killed. No other git works here while this runs.
+    let index_lock = git(&run.workspace, &["rev-parse", "--path-format=absolute", "--git-path", "index.lock"])?;
+    if let Err(error) = fs::remove_file(index_lock) {
+        ensure!(error.kind() == ErrorKind::NotFound, "remove the lock of git: {error}");
+    }
+    git(&run.workspace, &["reset", "--quiet", "--hard", start])?;
+    // New files that git had written but not noted yet. Their names can be any bytes.
+    let options = ["diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", start, commit];
+    let added = output(&run.workspace, None, &options)?;
+    ensure!(added.status.success(), "git diff: {}", String::from_utf8_lossy(&added.stderr).trim());
+    let top = worktree_of(&run.workspace)?.canonicalize()?;
+    for file in added.stdout.split(|byte| *byte == 0).filter(|file| !file.is_empty()) {
+        let file = top.join(OsStr::from_bytes(file));
+        // A folder in the way of a link would lead out of the worktree.
+        let is_inside =
+            file.parent().and_then(|folder| folder.canonicalize().ok()).is_some_and(|it| it.starts_with(&top));
+        if is_inside && fs::symlink_metadata(&file).is_ok_and(|info| !info.is_dir()) {
+            fs::remove_file(&file).with_context(|| format!("remove {}", file.display()))?;
+        }
     }
     Ok(())
 }
 
-/// Whether the run made anything of its own, also when others made the same.
-pub fn has_commits(run: &Run) -> Result<bool> {
-    Ok(git(&run.workspace, &["rev-list", "--count", &format!("{}..HEAD", run.base)])? != "0")
+/// Whether nothing is left of a run because the work it took in had made the same.
+pub fn made_the_same(run: &Run) -> Result<bool> {
+    let commit = |name| git(&run.workspace, &["rev-parse", "--verify", "--quiet", name]);
+    // Until the merge is saved, both sides are still apart.
+    let sides = match commit("MERGE_HEAD") {
+        Ok(theirs) => Some((commit("HEAD")?, theirs)),
+        Err(_) => {
+            commit("HEAD^2").ok().map(|theirs| Ok::<_, anyhow::Error>((commit("HEAD^1")?, theirs))).transpose()?
+        }
+    };
+    let Some((ours, theirs)) = sides else { return Ok(false) };
+    let start = git(&run.workspace, &["merge-base", &ours, &theirs])?;
+    Ok(!git(&run.workspace, &["diff", "--name-only", &start, &ours])?.is_empty())
 }
 
 /// Files the agent added, edited or deleted, relative to the workspace.

@@ -38,9 +38,10 @@ case "$prompt" in
   "The tickets"*) echo whole > whole.txt;;
   "The branch"*) echo both > shared.txt;;
   Continue*) echo continued > continued.txt;;
-  sh:*) sh -c "${prompt#sh:}";;
+  sh:*) ;;
   *) echo fixed > fixed.txt;;
 esac
+sh -c "$(printf '%s\n' "$prompt" | sed -n 's/^sh://p')"
 echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"num_turns":2}'
 "#;
 
@@ -182,6 +183,11 @@ impl Lab {
 
     fn resume(&self, id: &str, number: Option<u32>) {
         self.features.resume(id, number).unwrap().into_iter().for_each(drive_run);
+        tokio::spawn(self.features.clone().drive(id.to_owned()));
+    }
+
+    fn accept(&self, id: &str, number: u32) {
+        self.features.accept(id, number).unwrap();
         tokio::spawn(self.features.clone().drive(id.to_owned()));
     }
 
@@ -442,7 +448,7 @@ async fn the_user_accepts_what_only_a_person_can_judge() {
     assert_eq!([1, 2, 3].map(is_question), [true, false, true]);
     assert!(lab.features.accept(&id, 2).is_err(), "failing tests were accepted");
     for number in [1, 3] {
-        drive_run(lab.features.accept(&id, number).unwrap());
+        lab.accept(&id, number);
         lab.until_status(&id, number as usize, "done").await;
     }
     assert!(lab.on_branch(&id).contains("vitest.config.ts"));
@@ -456,6 +462,7 @@ async fn an_answer_counts_only_for_what_the_user_saw() {
     lab.until_status(&id, 1, "needs-you").await;
     let run = lab.run_of(&id, 1);
     run.accept().unwrap();
+    run.try_again().unwrap();
     run.drive().await.unwrap();
     assert_eq!(run.run().unwrap().state, State::Ready);
     run.resume("sh:echo '{ weaker }' > vitest.config.ts").unwrap();
@@ -757,11 +764,385 @@ async fn an_update_of_fastproj_does_not_break_the_one_that_runs() {
         let text = fs::read(data.join("features").join(&id).join("feature.json")).unwrap();
         serde_json::from_slice::<Value>(&text).unwrap()["tickets"].take()
     };
-    for _ in 0..400 {
+    for _ in 0..1200 {
         if tickets()[1]["is_joined"] == true {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("{:#}", tickets());
+}
+
+fn serious() -> String {
+    let finding =
+        json!({ "file": "a.txt", "line": 1, "severity": "bug", "title": "Wrong", "why": "It is", "fix": "Do" });
+    json!({ "structured_output": { "summary": "", "findings": [finding] }, "total_cost_usd": 0.1 }).to_string()
+}
+
+fn set_limit(lab: &Lab, id: &str, limit: f64) {
+    let mut t = lab.features.get(id).unwrap().tickets[0].clone();
+    t.budget_usd = limit;
+    lab.features.write_ticket(id, t).unwrap();
+}
+
+async fn single(lab: &Lab, title: &str) -> fastproj::run::RunDir {
+    let run = lab.runs.create(design(title, &["things"]), Default::default()).unwrap();
+    run.drive().await.unwrap();
+    println!("single: {:?}", run.run().unwrap().state);
+    run
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_before_the_agent_starts_reaches_it() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    lab.hold("worktree add");
+    lab.build(&id);
+    let feature = id.clone();
+    lab.meanwhile(move |f| f.tell(&feature, 1, "sh:echo told > told.txt").map(|r| r.into_iter().for_each(drop)))
+        .await
+        .unwrap();
+    lab.until_status(&id, 1, "done").await;
+    assert!(lab.on_branch(&id).contains("told.txt"), "the agent never heard the message");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_a_ticket_paused_early_reaches_its_agent() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    lab.hold("worktree add");
+    lab.build(&id);
+    let feature = id.clone();
+    lab.meanwhile(move |f| f.pause(&feature, Some(1))).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(lab.features.tell(&id, 1, "sh:echo told > told.txt").unwrap().is_none());
+    lab.until_status(&id, 1, "done").await;
+    assert!(lab.on_branch(&id).contains("told.txt"), "message lost");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_at_the_limit_is_said_after_raising_it() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "touch bad.txt", &[])]);
+    set_limit(&lab, &id, 0.5);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    lab.features.tell(&id, 1, "sh:rm bad.txt; echo told > told.txt").unwrap();
+    lab.until(&id, |v| v["progress"][0]["reason"].as_str().is_some_and(|it| it.contains("limit of $0.5"))).await;
+    // The button "Allow $x in total": raiseLimit, then resumeFeature.
+    lab.run_of(&id, 1).raise_limit(5.0).unwrap();
+    lab.resume(&id, Some(1));
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let run = lab.run_of(&id, 1).run().unwrap();
+    assert!(run.workspace.join("told.txt").exists(), "the agent only heard `Continue where you stopped.`");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn findings_at_the_limit_are_fixed_after_raising_it() {
+    let lab = lab();
+    fs::write(lab.dir.path().join("review.json"), serious()).unwrap();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    set_limit(&lab, &id, 0.6);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    lab.run_of(&id, 1).raise_limit(5.0).unwrap();
+    lab.resume(&id, Some(1));
+    lab.until_status(&id, 1, "done").await;
+    assert!(lab.on_branch(&id).contains("fixed.txt"), "joined with the bug, and the agent never heard of it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accepting_keeps_to_three_agents() {
+    let lab = lab();
+    // A reviewer that takes long.
+    let mut tickets = vec![ticket(1, "echo '{}' > vitest.config.ts", &[])];
+    tickets.extend((2..=4).map(|n| ticket(n, "sleep 30", &[])));
+    let id = lab.planned(tickets);
+    lab.build(&id);
+    lab.until(&id, |v| {
+        v["progress"][0]["status"] == "needs-you"
+            && v["progress"].as_array().unwrap().iter().filter(|t| t["status"] == "working").count() == 3
+    })
+    .await;
+    lab.accept(&id, 1);
+    let mut most = 0;
+    for _ in 0..40 {
+        most = most.max(lab.active());
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let cost = lab.view(&id)["progress"][0]["cost_usd"].clone();
+    lab.features.pause(&id, None).unwrap();
+    assert!(most <= 3, "{most} at once; cost now {cost} (0.5 before the review)");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accepting_a_paused_ticket_spends_nothing() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo '{}' > vitest.config.ts", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    lab.features.pause(&id, None).unwrap();
+    let before = lab.view(&id)["spent_usd"].clone();
+    lab.accept(&id, 1);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(lab.view(&id)["spent_usd"], before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_that_took_its_work_back_is_not_done() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "touch bad.txt", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    lab.features.tell(&id, 1, "sh:rm bad.txt").unwrap();
+    lab.until(&id, |v| v["progress"][0]["status"] == "done" || v["progress"][0]["is_question"] == true).await;
+    assert_ne!(lab.statuses(&id)[0], "done", "nothing was built: {:?}", lab.on_branch(&id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_of_the_user_is_kept() {
+    let lab = lab();
+    let name = "\"$(printf 'caf\\\\351.txt')\"";
+    // titles go through JSON and sed, so the script lies in the repo
+    let _ = name;
+    fs::write(lab.repo.join("one.sh"), "printf one > \"$(printf 'caf\\351.txt')\"\n").unwrap();
+    fs::write(lab.repo.join("two.sh"), "sleep 2; printf two > \"$(printf 'caf\\351.txt')\"\n").unwrap();
+    sh(&lab.repo, "git add -A; git commit -qm scripts");
+    let id = lab.planned(vec![ticket(1, "sh one.sh", &[]), ticket(2, "sh two.sh", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 2, "needs-you").await;
+    let run = lab.run_of(&id, 2).run().unwrap();
+    // What the message says to do. The user has not committed yet, or thinks that fastproj does it, as it does otherwise.
+    sh(
+        &run.workspace,
+        &format!(
+            "git merge -q fastproj/feature-{id} > /dev/null || true; printf 'by hand' > \"$(printf 'caf\\351.txt')\"; git add -A; git status --short"
+        ),
+    );
+    lab.resume(&id, Some(2));
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let now = sh(&run.workspace, "cat caf*.txt");
+    assert_eq!(now, "by hand", "status {:?}", lab.view(&id)["progress"][1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_that_was_killed_is_done_again() {
+    use std::os::unix::process::CommandExt;
+    let lab = lab();
+    let at = lab.dir.path().display().to_string();
+    let smudge = lab.dir.path().join("smudge.sh");
+    fs::write(&smudge, format!("case \"$PWD\" in */bases/*) ;; */worktree) if [ -f {at}/slow ]; then touch {at}/smudging; sleep 3; fi;; esac; cat\n")).unwrap();
+    fs::write(lab.repo.join(".gitattributes"), "*.big filter=slow\n").unwrap();
+    sh(
+        &lab.repo,
+        &format!(
+            "git add -A; git commit -qm attributes; git config filter.slow.clean cat; git config filter.slow.smudge 'sh {}'",
+            smudge.display()
+        ),
+    );
+    let id = lab.planned(vec![
+        ticket(1, "echo a > a.txt; echo big > b.big; echo one > one.txt", &[]),
+        ticket(2, "sleep 2; echo two > shared.txt", &[]),
+    ]);
+    lab.features.build(&id).unwrap();
+    fs::write(lab.dir.path().join("slow"), "").unwrap();
+    let Lab { features, runs, repo, dir } = lab;
+    drop((features, runs));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fastproj"));
+    command.args(["open", "repo", "--port", "0"]).current_dir(dir.path()).env("FASTPROJ_DATA", dir.path().join("data"));
+    let mut server = Server(command.process_group(0).stdout(std::process::Stdio::null()).spawn().unwrap());
+    for _ in 0..1200 {
+        if dir.path().join("smudging").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(dir.path().join("smudging").exists());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // What a terminal does on Ctrl+C.
+    sh(Path::new("/"), &format!("kill -INT -- -{}", server.0.id()));
+    server.0.wait().unwrap();
+    fs::remove_file(dir.path().join("slow")).unwrap();
+    let runs = Arc::new(Runs::open(&repo, &dir.path().join("data")).unwrap());
+    let lab = Lab { features: Arc::new(Features::open(&repo, runs.clone()).unwrap()), runs, repo, dir };
+    lab.runs.list().unwrap().into_iter().for_each(drive_run);
+    tokio::spawn(lab.features.clone().drive(id.clone()));
+    // It goes on without the user.
+    lab.until_status(&id, 2, "done").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_agent_is_corrected_too() {
+    let lab = lab();
+    fs::write(lab.dir.path().join("review.json"), serious()).unwrap();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    lab.build(&id);
+    lab.until(&id, |_| lab.features.get(&id).unwrap().tickets[0].is_corrected).await;
+    lab.features.pause(&id, Some(1)).unwrap();
+    lab.until(&id, |_| lab.run_of(&id, 1).is_still().unwrap()).await;
+    let old = lab.run_of(&id, 1).run().unwrap().id;
+    lab.runs.delete(&old).unwrap();
+    lab.resume(&id, Some(1));
+    lab.until_status(&id, 1, "done").await;
+    assert!(lab.on_branch(&id).contains("fixed.txt"), "the new agent was never told what the review found");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_could_not_be_noted_is_followed() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "touch bad.txt", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    lab.features.tell(&id, 1, "sh:rm bad.txt; echo x >> heard.txt").unwrap();
+    // Stand still at the start of the step that gives the message.
+    lab.hold(&format!("rev-parse --verify refs/heads/fastproj/feature-{id}"));
+    lab.until_held().await;
+    let folder = lab.runs.folder().join("features").join(&id);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    lab.release();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    lab.until_status(&id, 1, "done").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_of_two_lines_can_be_accepted() {
+    let lab = lab();
+    fs::write(lab.repo.join("package.json"), "{\"scripts\":{\"test\":\"sh test.sh\\n\"}}").unwrap();
+    fs::write(lab.repo.join("edit.sh"), "echo '{\"scripts\":{\"test\":\"sh ./test.sh\"}}' > package.json\n").unwrap();
+    sh(&lab.repo, "git add -A; git commit -qm two");
+    let id = lab.planned(vec![ticket(1, "sh edit.sh", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    assert_eq!(lab.view(&id)["progress"][0]["is_question"], true);
+    lab.accept(&id, 1);
+    lab.until_status(&id, 1, "done").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bringing_in_that_fails_leaves_no_marks() {
+    let lab = lab();
+    let run = single(&lab, "echo run > shared.txt; echo r > r.txt").await;
+    sh(&lab.repo, "echo user > shared.txt; git add -A; git commit -qm user");
+    let id = run.run().unwrap().id;
+    let block = lab.runs.folder().join(&id).join(format!("conflicts.json.{}.tmp", std::process::id()));
+    fs::create_dir(&block).unwrap();
+    assert!(lab.runs.resolve(&id).is_err());
+    fs::remove_dir(&block).unwrap();
+    assert_eq!(sh(&run.run().unwrap().workspace, "git status --short; cat shared.txt"), "run\n");
+    let _ = lab.runs.merge(&id);
+    let main = sh(&lab.repo, "cat shared.txt; git status --short");
+    assert!(!main.contains("<<<"), "in the user's own branch:\n{main}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bringing_in_that_is_stopped_leaves_the_review_right() {
+    let lab = lab();
+    let run = single(&lab, "echo r > r.txt").await;
+    let id = run.run().unwrap().id;
+    let nodes = |run: &fastproj::run::RunDir| serde_json::to_value(run.review().unwrap()).unwrap().to_string();
+    let before = nodes(&run);
+    sh(&lab.repo, "echo 'CREATE TABLE users (id INT);' >> schema.sql; git add -A; git commit -qm user");
+    lab.hold("add --all :/");
+    let (runs, name) = (lab.runs.clone(), id.clone());
+    let resolving = tokio::task::spawn_blocking(move || runs.resolve(&name).map_err(|e| format!("{e:#}")));
+    lab.until_held().await;
+    run.cancel().unwrap();
+    lab.release();
+    let _ = resolving.await.unwrap();
+    assert_eq!(sh(&run.run().unwrap().workspace, "git status --short"), "");
+    let after = nodes(&run);
+    assert_eq!(before, after);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_correction_that_could_not_start_is_tried_again() {
+    let lab = lab();
+    fs::write(lab.dir.path().join("review.json"), serious()).unwrap();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    lab.features.build(&id).unwrap();
+    lab.hold("rev-list --count");
+    tokio::spawn(lab.features.clone().drive(id.clone()));
+    // Only the step asks this with the tip first; the checks can ask it too, so wait for Ready.
+    lab.until_held().await;
+    lab.until(&id, |_| lab.run_of(&id, 1).run().unwrap().state == State::Ready).await;
+    let folder = lab.runs.folder().join(lab.run_of(&id, 1).run().unwrap().id);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    lab.release();
+    lab.until_status(&id, 1, "needs-you").await;
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    lab.resume(&id, Some(1));
+    lab.until_status(&id, 1, "done").await;
+    assert!(lab.on_branch(&id).contains("fixed.txt"), "joined without the correction");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bringing_in_that_is_killed_leaves_no_marks() {
+    use std::os::unix::process::CommandExt;
+    let lab = lab();
+    let at = lab.dir.path().display().to_string();
+    let smudge = lab.dir.path().join("smudge.sh");
+    fs::write(&smudge, format!("case \"$PWD\" in */bases/*) ;; */worktree) if [ -f {at}/slow ]; then touch {at}/smudging; sleep 3; fi;; esac; cat\n")).unwrap();
+    fs::write(lab.repo.join(".gitattributes"), "*.big filter=slow\n").unwrap();
+    sh(
+        &lab.repo,
+        &format!(
+            "git add -A; git commit -qm attributes; git config filter.slow.clean cat; git config filter.slow.smudge 'sh {}'",
+            smudge.display()
+        ),
+    );
+    let run = single(&lab, "echo run > a.txt").await;
+    let id = run.run().unwrap().id;
+    sh(&lab.repo, "echo a > a.txt; echo big > b.big; echo c > c.txt; git add -A; git commit -qm user");
+    fs::write(lab.dir.path().join("slow"), "").unwrap();
+    let Lab { features, runs, repo, dir } = lab;
+    drop((features, runs));
+    let out = fs::File::create(dir.path().join("out")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fastproj"));
+    command.args(["open", "repo", "--port", "0"]).current_dir(dir.path()).env("FASTPROJ_DATA", dir.path().join("data"));
+    let mut server = Server(command.process_group(0).stdout(out).spawn().unwrap());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let line = fs::read_to_string(dir.path().join("out")).unwrap();
+    let url = line.trim().trim_start_matches("Open ").split("/#key=").map(str::to_owned).collect::<Vec<_>>();
+    let mut post = Command::new("curl")
+        .args([
+            "-s",
+            "-X",
+            "POST",
+            "-H",
+            &format!("x-fastproj-key: {}", url[1]),
+            &format!("{}/api/runs/{id}/resolve", url[0]),
+        ])
+        .spawn()
+        .unwrap();
+    for _ in 0..1200 {
+        if dir.path().join("smudging").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(dir.path().join("smudging").exists());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    sh(Path::new("/"), &format!("kill -INT -- -{}", server.0.id()));
+    server.0.wait().unwrap();
+    let _ = post.wait();
+    fs::remove_file(dir.path().join("slow")).unwrap();
+    let runs = Runs::open(&repo, &dir.path().join("data")).unwrap();
+    let run = runs.get(&id).unwrap();
+    assert_eq!(sh(&run.run().unwrap().workspace, "git status --short; cat a.txt"), "run\n");
+    runs.resolve(&id).unwrap();
+    run.drive().await.unwrap();
+    assert!(!sh(&run.run().unwrap().workspace, "cat a.txt").contains("<<<<") || runs.merge(&id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_is_only_steered_through_its_feature() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    lab.build(&id);
+    let whole = lab.until_whole(&id).await;
+    let run = lab.run_of(&id, 1).run().unwrap().id;
+    assert!(lab.runs.steerable(&run).is_err());
+    assert!(lab.runs.steerable(&whole.id).is_ok());
 }

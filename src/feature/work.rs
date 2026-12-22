@@ -146,6 +146,7 @@ impl Features {
 
         // Finished work keeps the place of its agent until it is joined, because that can need the agent again.
         let mut busy = 0;
+        let mut going = Vec::new();
         let mut ready = Vec::new();
         let mut waiting = Vec::new();
         // Another ticket that already took in the newest work goes first.
@@ -155,6 +156,10 @@ impl Features {
             let run = dir.run()?;
             if is_active(&run.state) || !dir.is_still()? {
                 busy += 1;
+                // It was started, but that could not be noted.
+                if !dir.is_driven() {
+                    going.push(dir.clone());
+                }
                 is_joining |= run.incoming.is_some() || run.taken_in.as_ref() == Some(&tip);
             } else if ticket.is_paused {
             } else if let Some(next) = &ticket.next {
@@ -165,7 +170,6 @@ impl Features {
         }
         ready.sort_by_key(|(_, _, run)| run.base != tip);
 
-        let mut going = Vec::new();
         for (ticket, dir, run) in ready {
             let is_free = busy < AGENTS;
             busy += 1;
@@ -175,13 +179,20 @@ impl Features {
                 if is_part_of(self.runs.repo(), &commit, &tip)? {
                     return Ok(Next::Joined);
                 }
+                if !run.unheard.is_empty() {
+                    if !is_free {
+                        return Ok(Next::Wait);
+                    }
+                    dir.go_on("")?;
+                    return Ok(Next::Goes);
+                }
                 let serious = dir.serious_findings();
                 if !ticket.is_corrected && !serious.is_empty() {
                     if !is_free {
                         return Ok(Next::Wait);
                     }
-                    self.change(id, ticket.number, |ticket| ticket.is_corrected = true)?;
                     dir.fix(&serious, "")?;
+                    self.change(id, ticket.number, |ticket| ticket.is_corrected = true)?;
                     return Ok(Next::Goes);
                 }
                 if run.base == tip {
@@ -215,7 +226,10 @@ impl Features {
             }
             let start = if next.is_empty() { dir.try_again() } else { dir.resume(next) };
             self.change(id, number, |ticket| {
-                ticket.next = None;
+                // What could not be said is said when the user tries again.
+                if start.is_ok() {
+                    ticket.next = None;
+                }
                 ticket.problem = start.as_ref().err().map(|error| format!("{error:#}"));
             })?;
             if start.is_ok() {
@@ -364,7 +378,7 @@ impl Features {
             for ticket in feature.tickets.iter_mut().filter(is_meant) {
                 let run = ticket.run.as_ref().and_then(|run| self.runs.get(run).and_then(|run| run.run()).ok());
                 match run {
-                    None => ticket.run = None,
+                    None => (ticket.run, ticket.is_corrected) = (None, false),
                     // Work that is finished only has to be joined. All together, only what was stopped goes on.
                     Some(run) if run.state != State::Ready && (number.is_some() || run.state == State::Cancelled) => {
                         ticket.next.get_or_insert_default();
@@ -427,14 +441,19 @@ impl Features {
         Ok(working)
     }
 
-    /// The user says that a ticket is right as it is. Returns its run, which is checked again.
-    pub fn accept(&self, id: &str, number: u32) -> Result<RunDir> {
+    /// The user says that a ticket is right as it is. It is checked again when it may go on, in `drive`.
+    pub fn accept(&self, id: &str, number: u32) -> Result<()> {
         let turn = self.turn(id);
         let _turn = lock(&turn);
         let feature = self.get(id)?;
-        let run = self.runs.get(feature.ticket(number)?.run.as_ref().context("nobody works on this ticket yet")?)?;
+        let ticket = feature.ticket(number)?;
+        ensure!(!ticket.is_joined, "this ticket is done");
+        let run = self.runs.get(ticket.run.as_ref().context("nobody works on this ticket yet")?)?;
+        ensure!(run.is_still()?, "wait until its agent has stopped");
         run.accept()?;
-        Ok(run)
+        self.change(id, number, |ticket| {
+            ticket.next.get_or_insert_default();
+        })
     }
 
     /// Removes the runs and the branch of a feature.
