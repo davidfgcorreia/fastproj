@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -110,12 +110,7 @@ pub fn publish(
         }
     };
     if order.with_findings && open(findings).next().is_some() {
-        let number = request.url.rsplit('/').next().unwrap_or_default();
-        ensure!(number.parse::<u64>().is_ok(), "gh answered with {} instead of an address", request.url);
-        let comments: Vec<_> = open(findings).map(comment).collect();
-        let review = json!({ "event": "COMMENT", "body": "", "comments": comments });
-        let path = format!("repos/{}/pulls/{number}/reviews", plan.repo);
-        let sent = gh(repo, &["api", "--method", "POST", &path, "--input", "-"], Some(&review.to_string()));
+        let sent = findings.map_or(Ok(()), |findings| comment_on(repo, &request.url, findings));
         sent.with_context(|| format!("{} is there, but without the findings", request.url))?;
     }
     Ok(request)
@@ -171,4 +166,67 @@ fn body(run: &Run, findings: Option<&Findings>, recording: Option<&Recording>) -
         text += &format!("- {}: {word}\n", check.name);
     }
     text
+}
+
+/// An open pull request of the repo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenRequest {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub is_draft: bool,
+    pub base_ref_name: String,
+    pub author: Author,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Author {
+    pub login: String,
+}
+
+const FIELDS: &str = "number,title,body,url,isDraft,baseRefName,author";
+
+pub fn list(repo: &Path) -> Result<Vec<OpenRequest>> {
+    Ok(serde_json::from_str(&gh(repo, &["pr", "list", "--limit", "50", "--json", FIELDS], None)?)?)
+}
+
+/// A pull request whose commits are now in the local repository.
+pub struct Fetched {
+    pub request: OpenRequest,
+    pub head: String,
+    /// Where it left the branch it wants to go into.
+    pub base: String,
+}
+
+pub fn fetch(repo: &Path, number: u64) -> Result<Fetched> {
+    let request: OpenRequest =
+        serde_json::from_str(&gh(repo, &["pr", "view", &number.to_string(), "--json", FIELDS], None)?)?;
+    let remote = remote(repo)?;
+    let fetch = |what: &str| -> Result<String> {
+        git(repo, &["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", &remote, what])?;
+        git(repo, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
+    };
+    let target = fetch(&format!("refs/heads/{}", request.base_ref_name))?;
+    let head = fetch(&format!("refs/pull/{number}/head"))?;
+    let base =
+        git(repo, &["merge-base", &target, &head]).context("the pull request shares no history with its target")?;
+    Ok(Fetched { request, head, base })
+}
+
+/// Adds the open findings to a pull request as one review.
+pub fn comment_on(repo: &Path, url: &str, findings: &Findings) -> Result<()> {
+    let mut parts = url.trim_end_matches('/').rsplit('/');
+    let (Some(number), Some("pull"), Some(name), Some(owner)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        bail!("{url} is not the address of a pull request");
+    };
+    ensure!(number.parse::<u64>().is_ok(), "{url} is not the address of a pull request");
+    let comments: Vec<_> = open(Some(findings)).map(comment).collect();
+    ensure!(!comments.is_empty(), "there are no open findings");
+    let review = json!({ "event": "COMMENT", "body": "", "comments": comments });
+    let path = format!("repos/{owner}/{name}/pulls/{number}/reviews");
+    gh(repo, &["api", "--method", "POST", &path, "--input", "-"], Some(&review.to_string())).map(drop)
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { type Analysis, fetchAnalysis } from "./api";
+import { type Analysis, fetchAnalysis, type Run } from "./api";
 import { DesignView } from "./DesignView";
+import { PullRequests } from "./PullRequests";
 import { RepoView } from "./RepoView";
 import { go, useRoute } from "./route";
 import { RunList } from "./RunList";
@@ -22,6 +23,7 @@ export function App() {
   if (error) return <main className="message"><h1>Could not read the repo</h1><pre>{error}</pre></main>;
   if (!analysis) return <main className="message"><p>Reading the code…</p></main>;
   const run = route.type === "run" ? runs?.find((run) => run.id === route.id) : undefined;
+  const started = (run: Run) => { replace(run); go({ type: "run", id: run.id }); };
   return (
     <>
       <header>
@@ -32,6 +34,7 @@ export function App() {
           </button>
         ))}
           <button aria-pressed={route.type === "design"} onClick={() => go({ type: "design" })}>Design a feature</button>
+          <button aria-pressed={route.type === "pulls"} onClick={() => go({ type: "pulls" })}>Pull requests</button>
         </nav>
         <RunList runs={runs} selected={run?.id} />
         {runsError && <span role="alert" title={runsError}>Could not read the runs</span>}
@@ -42,9 +45,10 @@ export function App() {
       {route.type === "design" && (
         <DesignView
           repo={analysis.repo} graph={analysis.architecture}
-          onStarted={(run) => { replace(run); go({ type: "run", id: run.id }); }}
+          onStarted={started}
         />
       )}
+      {route.type === "pulls" && <PullRequests onStarted={started} />}
       {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} />}
       {route.type === "run" && !run && (
         <main className="message"><p>{runs ? "There is no run at this address." : "Reading the runs…"}</p></main>

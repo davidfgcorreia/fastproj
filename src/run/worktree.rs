@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::Run;
 use crate::{
-    checks::{Package, is_check_setting, is_test, manifest_settings, package_settings, set_up},
+    checks::{detect, is_check_setting, is_test, manifest_settings, package_settings, set_up},
     demo,
     git::{git, refuse_nested_repositories, worktree_of},
 };
@@ -21,8 +21,9 @@ pub struct Worktree {
     pub base: String,
 }
 
-pub fn create(repo: &Path, target: &Path, branch: &str) -> Result<Worktree> {
-    let base = git(repo, &["rev-parse", "--verify", "HEAD"]).context("the repo needs at least one commit")?;
+/// Makes a worktree for a new branch that starts at `commit`.
+pub fn create(repo: &Path, target: &Path, branch: &str, commit: &str) -> Result<Worktree> {
+    let base = git(repo, &["rev-parse", "--verify", commit]).context("the repo needs at least one commit")?;
     let subfolder = git(repo, &["rev-parse", "--show-prefix"])?;
     let path = target.to_str().context("the data folder path is not valid text")?;
     git(repo, &["worktree", "add", "--quiet", "-b", branch, path, &base])?;
@@ -90,7 +91,7 @@ fn ignore_entry(run: &Run, file: &str) -> Result<String> {
 }
 
 /// The repo as it was before the run, with its dependencies installed. All runs from one commit share it.
-pub fn base(run: &Run, folder: &Path, packages: &[Package]) -> Result<PathBuf> {
+pub fn base(run: &Run, folder: &Path) -> Result<PathBuf> {
     let (folder, ready) = (folder.join(&run.base), folder.join(format!("{}.ready", run.base)));
     fs::create_dir_all(&folder)?;
     let lock = File::create(folder.join("lock"))?;
@@ -102,7 +103,7 @@ pub fn base(run: &Run, folder: &Path, packages: &[Package]) -> Result<PathBuf> {
         let path = worktree.to_str().context("the data folder path is not valid text")?;
         let _ = git(&run.workspace, &["worktree", "remove", "--force", path]);
         git(&run.workspace, &["worktree", "add", "--quiet", "--force", "--detach", path, &run.base])?;
-        for step in set_up(&workspace, packages) {
+        for step in set_up(&workspace, &detect(&workspace)?) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
         }
         File::create(ready)?;

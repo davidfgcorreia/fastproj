@@ -51,6 +51,8 @@ export type Run = {
     cost_usd: number; turns: number; model_seconds: number; sent_back: number; models: string[];
     input_tokens: number; cached_tokens: number; output_tokens: number;
   };
+  /** The pull request this is about. Null when an agent builds a design. */
+  source: OpenRequest | null;
   progress: Step[];
   checks: CheckResult[];
 };
@@ -143,6 +145,10 @@ export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
 export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
 export const fetchPlan = (id: string) => request<Plan>(`/api/runs/${id}/pull-request`);
 export const publish = (id: string, order: Order) => post<PullRequest>(`/api/runs/${id}/pull-request`, order);
+export type OpenRequest = { number: number; title: string; url: string; isDraft: boolean; author: { login: string } };
+export const fetchPullRequests = () => request<OpenRequest[]>("/api/pull-requests");
+export const takeIn = (number: number) => post<Run>(`/api/pull-requests/${number}`, {});
+export const commentOnSource = (id: string) => post<null>(`/api/runs/${id}/comment`);
 export const fixFindings = (id: string, findings: number[], note: string) => post<Run>(`/api/runs/${id}/fix`, { findings, note });
 export const markFinding = (id: string, index: number, status: Finding["status"]) =>
   post<Results>(`/api/runs/${id}/findings/${index}`, { status });

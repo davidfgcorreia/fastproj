@@ -51,7 +51,7 @@ pub struct Process {
 }
 
 pub enum Start<'a> {
-    New,
+    New(&'a str),
     Resume(&'a str),
 }
 
@@ -77,7 +77,7 @@ pub fn start(dir: &RunDir, run: &Run, start: Start) -> Result<Process> {
         command.args(["--model", model]);
     }
     match start {
-        Start::New => command.args(["--session-id", &run.session, "Build the feature described in your brief."]),
+        Start::New(message) => command.args(["--session-id", &run.session, message]),
         Start::Resume(message) => command.args(["--resume", &run.session, message]),
     };
     command

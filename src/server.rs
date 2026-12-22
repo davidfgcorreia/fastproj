@@ -25,7 +25,7 @@ use crate::{
     analyze::{Analysis, analyze},
     design::Design,
     findings::Status,
-    github::{Order, Plan, PullRequest},
+    github::{OpenRequest, Order, Plan, PullRequest},
     preview::Preview,
     progress::Step,
     review::Review,
@@ -102,6 +102,9 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
         .route("/api/runs/{id}/pull-request", get(pull_request_plan).post(publish))
+        .route("/api/pull-requests", get(pull_requests))
+        .route("/api/pull-requests/{number}", post(take_in))
+        .route("/api/runs/{id}/comment", post(comment))
         .route("/api/runs/{id}/fix", post(fix_findings))
         .route("/api/runs/{id}/findings/{index}", post(mark_finding))
         .route("/api/runs/{id}/check", post(check_run))
@@ -328,6 +331,25 @@ async fn continue_run(
     start(&run)?;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
+}
+
+async fn pull_requests(State(project): State<Arc<Project>>) -> Result<Json<Vec<OpenRequest>>, Failure> {
+    Ok(Json(tokio::task::spawn_blocking(move || project.runs.pull_requests()).await??))
+}
+
+async fn take_in(
+    State(project): State<Arc<Project>>,
+    UrlPath(number): UrlPath<u64>,
+    Json(options): Json<Options>,
+) -> Result<Json<RunView>, Failure> {
+    let run = tokio::task::spawn_blocking(move || project.runs.take_in(number, options)).await??;
+    drive(run.clone());
+    Ok(Json(RunView::of(&run)?))
+}
+
+async fn comment(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<()>, Failure> {
+    let run = project.runs.get(&id)?;
+    Ok(Json(tokio::task::spawn_blocking(move || run.comment()).await??))
 }
 
 async fn pull_request_plan(

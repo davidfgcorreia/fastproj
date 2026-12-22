@@ -43,6 +43,7 @@ const GH: &str = r#"#!/bin/sh
 { echo "gh $*"; cat; echo; } >> ../github.log
 case "$1 $2" in
   "repo view") echo '{"nameWithOwner":"me/shop","isPrivate":true,"defaultBranchRef":{"name":"main"}}';;
+  "pr view") echo '{"number":7,"title":"Break it","body":"Text","url":"https://github.com/me/shop/pull/7","isDraft":false,"baseRefName":"main","author":{"login":"ann"}}';;
   "pr create") echo https://github.com/me/shop/pull/7;;
 esac
 "#;
@@ -618,4 +619,25 @@ async fn a_run_becomes_a_pull_request_only_when_told_to() {
     let log = fs::read_to_string(lab.repo.join("../github.log")).unwrap();
     assert_eq!(log.matches("gh pr create").count(), 1, "the second time updates the first pull request");
     assert!(log.contains("--draft") && log.contains(r#""path":"made.txt""#), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_is_checked_without_an_agent() {
+    let lab = lab("never used");
+    sh(
+        &lab.repo,
+        "git init -q --bare ../github.git; git remote add origin ../github.git; git push -q origin HEAD:main
+         git checkout -qb theirs; git rm -q ok.txt; echo new > new.txt; git add -A; git commit -qm theirs
+         git push -q origin HEAD:refs/pull/7/head; git checkout -q -; git branch -qD theirs
+         echo later > later.txt; git add -A; git commit -qm later; git push -q origin HEAD:main",
+    );
+    let options = Options { model: None, budget_usd: 1.0, team: false, review: false };
+    let run = lab.runs.take_in(7, options).unwrap();
+    run.drive().await.unwrap();
+    let state = run.run().unwrap();
+    let test = check(&state, "npm run test");
+    assert!(test.is_blocking() && !test.failed_before);
+    let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
+    assert_eq!(files, ["new.txt", "ok.txt"], "only the changes of the pull request");
+    assert_eq!(state.effort.turns, 0, "no agent ran");
 }

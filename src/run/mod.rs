@@ -34,7 +34,7 @@ use crate::{
     findings::{self, Findings, Status, Subject},
     git::IGNORED,
     git::git,
-    github::{self, Order, Plan, PullRequest},
+    github::{self, Fetched, OpenRequest, Order, Plan, PullRequest},
     graph::Graph,
     preview::Preview,
     progress::{Progress, Step},
@@ -50,6 +50,7 @@ const FINDINGS: &str = "findings.json";
 /// What the review of an earlier turn said.
 const EARLIER_FINDINGS: &str = "earlier-findings.json";
 const PULL_REQUEST: &str = "pull-request.json";
+const BUILD: &str = "Build the feature described in your brief.";
 const PROGRESS: &str = "progress.json";
 const REPORT: &str = "report.json";
 const RECORDING: &str = "recording.json";
@@ -113,6 +114,9 @@ pub struct Run {
     pub branch: String,
     pub base: String,
     pub session: String,
+    /// The pull request this is about. `None` when an agent builds a design.
+    #[serde(default)]
+    pub source: Option<OpenRequest>,
     #[serde(default)]
     pub effort: Effort,
     pub checks: Vec<CheckResult>,
@@ -228,6 +232,21 @@ impl Runs {
     }
 
     pub fn create(&self, design: Design, options: Options) -> Result<RunDir> {
+        self.add(design, options, None)
+    }
+
+    pub fn pull_requests(&self) -> Result<Vec<OpenRequest>> {
+        github::list(&self.repo)
+    }
+
+    /// Takes a pull request in, to check and review it like the work of an agent.
+    pub fn take_in(&self, number: u64, options: Options) -> Result<RunDir> {
+        let fetched = github::fetch(&self.repo, number)?;
+        let OpenRequest { title, body, .. } = fetched.request.clone();
+        self.add(Design { title, goal: body, blocks: Vec::new(), links: Vec::new() }, options, Some(fetched))
+    }
+
+    fn add(&self, design: Design, options: Options, fetched: Option<Fetched>) -> Result<RunDir> {
         ensure!(options.budget_usd > 0.0, "the spending limit must be above zero");
         let created_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
         let id = format!("{}-{created_at}", slug(&design.title));
@@ -235,7 +254,8 @@ impl Runs {
         fs::create_dir(&dir.0)?;
         let branch = format!("fastproj/{id}");
         fs::write(dir.file(IGNORED), format!("{}\n{}/\n", worktree::ignored_everywhere(&self.repo), demo::FOLDER))?;
-        let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch)?;
+        let commit = fetched.as_ref().map_or("HEAD", |fetched| &fetched.head);
+        let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch, commit)?;
         dir.save(&Run {
             id,
             design,
@@ -244,7 +264,8 @@ impl Runs {
             created_at,
             workspace: worktree.workspace,
             branch,
-            base: worktree.base,
+            base: fetched.as_ref().map_or(worktree.base, |fetched| fetched.base.clone()),
+            source: fetched.map(|fetched| fetched.request),
             session: uuid::Uuid::new_v4().to_string(),
             effort: Effort::default(),
             checks: Vec::new(),
@@ -304,8 +325,17 @@ impl RunDir {
             match run.state {
                 State::Queued => {
                     let dir = self.clone();
+                    let is_taken_in = run.source.is_some();
                     tokio::task::spawn_blocking(move || dir.prepare(&run)).await??;
-                    self.begin(claude::Start::New, |state| *state == State::Queued)?;
+                    if is_taken_in {
+                        self.update(|run| {
+                            if run.state == State::Queued {
+                                run.state = State::Checking;
+                            }
+                        })?;
+                        continue;
+                    }
+                    self.begin(claude::Start::New(BUILD), |state| *state == State::Queued)?;
                 }
                 State::Working { process, from } => {
                     // Without a process, the server stopped while it was starting the agent.
@@ -371,12 +401,33 @@ impl RunDir {
     }
 
     fn prepare(&self, run: &Run) -> Result<()> {
+        if run.source.is_some() {
+            return self.prepare_untrusted(run);
+        }
         self.write("base-graph.json", &analyze(&run.workspace)?.architecture)?;
         let packages = checks::detect(&run.workspace)?;
         for step in checks::set_up(&run.workspace, &packages) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
         }
         self.write("packages.json", &packages)
+    }
+
+    /// The code is already changed, so what it was before comes from a checkout of its own.
+    fn prepare_untrusted(&self, run: &Run) -> Result<()> {
+        let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
+        let before = worktree::base(run, &bases)?;
+        self.write("base-graph.json", &analyze(&before)?.architecture)?;
+        self.write("packages.json", &checks::detect(&before)?)?;
+        let place = Place {
+            root: &run.workspace,
+            surroundings: &Surroundings::default(),
+            is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
+            progress: &Progress::new(self.file(PROGRESS)),
+        };
+        for step in checks::set_up_untrusted(&place, &checks::detect(&run.workspace)?) {
+            ensure!(step.passed, "{} failed: {}", step.name, step.output);
+        }
+        Ok(())
     }
 
     /// Runs every finish check and compares the code with the design.
@@ -430,7 +481,10 @@ impl RunDir {
         let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
         result("nothing weakened the checks", false, edited.join("\n"));
-        result("code matches the design", true, problems.join("\n"));
+        // A pull request has no design, and may take things away on purpose. The graph shows them.
+        if run.source.is_none() {
+            result("code matches the design", true, problems.join("\n"));
+        }
         // An app that does not build has nothing to show yet.
         let is_broken = results.iter().any(|result| result.is_blocking() && result.is_for_agent);
         if !is_broken && hooks::needs_demo(run)? {
@@ -486,7 +540,7 @@ impl RunDir {
         let mut new_app = App::enter(&new.url, demo.as_ref())?;
         let old = || -> Result<(Preview, App)> {
             let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
-            let workspace = worktree::base(run, &bases, &self.read::<Vec<Package>>("packages.json")?)?;
+            let workspace = worktree::base(run, &bases)?;
             let preview = self.fresh_app(&workspace, run, "old-app")?;
             let app = App::enter(&preview.url, demo.as_ref())?;
             Ok((preview, app))
@@ -538,6 +592,14 @@ impl RunDir {
         let request = github::publish(&repo, &run, &plan, order, results.findings.as_ref(), results.pull_request)?;
         self.write(PULL_REQUEST, &request)?;
         Ok(request)
+    }
+
+    /// Adds the open findings to the pull request this run is about.
+    pub fn comment(&self) -> Result<()> {
+        let run = self.run()?;
+        let source = run.source.as_ref().context("this run is not about a pull request")?;
+        let findings = self.report()?.findings.context("there is no review yet")?;
+        github::comment_on(&self.repo_of(&run)?, &source.url, &findings)
     }
 
     /// The user's own repository, whose settings say where to push.
@@ -610,7 +672,7 @@ impl RunDir {
         if let Ok(known) = answer.read(&file) {
             return Ok(known);
         }
-        let workspace = worktree::base(run, &bases, &self.read::<Vec<Package>>("packages.json")?)?;
+        let workspace = worktree::base(run, &bases)?;
         // The work of the agent can have changed what is in the containers, so the old code gets its own.
         let config = Config::read_at(&workspace, &run.base)?;
         let surroundings = Surroundings::start(&config)?;
@@ -666,6 +728,11 @@ impl RunDir {
         ensure!(!Driver::is_active(&self.0), "the last turn is still stopping, try again in a moment");
         // An agent that never got going has no conversation to continue.
         if fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len()) == 0 {
+            if self.run()?.source.is_some() {
+                let is_started = self.begin(claude::Start::New(message), is_waiting)?;
+                ensure!(is_started, "this run is still in progress");
+                return Ok(());
+            }
             return self.locked(|run| {
                 ensure!(is_waiting(&run.state), "this run is still in progress");
                 run.state = State::Queued;

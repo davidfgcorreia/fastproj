@@ -272,12 +272,17 @@ impl Package {
 
     /// Runs a command on code an agent may have written.
     pub fn run(&self, place: &Place, command: &[String]) -> Outcome {
+        self.run_for(Purpose::Check, place, command)
+    }
+
+    fn run_for(&self, purpose: Purpose, place: &Place, command: &[String]) -> Outcome {
+        let is_offline = if purpose == Purpose::Check { "true" } else { "false" };
         let sandbox = Sandbox {
-            purpose: Purpose::Check,
+            purpose,
             workspace: place.root,
             directory: Path::new(&self.dir),
             shared: place.surroundings.shared().collect(),
-            variables: [("NO_COLOR", "1"), ("CI", "1"), ("CARGO_NET_OFFLINE", "true")]
+            variables: [("NO_COLOR", "1"), ("CI", "1"), ("CARGO_NET_OFFLINE", is_offline)]
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .into_iter()
                 .chain(place.surroundings.variables.clone())
@@ -398,6 +403,14 @@ pub fn set_up(root: &Path, packages: &[Package]) -> Vec<CheckResult> {
     .into_iter()
     .map(|outcome| outcome.result)
     .collect()
+}
+
+/// Installs the dependencies of code that somebody else wrote, which can run their scripts.
+pub fn set_up_untrusted(place: &Place, packages: &[Package]) -> Vec<CheckResult> {
+    let set_up = |package: &Package| {
+        package.setup.iter().map(|command| package.run_for(Purpose::AddDependency, place, command)).collect()
+    };
+    for_each_package(packages, set_up).into_iter().map(|outcome| outcome.result).collect()
 }
 
 pub fn after_edit(root: &Path, packages: &[Package], file: &str) -> Vec<CheckResult> {

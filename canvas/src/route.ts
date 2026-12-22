@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 
-export type Route = { type: "repo"; view: "architecture" | "modules" } | { type: "design" } | { type: "run"; id: string };
+export type Route = { type: "repo"; view: "architecture" | "modules" } | { type: "design" } | { type: "pulls" } | { type: "run"; id: string };
 
 function read(): Route {
   const hash = new URLSearchParams(window.location.hash.slice(1));
   const id = hash.get("run");
   if (id) return { type: "run", id };
-  if (hash.get("view") === "design") return { type: "design" };
-  return { type: "repo", view: hash.get("view") === "modules" ? "modules" : "architecture" };
+  const view = hash.get("view");
+  if (view === "design" || view === "pulls") return { type: view };
+  return { type: "repo", view: view === "modules" ? "modules" : "architecture" };
 }
 
 export function useRoute() {
@@ -22,6 +23,6 @@ export function useRoute() {
 
 export function go(route: Route) {
   window.location.hash = new URLSearchParams(
-    route.type === "run" ? { run: route.id } : { view: route.type === "design" ? "design" : route.view },
+    route.type === "run" ? { run: route.id } : { view: route.type === "repo" ? route.view : route.type },
   ).toString();
 }

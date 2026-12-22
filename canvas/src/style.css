@@ -169,3 +169,8 @@ thead th { border: 0; color: var(--muted); font-weight: 400; }
 :is(.findings li, .remark)[data-severity="risk"] b:first-of-type { color: var(--changed); }
 .remark { all: unset; display: block; margin: 4px 8px 8px 20px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-family: system-ui, sans-serif; font-size: 13px; white-space: normal; max-width: 44ch; position: sticky; left: 20px; }
 .block .remarks { color: var(--removed); }
+.page { display: block; max-width: 760px; margin: 0 auto; padding: 32px 24px; overflow: auto; }
+.requests { list-style: none; padding: 0; }
+.requests li { padding: 12px 0; border-top: 1px solid var(--line); }
+.requests small { display: block; color: var(--muted); }
+.goal { white-space: pre-line; overflow-wrap: anywhere; }

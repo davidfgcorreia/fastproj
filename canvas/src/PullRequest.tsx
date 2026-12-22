@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fetchPlan, publish, type Plan, type PullRequest as Request, type Run } from "./api";
+import { commentOnSource, fetchPlan, publish, type Plan, type PullRequest as Request, type Run } from "./api";
 
 /** Two steps, because the second one makes the work visible to others. */
 export function PullRequest({ run, request, onPublished }: { run: Run; request: Request | null; onPublished: (request: Request) => void }) {
@@ -59,6 +59,27 @@ export function PullRequest({ run, request, onPublished }: { run: Run; request: 
         </form>
       )}
       {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+/** Sends the findings to the pull request that this run is about. */
+export function CommentOnSource({ run, open }: { run: Run; open: number }) {
+  const [message, setMessage] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  const { source } = run;
+  if (!source) return null;
+  function send() {
+    if (!source || !window.confirm(`Send ${open} review comments to ${source.url}? They appear under your name.`)) return;
+    setIsBusy(true);
+    commentOnSource(run.id).then(() => setMessage("Sent."), (reason: Error) => setMessage(reason.message)).finally(() => setIsBusy(false));
+  }
+  return (
+    <>
+      <h3>GitHub</h3>
+      <p><a href={source.url} target="_blank" rel="noreferrer">#{source.number} by {source.author.login}</a></p>
+      {open > 0 && <button className="action" disabled={isBusy} onClick={send}>Send the open findings as review comments</button>}
+      {message && <p role="status">{message}</p>}
     </>
   );
 }

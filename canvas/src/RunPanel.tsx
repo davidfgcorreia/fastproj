@@ -3,7 +3,7 @@ import type { Activity, CheckResult, FileDiff, Results, Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { Numbers } from "./Numbers";
-import { PullRequest } from "./PullRequest";
+import { CommentOnSource, PullRequest } from "./PullRequest";
 import { relative } from "./paths";
 import { RunActions } from "./RunActions";
 import { Progress } from "./Progress";
@@ -38,7 +38,7 @@ export function RunPanel({ run, files, activity, results, onResults, onChange, o
   return (
     <>
       <h2>{run.design.title}</h2>
-      <p>{run.design.goal}</p>
+      <p className="goal">{run.design.goal}</p>
       <p className="state" data-state={state.name} role="status">{STATE_WORDS[state.name]}</p>
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}
@@ -59,7 +59,8 @@ export function RunPanel({ run, files, activity, results, onResults, onChange, o
         <li key={file}><button onClick={() => onOpenFile(file)}>{file}</button></li>
       ))}</ul>
       {!isInProgress(run) && <Numbers run={run} report={results?.report ?? null} reviewCost={results?.findings?.cost_usd} />}
-      {results && (
+      {results && run.source && <CommentOnSource run={run} open={results.findings?.items.filter(({ status }) => status === "open").length ?? 0} />}
+      {results && !run.source && (
         <PullRequest run={run} request={results.pull_request} onPublished={(pull_request) => onResults({ ...results, pull_request })} />
       )}
       <h3>Activity, newest first</h3>
