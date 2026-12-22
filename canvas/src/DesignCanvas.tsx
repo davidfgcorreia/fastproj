@@ -9,6 +9,8 @@ import { type Box, layout, NODE } from "./layout";
 import { linkId, type Selection } from "./selection";
 
 const nodeTypes = { block: Block };
+/** The buttons float over the top of the canvas. */
+const ROOM = { top: "90px", right: "40px", bottom: "40px", left: "40px" } as const;
 
 type Props = {
   graph: Graph;
@@ -39,7 +41,7 @@ function Canvas({ graph, draft, onDraft, selection, onSelect }: Props) {
     const drawn = draft.blocks.filter((block) => block.isNew).map((block) => ({ id: block.key }));
     const linked = draft.links.flatMap(({ from, to }) => [{ id: from }, { id: to }]);
     onDraft((draft) => place(draft, graph, boxes));
-    const timer = setTimeout(() => void fitView({ nodes: [...drawn, ...linked], padding: 0.15, maxZoom: 1, duration: 400 }), 100);
+    const timer = setTimeout(() => void fitView({ nodes: [...drawn, ...linked], padding: ROOM, maxZoom: 1, duration: 400 }), 100);
     return () => clearTimeout(timer);
     // Only new blocks start this. Placing them ends it.
   }, [boxes, isWaiting]);
@@ -103,7 +105,7 @@ function Canvas({ graph, draft, onDraft, selection, onSelect }: Props) {
       </div>
       {boxes && (
         <ReactFlow
-          nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView minZoom={0.05} nodesDraggable={false} deleteKeyCode={null}
+          nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: ROOM }} minZoom={0.05} nodesDraggable={false} deleteKeyCode={null}
           connectionMode={ConnectionMode.Loose} connectionRadius={40}
           onNodesChange={move}
           onConnect={({ source, target }) => onDraft((draft) => connect(draft, graph, source, target))}

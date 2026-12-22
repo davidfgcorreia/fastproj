@@ -163,7 +163,7 @@ function Describe({ draft, graph, model, onDraft }: { draft: Draft; graph: Graph
       {message && <p role={message.isError ? "alert" : "status"}>{message.text}</p>}
       {questions.length > 0 && <>
         <h3>Please check</h3>
-        <ul>{questions.map((question) => <li key={question}><Prose text={question} /></li>)}</ul>
+        <ul className="todo">{questions.map((question) => <li key={question}><Prose text={question} /></li>)}</ul>
       </>}
     </form>
   );
