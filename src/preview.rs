@@ -20,7 +20,9 @@ use nix::{
 };
 
 use crate::{
+    browser::Browser,
     config::{Config, Container, fill},
+    front::{Front, Session},
     sandbox::{Purpose, Sandbox},
     surroundings::Surroundings,
 };
@@ -30,6 +32,7 @@ const START_LIMIT: Duration = Duration::from_secs(180);
 /// A running app. Dropping it stops the app.
 pub struct Preview {
     pub url: String,
+    front: Front,
     /// The sandbox of a service ends with the thread that started it, so one thread lives as long as the preview.
     /// Closing this channel ends that thread.
     keeper: Option<Sender<()>>,
@@ -37,7 +40,7 @@ pub struct Preview {
 }
 
 struct Services {
-    url: String,
+    front: Option<Front>,
     /// Stops before the containers it uses.
     running: Vec<Running>,
     _surroundings: Surroundings,
@@ -67,19 +70,31 @@ impl Preview {
         let (keeper, closed) = mpsc::channel::<()>();
         let (started, result) = mpsc::channel();
         let thread = thread::spawn(move || {
-            let services = Services::start(&workspace, &data, &logs, containers);
-            let url = services.as_ref().map(|services| services.url.clone()).map_err(|error| format!("{error:#}"));
-            if started.send(url).is_ok() && services.is_ok() {
+            let mut services = Services::start(&workspace, &data, &logs, containers);
+            let front = services.as_mut().map(|services| services.front.take()).map_err(|error| format!("{error:#}"));
+            if started.send(front).is_ok() && services.is_ok() {
                 // Returns when the preview is dropped.
                 let _ = closed.recv();
             }
         });
-        let url = result.recv().context("the preview thread ended")?.map_err(anyhow::Error::msg)?;
-        Ok(Self { url, keeper: Some(keeper), thread: Some(thread) })
+        let front = result.recv().context("the preview thread ended")?.map_err(anyhow::Error::msg)?;
+        let front = front.context("the app has no address")?;
+        Ok(Self { url: format!("http://127.0.0.1:{}", front.port), front, keeper: Some(keeper), thread: Some(thread) })
     }
 
     pub fn is_running(&self) -> bool {
-        TcpStream::connect(self.url.trim_start_matches("http://")).is_ok()
+        TcpStream::connect((Ipv4Addr::LOCALHOST, self.front.app)).is_ok()
+    }
+
+    /// Lets the user's browser take over what `browser` did in the app, such as signing in.
+    pub fn share_session(&self, browser: &mut Browser) -> Result<()> {
+        self.front.share(Session::of(browser, &self.url)?);
+        Ok(())
+    }
+
+    /// See [`Front::entry`].
+    pub fn entry(&self) -> Option<String> {
+        self.front.entry()
     }
 }
 
@@ -123,7 +138,11 @@ impl Services {
         surroundings.prepare(&config, workspace, Purpose::Serve, Some(data))?;
         let mut values = surroundings.values.clone();
         values.insert("data".to_owned(), data.to_string_lossy().into_owned());
-        values.extend(ports.iter().map(|(name, port)| (name.clone(), format!("http://127.0.0.1:{port}"))));
+        let front = Front::open(ports[&pages])?;
+        values.extend(ports.iter().map(|(name, port)| {
+            let port = if *name == pages { front.port } else { *port };
+            (name.clone(), format!("http://127.0.0.1:{port}"))
+        }));
 
         let mut running = Vec::new();
         for service in &config.services {
@@ -153,8 +172,7 @@ impl Services {
                 .with_context(|| format!("start {}", service.name))?;
             running.push(Running { name: service.name.clone(), port, child });
         }
-        let mut services =
-            Self { url: format!("http://127.0.0.1:{}", ports[&pages]), running, _surroundings: surroundings };
+        let mut services = Self { front: Some(front), running, _surroundings: surroundings };
         services.wait(logs)?;
         Ok(services)
     }

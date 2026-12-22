@@ -91,6 +91,10 @@ The riskiest parts come first. Each phase ends in something you can use.
 | 6 | Review findings, "fix this" loop, GitHub PR | Planted bugs are found, one is fixed by an agent, and a PR appears on a test repo |
 | 7 | Codex and OpenCode runners, large repos, polish | The same feature is built by a second agent, and a large real repo stays smooth |
 
+Phases 0 to 6 are built. The pull request of phase 6 has only been tested against a stand-in for GitHub. Phase 7 has large repos (tested on one with 2,200 source files), but no runners other than Claude Code.
+
+Added since: Claude draws a design from a sentence, Claude writes `fastproj.toml` and proves it, live pages open signed in, and open pull requests can be reviewed.
+
 ## Known risks
 
 - **Links across languages.** Matching a `fetch("/api/x")` to a Python or Rust route is reliable for literal paths and weak for computed ones. Those are marked as guessed.

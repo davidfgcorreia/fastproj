@@ -95,6 +95,11 @@ impl Demo {
         Ok(demo)
     }
 
+    /// Does all steps without looking at the result, as far as they work. The app then holds what the demo created.
+    pub fn rush(&self, browser: &mut Browser, url: &str) {
+        let _ = self.start.iter().chain(&self.steps).try_for_each(|step| perform(browser, url, &step.action).map(drop));
+    }
+
     /// Plays the steps against the app at `url`. Stops at the first step that fails.
     ///
     /// The picture of step 0 goes to `pictures/0.jpg`, and so on.

@@ -6,7 +6,7 @@
 mod activity;
 mod claude;
 pub mod hooks;
-mod worktree;
+pub mod worktree;
 
 use std::{
     collections::BTreeSet,
@@ -184,8 +184,15 @@ impl RunDir {
             is_waiting(&run.state) && !Driver::is_active(&self.0),
             "the app can be shown when the agent has stopped"
         );
-        let config = Config::read_at(&run.workspace, &run.base)?;
-        Preview::start(&run.workspace, &self.file("preview"), &self.file("preview-logs"), config.containers)
+        let preview = self.fresh_app(&run.workspace, &run, "live-app")?;
+        // Without a demo, or without Chrome, the pages open the way a new visitor sees them.
+        if let Ok(demo) = Demo::read(&run.workspace)
+            && let Ok(mut browser) = Browser::open()
+        {
+            demo.rush(&mut browser, &preview.url);
+            let _ = preview.share_session(&mut browser);
+        }
+        Ok(preview)
     }
 
     pub fn activity(&self, after: u64) -> Result<ActivityPage> {
@@ -209,6 +216,11 @@ impl Runs {
         let lock = File::create(dir.join("lock"))?;
         lock.try_lock().context("fastproj is already open for this repo")?;
         Ok(Self { repo: repo.to_owned(), dir, _lock: lock })
+    }
+
+    /// Where everything about the repo is kept.
+    pub fn folder(&self) -> &Path {
+        &self.dir
     }
 
     /// Every run, the newest first.

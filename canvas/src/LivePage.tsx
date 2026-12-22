@@ -19,9 +19,13 @@ export function LivePage({ label, controls: { live, show, load, back, close } }:
           <button className="action">Load</button>
         </form>
       )}
-      {live?.step === "starting" && <p role="status">Starting the app…</p>}
+      {live?.step === "starting" && <p role="status">Starting the app and playing its demo…</p>}
       {live?.step === "failed" && <pre className="nowheel" role="alert">{live.message}</pre>}
-      {live?.step === "open" && <iframe key={live.visit} className="nodrag nowheel nopan" title={`Live page ${label}`} src={live.url} />}
+      {live?.step === "open" && (
+        <div className="screen">
+          <iframe key={live.visit} className="nodrag nowheel nopan" title={`Live page ${label}`} src={live.url} />
+        </div>
+      )}
     </div>
   );
 }

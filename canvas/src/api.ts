@@ -140,7 +140,7 @@ export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/re
 export const fetchPicture = async (id: string, step: number) => (await send(`/api/runs/${id}/demo/${step}`)).blob();
 export const fetchActivity = (id: string, after: number) =>
   request<ActivityPage>(`/api/runs/${id}/activity?after=${after}`);
-export const startPreview = (id: string) => post<{ url: string }>(`/api/runs/${id}/preview`);
+export const startPreview = (id: string) => post<{ url: string; entry: string | null }>(`/api/runs/${id}/preview`);
 export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
 export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
 export const fetchPlan = (id: string) => request<Plan>(`/api/runs/${id}/pull-request`);
@@ -148,6 +148,11 @@ export const publish = (id: string, order: Order) => post<PullRequest>(`/api/run
 export type Drawing = { design: Design; questions: string[]; cost_usd: number };
 export const draw = (request: string, current: Design | null, model: string | null) =>
   post<Drawing>("/api/drawing", { request, current, model });
+export type Trial = { path: string; picture: string };
+export const fetchSetup = () => request<{ toml: string }>("/api/setup");
+export const saveSetup = (toml: string) => post<null>("/api/setup", { toml });
+export const draftSetup = (toml: string, problem: string) => post<{ toml: string; notes: string[]; cost_usd: number }>("/api/setup/draft", { toml, problem });
+export const trySetup = (toml: string) => post<Trial>("/api/setup/trial", { toml });
 export type OpenRequest = { number: number; title: string; url: string; isDraft: boolean; author: { login: string } };
 export const fetchPullRequests = () => request<OpenRequest[]>("/api/pull-requests");
 export const takeIn = (number: number) => post<Run>(`/api/pull-requests/${number}`, {});

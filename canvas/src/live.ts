@@ -16,7 +16,7 @@ const SIZES: Record<Live["step"] | "closed", Size> = {
   closed: { width: NODE.width, height: 100 },
   starting: { width: NODE.width, height: 110 },
   asking: { width: 300, height: 140 },
-  open: { width: 640, height: 420 },
+  open: { width: 990, height: 700 },
   failed: { width: 420, height: 240 },
 };
 export const liveSize = (live: Live | undefined) => SIZES[live?.step ?? "closed"];
@@ -42,7 +42,10 @@ export function useLivePages(runId: string, isFinished: boolean) {
     // The user may close the block while the app starts. It then stays closed.
     const finish = (live: Live) => setPages((old) => (old.get(id)?.step === "starting" ? new Map(old).set(id, live) : old));
     startPreview(runId).then(
-      ({ url }) => finish({ step: "open", visit: 0, url: `${url}${path.startsWith("/") ? path : `/${path}`}` }),
+      ({ url, entry }) => {
+        const to = path.startsWith("/") ? path : `/${path}`;
+        finish({ step: "open", visit: 0, url: entry ? `${entry}?${new URLSearchParams({ to })}` : `${url}${to}` });
+      },
       (reason: Error) => finish({ step: "failed", message: reason.message }),
     );
   };

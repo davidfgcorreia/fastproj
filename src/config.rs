@@ -79,7 +79,7 @@ impl Config {
     }
 }
 
-fn parse(text: &str) -> Result<Config> {
+pub fn parse(text: &str) -> Result<Config> {
     toml::from_str(text).with_context(|| format!("parse {FILE}"))
 }
 

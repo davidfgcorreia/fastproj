@@ -6,6 +6,7 @@ import { RepoView } from "./RepoView";
 import { go, useRoute } from "./route";
 import { RunList } from "./RunList";
 import { useRuns } from "./runs";
+import { Setup } from "./Setup";
 import { RunView } from "./RunView";
 
 const VIEWS = { architecture: "Architecture", modules: "Files" } as const;
@@ -35,6 +36,7 @@ export function App() {
         ))}
           <button aria-pressed={route.type === "design"} onClick={() => go({ type: "design" })}>Design a feature</button>
           <button aria-pressed={route.type === "pulls"} onClick={() => go({ type: "pulls" })}>Pull requests</button>
+          <button aria-pressed={route.type === "setup"} onClick={() => go({ type: "setup" })}>Setup</button>
         </nav>
         <RunList runs={runs} selected={run?.id} />
         {runsError && <span role="alert" title={runsError}>Could not read the runs</span>}
@@ -49,6 +51,7 @@ export function App() {
         />
       )}
       {route.type === "pulls" && <PullRequests onStarted={started} />}
+      {route.type === "setup" && <Setup />}
       {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} />}
       {route.type === "run" && !run && (
         <main className="message"><p>{runs ? "There is no run at this address." : "Reading the runs…"}</p></main>

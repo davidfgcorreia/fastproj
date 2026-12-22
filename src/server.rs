@@ -31,6 +31,7 @@ use crate::{
     progress::Step,
     review::Review,
     run::{ActivityPage, Options, Results, Run, RunDir, Runs},
+    setup::{self, Trial},
 };
 
 const LINES_AROUND: usize = 4;
@@ -45,12 +46,20 @@ pub struct Project {
     runs: Runs,
     /// By run id. Starting one holds that run's lock, so a run never gets two.
     previews: Mutex<HashMap<String, Arc<Mutex<Option<Preview>>>>>,
+    /// Only one trial at a time, because they share a checkout.
+    setup: Mutex<()>,
 }
 
 impl Project {
     pub fn open(root: &Path, data: &Path) -> Result<Self> {
         let root = root.canonicalize().with_context(|| format!("open {}", root.display()))?;
-        Ok(Self { runs: Runs::open(&root, data)?, previews: Mutex::default(), root, data: data.to_owned() })
+        Ok(Self {
+            runs: Runs::open(&root, data)?,
+            previews: Mutex::default(),
+            setup: Mutex::default(),
+            root,
+            data: data.to_owned(),
+        })
     }
 
     /// Stays the same, so that an open tab keeps working after a restart. Agent code cannot see the data folder.
@@ -103,6 +112,9 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
         .route("/api/runs/{id}/pull-request", get(pull_request_plan).post(publish))
+        .route("/api/setup", get(read_setup).post(save_setup))
+        .route("/api/setup/draft", post(draft_setup))
+        .route("/api/setup/trial", post(try_setup))
         .route("/api/drawing", post(draw))
         .route("/api/pull-requests", get(pull_requests))
         .route("/api/pull-requests/{number}", post(take_in))
@@ -247,6 +259,8 @@ async fn picture(
 #[derive(Serialize)]
 struct PreviewReply {
     url: String,
+    /// Opens a page with the session of the demo. `?to=` says which one.
+    entry: Option<String>,
 }
 
 /// Starts the app of a run, or returns the address of the one already running.
@@ -255,21 +269,22 @@ async fn preview(
     UrlPath(id): UrlPath<String>,
 ) -> Result<Json<PreviewReply>, Failure> {
     let run = project.runs.get(&id)?;
-    let url = tokio::task::spawn_blocking(move || -> Result<String> {
+    let reply = tokio::task::spawn_blocking(move || -> Result<PreviewReply> {
+        let reply = |preview: &Preview| PreviewReply { url: preview.url.clone(), entry: preview.entry() };
         let slot = {
             let mut previews = project.previews.lock().unwrap_or_else(PoisonError::into_inner);
             previews.entry(id).or_default().clone()
         };
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(preview) = slot.as_ref().filter(|preview| preview.is_running()) {
-            return Ok(preview.url.clone());
+            return Ok(reply(preview));
         }
         // Stop what is left of the old one first, because both would use the same data folder.
         *slot = None;
-        Ok(slot.insert(run.preview()?).url.clone())
+        Ok(reply(slot.insert(run.preview()?)))
     })
     .await??;
-    Ok(Json(PreviewReply { url }))
+    Ok(Json(reply))
 }
 
 async fn cancel_run(
@@ -333,6 +348,41 @@ async fn continue_run(
     start(&run)?;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
+}
+
+/// The text of `fastproj.toml`, which may not be saved yet.
+#[derive(Serialize, Deserialize)]
+struct SetupText {
+    toml: String,
+    /// What went wrong when it was tried.
+    #[serde(default)]
+    problem: String,
+}
+
+async fn read_setup(State(project): State<Arc<Project>>) -> Json<SetupText> {
+    Json(SetupText { toml: setup::current(&project.root), problem: String::new() })
+}
+
+async fn save_setup(State(project): State<Arc<Project>>, Json(text): Json<SetupText>) -> Result<Json<()>, Failure> {
+    Ok(Json(setup::save(&project.root, &text.toml)?))
+}
+
+async fn draft_setup(
+    State(project): State<Arc<Project>>,
+    Json(text): Json<SetupText>,
+) -> Result<Json<serde_json::Value>, Failure> {
+    let draft = move || setup::draft(&project.root, &text.toml, &text.problem);
+    let Answer { mut value, cost_usd } = tokio::task::spawn_blocking(draft).await??;
+    value["cost_usd"] = cost_usd.into();
+    Ok(Json(value))
+}
+
+async fn try_setup(State(project): State<Arc<Project>>, Json(text): Json<SetupText>) -> Result<Json<Trial>, Failure> {
+    let attempt = move || {
+        let _turn = project.setup.lock().unwrap_or_else(PoisonError::into_inner);
+        setup::attempt(&project.root, project.runs.folder(), &text.toml)
+    };
+    Ok(Json(tokio::task::spawn_blocking(attempt).await??))
 }
 
 #[derive(Deserialize)]

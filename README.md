@@ -22,22 +22,24 @@ fastproj open path/to/repo
 
 Open the address it prints. The address holds a key, so that only your browser can use the server.
 
-The repo needs at least one commit, because agents work in git worktrees. Your own folder is never changed. Runs are kept in `~/.local/share/fastproj`.
+The repo needs at least one commit, because agents work in git worktrees. Your own folder is never changed, except when you save a `fastproj.toml` from *Setup*. Runs are kept in `~/.local/share/fastproj`.
 
-1. **Look at the graph.** *Architecture* shows how pages, components, endpoints and tables talk to each other. *Files* shows which file uses which.
-2. **Design a feature.** Add blocks, connect them, and say what goes in, what comes out, and when each one is done. Choose a model and a spending limit, then press *Build it*. A design with pages and endpoints can be split between a team of agents.
+1. **Look at the graph.** *Architecture* shows how pages, components, endpoints and tables talk to each other. *Files* shows which file uses which. In a large repo, search for a block to see only its path through the app.
+2. **Design a feature.** Describe it in a sentence and Claude draws it, or draw it yourself: add blocks, connect them, and say what goes in, what comes out, and when each one is done. Choose a model and a spending limit, then press *Build it*. A design with pages and endpoints can be split between a team of agents.
 3. **Wait, or don't.** Checks run by themselves. An agent whose work fails them is sent back until they pass.
-4. **Review.** The changed blocks light up in the graph, and *Show live* loads a changed page right there. The run also has a demo you can play, steps to check it yourself, the speed of the pages before and after, and what the agent used.
+4. **Review.** The changed blocks light up in the graph, and *Show live* loads a changed page right there, signed in and with the data of the demo. The run also has a demo you can play, steps to check it yourself, the speed of the pages before and after, and what the agent used.
 5. **Fix or dismiss findings.** A second agent reviews the finished code. Choose the findings to fix, and the first agent goes back to work.
 6. **Open a pull request.** You see everything that will be published before it is sent.
 
 *Pull requests* takes in an open pull request from GitHub and reviews it in the same way. This needs [`gh`](https://cli.github.com), signed in.
 
-Demos and speed measurements need Chrome or Chromium. The one from `npx playwright install chromium` works too.
+Demos and speed measurements need Chrome or Chromium, and databases need podman or docker. The Chromium from `npx playwright install chromium` works too.
 
 ## Tell it how to run your app
 
-Live pages, demos and speed need a `fastproj.toml` in the repo. Commit it, because runs start from your last commit. [fixtures/shop/fastproj.toml](fixtures/shop/fastproj.toml) is a complete example.
+Live pages, demos and speed need a `fastproj.toml` in the repo. *Setup* lets Claude write it, and starts the app to show that it works. Commit the file, because runs start from your last commit.
+
+To write it yourself, start from [fixtures/shop/fastproj.toml](fixtures/shop/fastproj.toml), which is a complete example.
 
 | Part | What it is for |
 | --- | --- |
@@ -65,6 +67,17 @@ DATABASE_URL = "postgresql://postgres:local@localhost/app?host={db}"
 dir = "backend"
 command = "uv run alembic upgrade head"
 ```
+
+## What the graph understands
+
+| | |
+| --- | --- |
+| Pages | Next.js, TanStack Router, React Router and route tables |
+| Requests | `fetch`, `useSWR`, axios-like clients, generated clients, `httpx`, `requests`, `reqwest` |
+| Endpoints | Next.js route handlers, FastAPI, Axum |
+| Tables | SQL, Prisma, Drizzle, Supabase, SQLModel, SQLAlchemy, Django models |
+
+A link is *proven* when the code names its target, and *guessed* when a part is only known while the app runs. A link that comes from a function most blocks go through, such as a login check, is hidden until you ask for it.
 
 ## What agents can and cannot do
 

@@ -4,11 +4,13 @@ use std::{
     io::{Read, Write},
     net::TcpListener,
     thread,
+    time::Duration,
 };
 
 use fastproj::{
     browser::Browser,
     demo::Demo,
+    front::{Front, Session},
     report::{App, Loaded, measure},
 };
 
@@ -197,4 +199,38 @@ fn a_slower_page_is_noticed_and_the_same_page_is_not() {
     assert!(after.0 > before.1, "{before:?} {after:?}");
     let (before, after) = speeds(quick);
     assert!(after.0 <= before.1 && before.0 <= after.1, "{before:?} {after:?}");
+}
+
+#[test]
+fn a_live_page_takes_over_the_session_of_the_demo() {
+    let page = r#"<button onclick="localStorage.user = 'Ada </script>'; sessionStorage.tab = 'one'; document.cookie = 'sid=7; path=/'; location.reload()">Sign in</button>
+        <p id="out"></p><script>out.textContent = `At ${location.pathname}: ${localStorage.user} ${sessionStorage.tab} ${document.cookie}`</script>"#;
+    let app = serve("200 OK", page);
+    let front = Front::open(app.rsplit(':').next().unwrap().parse().unwrap()).unwrap();
+    let url = format!("http://127.0.0.1:{}", front.port);
+    assert!(front.entry().is_none(), "there is nothing to take over yet");
+
+    let demo: Demo = serde_json::from_str(
+        r#"{ "steps": [
+            { "do": "visit", "path": "/" }, { "do": "click", "text": "Sign in" }, { "do": "see", "text": "sid=7" }
+        ] }"#,
+    )
+    .unwrap();
+    let mut first = Browser::open().unwrap();
+    demo.rush(&mut first, &url);
+    front.share(Session::of(&mut first, &url).unwrap());
+
+    let entry = front.entry().unwrap();
+    let mut second = Browser::open().unwrap();
+    let mut shown = |address: &str| {
+        second.visit(address).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        second.run("() => location.origin + ' ' + document.body.innerText", &[]).unwrap().as_str().unwrap().to_owned()
+    };
+    assert!(shown(&format!("{url}/items")).contains("At /items: undefined undefined"), "a new visitor");
+    let inside = shown(&format!("{entry}?to=/items"));
+    assert!(inside.contains("At /items: Ada </script> one sid=7"), "{inside}");
+    for outside in ["https://example.com/", "//example.com/"] {
+        assert!(shown(&format!("{entry}?to={outside}")).starts_with(&url), "{outside}");
+    }
 }

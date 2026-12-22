@@ -92,17 +92,22 @@ fn ignore_entry(run: &Run, file: &str) -> Result<String> {
 
 /// The repo as it was before the run, with its dependencies installed. All runs from one commit share it.
 pub fn base(run: &Run, folder: &Path) -> Result<PathBuf> {
-    let (folder, ready) = (folder.join(&run.base), folder.join(format!("{}.ready", run.base)));
+    checkout(&run.workspace, &run.base, folder)
+}
+
+/// A checkout of `commit` with its dependencies installed. It is made once and kept in `folder`.
+pub fn checkout(repo: &Path, commit: &str, folder: &Path) -> Result<PathBuf> {
+    let (folder, ready) = (folder.join(commit), folder.join(format!("{commit}.ready")));
     fs::create_dir_all(&folder)?;
     let lock = File::create(folder.join("lock"))?;
     lock.lock()?;
     let worktree = folder.join("worktree");
-    let workspace = worktree.join(git(&run.workspace, &["rev-parse", "--show-prefix"])?);
+    let workspace = worktree.join(git(repo, &["rev-parse", "--show-prefix"])?);
     if !ready.exists() {
         // What an interrupted attempt left behind.
         let path = worktree.to_str().context("the data folder path is not valid text")?;
-        let _ = git(&run.workspace, &["worktree", "remove", "--force", path]);
-        git(&run.workspace, &["worktree", "add", "--quiet", "--force", "--detach", path, &run.base])?;
+        let _ = git(repo, &["worktree", "remove", "--force", path]);
+        git(repo, &["worktree", "add", "--quiet", "--force", "--detach", path, commit])?;
         for step in set_up(&workspace, &detect(&workspace)?) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
         }
