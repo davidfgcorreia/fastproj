@@ -26,7 +26,7 @@ case "$act" in
   over-budget) echo half > half.txt; result error_max_budget_usd true; exit 1;;
   weaken) rm ok.txt; echo '{"scripts":{"test":"true"}}' > package.json; result success false;;
   break) rm ok.txt; result success false;;
-  hang) trap '' TERM; while :; do sleep 0.1; done;;
+  hang) echo part > part.txt; trap '' TERM; while :; do sleep 0.1; done;;
 esac
 "#;
 
@@ -170,13 +170,14 @@ async fn only_one_of_two_resumes_starts_an_agent_and_cancel_ends_it() {
         both.map(|thread| thread.join().unwrap())
     });
     assert_eq!(results.iter().filter(|started| **started).count(), 1);
-    let driver = spawn(&run);
+    spawn(&run);
     assert_eq!(agents(&run.run().unwrap()), 1);
 
     // The agent ignores the polite request, so this also covers the forced stop.
     let stopping = run.clone();
     tokio::task::spawn_blocking(move || stopping.cancel()).await.unwrap().unwrap();
-    driver.await.unwrap();
+    let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
+    assert_eq!(files, ["made.txt", "part.txt"]);
     let run = run.run().unwrap();
     assert_eq!((run.state.clone(), agents(&run)), (State::Cancelled, 0));
 }

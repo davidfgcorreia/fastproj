@@ -5,14 +5,14 @@ import { Diff } from "./Diff";
 import { GraphCanvas, type ShownGraph } from "./GraphCanvas";
 import { useLivePages } from "./live";
 import { RunPanel } from "./RunPanel";
-import { useActivity, useReview } from "./runs";
+import { isInProgress, useActivity, useReview } from "./runs";
 import type { Selection } from "./selection";
 
 export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Graph; onChange: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
   const load = useReview(run);
   const activity = useActivity(run);
-  const live = useLivePages(run.id);
+  const live = useLivePages(run.id, !isInProgress(run));
   const review = load.status === "loaded" ? load.review : undefined;
   const graph: ShownGraph | undefined = load.status === "unfinished" ? repoGraph : review;
   const files = review?.files;
@@ -28,7 +28,7 @@ export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Gra
         {graph && (
           <GraphCanvas
             key={review ? "review" : "repo"} graph={graph} showKinds selection={selection}
-            onSelect={setSelection} live={live}
+            onSelect={setSelection} live={review && live}
           />
         )}
       </section>

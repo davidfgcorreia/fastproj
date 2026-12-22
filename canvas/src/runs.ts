@@ -17,7 +17,8 @@ export const isInProgress = ({ state }: Run) =>
 export function useRuns() {
   const [runs, setRuns] = useState<Run[]>();
   const [error, setError] = useState<string>();
-  const every = runs?.some(isInProgress) ? 2000 : undefined;
+  // The slow pace is enough to notice a run that was started elsewhere.
+  const every = runs?.some(isInProgress) ? 2000 : 10_000;
   useEffect(
     () => poll(
       fetchRuns,

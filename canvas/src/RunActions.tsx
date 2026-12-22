@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { cancelRun, resumeRun, type Run } from "./api";
+import { isInProgress } from "./runs";
 
 export function RunActions({ run, onChange }: { run: Run; onChange: (run: Run) => void }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string>();
   const [isSending, setIsSending] = useState(false);
-  const { name } = run.state;
 
   const send = async (action: () => Promise<Run>) => {
     setIsSending(true);
@@ -19,10 +19,9 @@ export function RunActions({ run, onChange }: { run: Run; onChange: (run: Run) =
     setIsSending(false);
   };
 
-  if (name === "checking") return null;
   return (
     <div className="actions">
-      {name === "queued" || name === "working" ? (
+      {isInProgress(run) ? (
         <button className="action" disabled={isSending} onClick={() => send(() => cancelRun(run.id))}>Stop</button>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); void send(() => resumeRun(run.id, message)); }}>

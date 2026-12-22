@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { type GraphNode, startPreview } from "./api";
 import { NODE, type Size } from "./layout";
 
@@ -21,10 +21,15 @@ const SIZES: Record<Live["step"] | "closed", Size> = {
 };
 export const liveSize = (live: Live | undefined) => SIZES[live?.step ?? "closed"];
 
-/** The live pages of one run, by block id. */
-export function useLivePages(runId: string) {
+/** The live pages of one run, by block id. A new turn of the agent closes them, because the server stops the app. */
+export function useLivePages(runId: string, isFinished: boolean) {
   const [pages, setPages] = useState<ReadonlyMap<string, Live>>(new Map());
   const [latest, setLatest] = useState<string>();
+  useEffect(() => {
+    if (isFinished) return;
+    setPages(new Map());
+    setLatest(undefined);
+  }, [isFinished]);
 
   const set = (id: string, live: Live | undefined) => setPages((old) => {
     const next = new Map(old);

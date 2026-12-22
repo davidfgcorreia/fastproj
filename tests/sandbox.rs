@@ -21,7 +21,10 @@ fn agent_code_changes_its_worktree_and_nothing_else() {
     assert!(!run(&format!("echo bad > {}/made.txt", outside.display())));
     assert!(!outside.join("made.txt").exists());
     assert!(!run("echo gitdir: /elsewhere > .git"));
-    assert!(run("test ! -e ~/.ssh && test ! -e ~/.claude.json && test ! -e ~/.claude/projects"), "personal files are visible");
+    assert!(
+        run("test ! -e ~/.ssh && test ! -e ~/.claude.json && test ! -e ~/.claude/projects"),
+        "personal files are visible"
+    );
     if Path::new(env!("HOME")).join(".cargo").is_dir() {
         run("touch ~/.cargo/fastproj-was-here");
         assert!(!Path::new(env!("HOME")).join(".cargo/fastproj-was-here").exists());

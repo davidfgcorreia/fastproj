@@ -229,6 +229,9 @@ async fn resume_run(
     Json(resume): Json<Resume>,
 ) -> Result<Json<Run>, Failure> {
     let run = project.runs.get(&id)?;
+    // The app would keep running the code from before this turn.
+    let preview = project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+    tokio::task::spawn_blocking(move || drop(preview)).await?;
     run.resume(&resume.message)?;
     drive(run.clone());
     Ok(Json(run.run()?))

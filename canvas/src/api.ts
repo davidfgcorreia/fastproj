@@ -18,7 +18,7 @@ export type Review = {
 
 export type State =
   | { name: "queued" }
-  | { name: "working"; process: { pid: number; started: number } }
+  | { name: "working"; process: { pid: number; started: number } | null; from: number }
   | { name: "checking" }
   | { name: "ready" }
   | { name: "needs-you"; reason: string }
@@ -33,7 +33,7 @@ export type Design = {
   links: { from: string; to: string; kind: LinkKind }[];
 };
 
-export type CheckResult = { name: string; passed: boolean; output: string };
+export type CheckResult = { name: string; passed: boolean; failed_before: boolean; output: string };
 
 export type Run = {
   id: string;

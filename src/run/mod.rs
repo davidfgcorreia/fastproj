@@ -13,7 +13,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -31,6 +32,7 @@ use crate::{
 };
 
 const POLL: Duration = Duration::from_millis(300);
+const SAVE_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", rename_all = "kebab-case")]
@@ -333,13 +335,16 @@ impl RunDir {
                 stopped = Some(std::mem::replace(&mut run.state, State::Cancelled));
             }
         })?;
-        match stopped {
-            Some(State::Working { process: Some(process), .. }) => process.stop(),
-            Some(State::Working { process: None, .. }) => {
-                claude::find(&self.run()?.session).map_or(Ok(()), |process| process.stop())
-            }
-            _ => Ok(()),
+        let Some(State::Working { process, .. }) = stopped else { return Ok(()) };
+        if let Some(process) = process.or_else(|| claude::find(&self.run().ok()?.session)) {
+            process.stop()?;
         }
+        // The driver now saves what the agent did, and the review needs that.
+        let deadline = Instant::now() + SAVE_LIMIT;
+        while Driver::is_active(&self.0) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
     }
 
     /// Continues the same agent conversation with a new instruction.

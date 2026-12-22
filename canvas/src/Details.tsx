@@ -60,7 +60,7 @@ export function Details({ selection, graph, code, onSelect }: {
         {link.certainty === "proven" ? "Link" : "Guessed link"}{link.change && ` · ${CHANGE_WORDS[link.change]}`}
       </p>
       <h2>{name(link.from)} <em>{VERB[link.kind]}</em> {name(link.to)}</h2>
-      {link.certainty === "guessed" && <p>The path matches, but the host is only known at runtime.</p>}
+      {link.certainty === "guessed" && <p>The target fits, but part of the request or query is only known at runtime.</p>}
       {link.evidence.map((hop, index) => <Proof key={index} code={code} title={hop.symbol} location={hop} />)}
       <Diffs code={code} locations={link.evidence} />
     </>

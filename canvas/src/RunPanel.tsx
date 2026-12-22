@@ -5,7 +5,9 @@ import { RunActions } from "./RunActions";
 import { STATE_WORDS } from "./runs";
 
 function Check({ check, workspace }: { check: CheckResult; workspace: string }) {
-  const verdict = <b className={check.passed ? "passed" : "failed"}>{check.passed ? "Passed" : "Failed"}</b>;
+  const [tone, words] = check.passed ? ["passed", "Passed"]
+    : check.failed_before ? ["quiet", "Already failed before this run"] : ["failed", "Failed"];
+  const verdict = <b className={tone}>{words}</b>;
   if (check.passed || !check.output) return <li>{verdict} {check.name}</li>;
   return (
     <li>
