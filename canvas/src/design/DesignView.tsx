@@ -19,7 +19,9 @@ import { addBlock, changeBlock, connect, type DrawnKind, idOf, KINDS, planned } 
 import { Board, NEW_TICKET, TicketPanel } from "./Tickets";
 
 const NO_DESIGN: Design = { title: "", goal: "", blocks: [], links: [] };
-const titleOf = (feature: Feature) => feature.design.title || feature.chat[0]?.text.slice(0, 40) || "New feature";
+/** Until Claude names a feature, it is called by the first words of what the user asked. */
+const shorten = (text: string) => (text.length <= 40 ? text : `${text.slice(0, 40).replace(/\s+\S*$/, "")}…`);
+const titleOf = (feature: Feature) => feature.design.title || shorten(feature.chat[0]?.text ?? "") || "New feature";
 
 function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, isBoard, onBoard }: {
   feature: Feature; onDesign: (design: Design) => void; isLocked: boolean; onChange: (feature: Feature) => void; onDeleted: () => void; onAddTicket: () => void; isBoard: boolean; onBoard: (isBoard: boolean) => void;
@@ -223,7 +225,7 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
         {!chosen && (!feature || feature.stage.name === "designing") && (
           <Composer
             label="What you want" about={about} isBusy={isLocked} onClear={() => { setSelection(undefined); setPlace(undefined); }}
-            placeholder={about ? `What should change here?` : design.blocks.length > 0 ? "What should be different?" : "Describe the feature"}
+            placeholder={about ? `What should change here?` : feature?.chat.at(-1)?.questions.length ? "Or say it in your own words" : design.blocks.length > 0 ? "What should be different?" : "Describe the feature"}
             onSend={async (text) => {
               await saving.current;
               const id = await open();

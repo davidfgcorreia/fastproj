@@ -1,6 +1,7 @@
 //! Asks Claude one question about a repo and gets a structured answer. It can read files and nothing else.
 
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{Seek, Write},
     path::Path,
@@ -150,11 +151,23 @@ fn describe_graph(graph: &Graph) -> String {
         text += &format!("- {} ({}:{})\n", node.id, node.location.file, node.location.line);
     }
     text += "\n";
-    for link in &graph.links {
-        text += &format!("- {} {} {}\n", link.key.from, link.key.kind.verb(), link.key.to);
+    // All of it is sent with every step Claude takes, so names are not repeated.
+    let mut links: BTreeMap<_, Vec<String>> = BTreeMap::new();
+    let is_large = graph.links.len() > LARGE_GRAPH_LINKS;
+    for link in graph.links.iter().filter(|link| !is_large || link.key.kind != LinkKind::Renders) {
+        links.entry((link.key.from.to_string(), link.key.kind.verb())).or_default().push(link.key.to.to_string());
+    }
+    for ((from, verb), to) in links {
+        text += &format!("- {from} {verb} {}\n", to.join(", "));
+    }
+    if is_large {
+        text += "\nWhich component renders which is left out, because there are too many. Search the code for it.\n";
     }
     text
 }
+
+/// About where the list of links gets longer than the code Claude reads for a feature.
+const LARGE_GRAPH_LINKS: usize = 1500;
 
 fn describe_chat(chat: &[Message]) -> String {
     let mut text = String::from("\n# The conversation\n");

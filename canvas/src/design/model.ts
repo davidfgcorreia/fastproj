@@ -1,4 +1,5 @@
 import type { Change, Design, DesignBlock, Graph, GraphNode, LinkKind, NodeKind } from "../api";
+import { flows } from "../flows";
 import type { ShownGraph } from "../GraphCanvas";
 
 export type DrawnKind = Exclude<NodeKind, "module">;
@@ -90,7 +91,9 @@ export function planned(graph: Graph, design: Design): ShownGraph {
   const added = design.blocks.filter((block) => !inCode.has(idOf(block))).map((block) => ({
     id: idOf(block), kind: block.kind, label: block.label, flow: block.flow, language: "new", location: { file: "", line: 0 }, end: 0, change: "to-add" as Change,
   }));
-  const nodes = graph.nodes.map((node) => (drawn.has(node.id) ? { ...node, change: "to-change" as Change } : node));
+  // A planned link must not move what exists to another row.
+  const rows = flows(graph);
+  const nodes = graph.nodes.map((node) => ({ ...node, flow: rows.get(node.id), ...(drawn.has(node.id) && { change: "to-change" as Change }) }));
   const known = new Set([...inCode, ...added.map((node) => node.id)]);
   const links = design.links.filter((link) => known.has(link.from) && known.has(link.to) && !graph.links.some((other) => sameLink(other, link)))
     .map((link) => ({ ...link, certainty: "proven" as const, evidence: [], change: "to-add" as Change }));

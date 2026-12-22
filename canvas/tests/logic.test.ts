@@ -51,6 +51,17 @@ test("the map shows what a design adds and changes, in the row it was put in", a
   expect(cells.map((cell) => cell.count)).toEqual([0, 1, 1, 1]);
 });
 
+test("a planned link does not move what exists to another row", () => {
+  const code = {
+    ...CODE,
+    nodes: [node("endpoint:GET /folders"), node("endpoint:GET /links"), node("component:FolderCard"), node("page:/folders"), node("page:/links")],
+    links: [],
+  };
+  const design = connect(changeBlock(EMPTY, code.nodes[2] as GraphNode), code, "component:FolderCard", "endpoint:GET /links");
+  expect(flows(code).get("component:FolderCard")).toBe("Folders");
+  expect(flows(planned(code, design)).get("component:FolderCard")).toBe("Folders");
+});
+
 const node = (id: string) => ({
   id, kind: id.split(":")[0] as "page", label: id.slice(id.indexOf(":") + 1), language: "tsx", location: { file: "", line: 1 }, end: 2,
 });
