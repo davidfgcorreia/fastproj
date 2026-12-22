@@ -136,7 +136,7 @@ function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, revie
     return [
       ...map.rows.map((row): LaneNode => ({ id: row.id, type: "lane", ...at(row), selectable: false, focusable: false, zIndex: -3, data: { ...row, isChosen: place === row.id, onChoose: onPlace && (() => onPlace({ id: row.id, name: `the flow ${row.flow}` })) } })),
       ...map.columns.map((column): ColumnNode => ({ id: column.id, type: "column", ...at(column), selectable: false, focusable: false, data: column })),
-      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.flow}, ${COLUMN_NAMES[cell.column]}`, data: { ...cell, isFar, planned: planned.get(cell.id) ?? 0, planWord: review ? "changed" : "in this design", isChosen: place === cell.id } })),
+      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.flow}, ${COLUMN_NAMES[cell.column]}`, data: { ...cell, isFar, planned: planned.get(cell.id) ?? 0, planWord: !review ? "in this design" : review.presence ? "planned" : "changed", isChosen: place === cell.id } })),
       // An open live page would load again if it left the canvas.
       ...graph.nodes.filter((block) => map.blocks.has(block.id) && (!isFar || pages.has(block.id))).map((block): BlockNode => ({
         id: block.id, type: "block", ...at(map.blocks.get(block.id) ?? { x: 0, y: 0, ...NODE }),

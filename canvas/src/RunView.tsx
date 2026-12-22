@@ -17,9 +17,11 @@ import { useSimplified } from "./Simplified";
 import { hasChanged } from "./simplify";
 
 const NOTHING: ShownGraph = { nodes: [], links: [] };
-const touched = ({ nodes, links }: ShownGraph) => [
-  ...new Set([...nodes.filter(hasChanged).map((node) => node.id), ...links.filter(hasChanged).flatMap((link) => [link.from, link.to])]),
-];
+/** The blocks that changed. When only links did, the blocks at their ends. */
+const touched = ({ nodes, links }: ShownGraph) => {
+  const own = nodes.filter(hasChanged).map((node) => node.id);
+  return own.length > 0 ? own : [...new Set(links.filter(hasChanged).flatMap((link) => [link.from, link.to]))];
+};
 
 export function RunView({ run, repoGraph, onChange, onDeleted }: {
   run: Run;

@@ -13,6 +13,8 @@ import { relative } from "./paths";
 import { ReachList } from "./Reach";
 import { RunActions } from "./RunActions";
 import { Progress } from "./Progress";
+import { Prose } from "./Prose";
+import { go } from "./route";
 import { Team } from "./Team";
 import { isInProgress, STATE_WORDS } from "./runs";
 
@@ -81,8 +83,9 @@ export function RunPanel({ run, notes, files, reached, activity, results, onResu
   const { state, workspace } = run;
   return (
     <>
+      {run.part && <button className="action" onClick={() => run.part && go({ type: "design", id: run.part.feature })}>Back to the feature</button>}
       <h2>{run.design.title}</h2>
-      <p className="goal">{run.design.goal}</p>
+      <p className="goal text"><Prose text={run.design.goal.replace(/^## /gm, "")} /></p>
       {(run.messages?.length ?? 0) > 0 && (
         <details>
           <summary>What you asked for later</summary>
