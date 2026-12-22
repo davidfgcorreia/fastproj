@@ -27,10 +27,11 @@ function usePicture(runId: string, page: number, version: Parameters<typeof fetc
   return { url, error };
 }
 
-function summary({ before, after, look = "unknown", filled_look }: PageSpeed) {
+function summary({ before, after, look = "unknown", filled_look, is_cut }: PageSpeed) {
   if (after.result === "failed") return after.problem;
   if (before.result === "absent") return "new page";
-  return look === "same" && filled_look === "different" ? "looks different with the data of the demo" : WORDS[look];
+  return look === "same" && filled_look === "different" ? "differs with the data of the demo, which can also be new times or ids"
+    : look === "same" && is_cut ? "looks the same, but parts that scroll were only compared as text" : WORDS[look];
 }
 
 function PageLook({ runId, page, index }: { runId: string; page: PageSpeed; index: number }) {

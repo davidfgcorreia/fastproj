@@ -1,8 +1,9 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
     io::Write,
+    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
 };
 
@@ -188,6 +189,10 @@ pub struct Conflict {
     /// Git marks the places in text. It cannot when a side deleted the file, or in a picture.
     pub is_marked: bool,
     content: u64,
+    /// The commit of the run and the one of the user, from before they came together.
+    sides: [String; 2],
+    /// How many characters a mark has.
+    mark: usize,
 }
 
 /// The conflicts of a run that nobody settled yet.
@@ -205,6 +210,7 @@ pub struct Unsettled {
 /// After an error the worktree is as it was before.
 pub fn bring_in(run: &Run, commit: &str) -> Result<Vec<Conflict>> {
     let merge = || -> Result<Vec<Conflict>> {
+        let ours = git(&run.workspace, &["rev-parse", "HEAD"])?;
         let options = ["-c", "rerere.enabled=false", "merge", "--quiet", "--no-ff", "--no-commit", commit];
         let merged = output(&run.workspace, None, &options)?;
         let files = git(&run.workspace, &["diff", "-z", "--no-relative", "--name-only", "--diff-filter=U"])?;
@@ -216,9 +222,13 @@ pub fn bring_in(run: &Run, commit: &str) -> Result<Vec<Conflict>> {
             let inside = file.strip_prefix(&prefix);
             let file = inside.with_context(|| format!("{file} has a conflict, and is outside of this project"))?;
             // Both sides moved the file away, each to another place. Those places are in the list too.
-            let Ok(content) = fs::read(run.workspace.join(file)) else { return Ok(None) };
-            let is_marked = MARKS.iter().any(|mark| has_mark(&content, *mark));
-            Ok(Some(Conflict { file: file.to_owned(), is_marked, content: hash(&Some(content)) }))
+            let Some(content) = content_of(&run.workspace.join(file)) else { return Ok(None) };
+            let size = git(&run.workspace, &["check-attr", "conflict-marker-size", "--", file])?;
+            let mark = size.rsplit(' ').next().and_then(|size| size.parse().ok()).unwrap_or(7);
+            let sides = [ours.clone(), commit.to_owned()];
+            let hash = hash(&Some(&content));
+            let conflict = Conflict { file: file.to_owned(), is_marked: false, content: hash, sides, mark };
+            Ok(Some(Conflict { is_marked: conflict.is_still_marked(run), ..conflict }))
         });
         let conflicts = conflicts.filter_map(Result::transpose).collect::<Result<_>>()?;
         // The agent settles the conflicts in the files. For git they are settled now.
@@ -235,22 +245,17 @@ pub fn unsettled(run: &Run, conflicts: &[Conflict]) -> Result<Unsettled> {
     if conflicts.is_empty() {
         return Ok(Unsettled::default());
     }
-    let read = |file: &str| fs::read(run.workspace.join(file)).ok();
-    let of_user = |file: &str| {
-        let found = output(&run.workspace, None, &["show", &format!("{}:./{file}", run.base)]);
-        found.ok().filter(|found| found.status.success()).map(|found| found.stdout)
-    };
-    let is_marked = |file: &String| {
-        let content = read(file).unwrap_or_default();
-        let count = MARKS.iter().filter(|mark| has_mark(&content, **mark)).count();
-        // A half-removed conflict is not settled. The agent can also have moved the code to another file.
-        let is_known = conflicts.iter().any(|conflict| conflict.is_marked && conflict.file == *file);
-        let has_divider = |content: &[u8]| has_mark(content, b'=');
-        count == 2
-            || is_known && (count > 0 || has_divider(&content) && !of_user(file).is_some_and(|it| has_divider(&it)))
+    // The agent can have moved the code to another file, with the marks.
+    let is_marked = |file: &String| match conflicts.iter().find(|conflict| conflict.file == *file) {
+        Some(conflict) => conflict.is_marked && conflict.is_still_marked(run),
+        None => {
+            let content = content_of(&run.workspace.join(file)).unwrap_or_default();
+            let has = |mark| content.split(|byte| *byte == b'\n').any(|line| is_mark(line, mark, 7));
+            has(b'<') && has(b'>')
+        }
     };
     let undecided = conflicts.iter().filter(|conflict| conflict.is_undecided(run)).map(|conflict| {
-        let is_of_user = read(&conflict.file) == of_user(&conflict.file);
+        let is_of_user = content_of(&run.workspace.join(&conflict.file)) == conflict.version(run, 1);
         format!("{} (now as on {})", conflict.file, if is_of_user { "your branch" } else { "the branch of this run" })
     });
     Ok(Unsettled {
@@ -261,22 +266,52 @@ pub fn unsettled(run: &Run, conflicts: &[Conflict]) -> Result<Unsettled> {
 
 impl Conflict {
     pub fn is_undecided(&self, run: &Run) -> bool {
-        !self.is_marked && hash(&fs::read(run.workspace.join(&self.file)).ok()) == self.content
+        !self.is_marked && hash(&content_of(&run.workspace.join(&self.file)).as_ref()) == self.content
+    }
+
+    /// The file as one of the sides had it.
+    fn version(&self, run: &Run, side: usize) -> Option<Vec<u8>> {
+        let name = format!("{}:./{}", self.sides[side], self.file);
+        let found = output(&run.workspace, None, &["cat-file", "blob", &name]).ok()?;
+        found.status.success().then_some(found.stdout)
+    }
+
+    /// Whether there is a line that git put there, and that neither side had.
+    ///
+    /// A heading in a text can look like the line between both sides, so what is above it counts as well.
+    fn is_still_marked(&self, run: &Run) -> bool {
+        let marks = |content: &[u8]| -> HashSet<(Vec<u8>, Vec<u8>)> {
+            let lines: Vec<_> = content.split(|byte| *byte == b'\n').map(<[u8]>::trim_ascii_end).collect();
+            let above = |place: usize| if place > 0 && lines[place][0] == b'=' { lines[place - 1] } else { b"" };
+            let found =
+                lines.iter().enumerate().filter(|(_, line)| b"<|=>".iter().any(|mark| is_mark(line, *mark, self.mark)));
+            found.map(|(place, line)| (above(place).to_vec(), line.to_vec())).collect()
+        };
+        let known: HashSet<_> =
+            [0, 1].iter().filter_map(|side| self.version(run, *side)).flat_map(|it| marks(&it)).collect();
+        let now = content_of(&run.workspace.join(&self.file)).unwrap_or_default();
+        marks(&now).iter().any(|mark| !known.contains(mark))
     }
 }
 
-/// The marks around a conflict. A project can make them longer than seven characters.
-const MARKS: [u8; 2] = *b"<>";
-
-fn has_mark(content: &[u8], mark: u8) -> bool {
-    content.split(|byte| *byte == b'\n').any(|line| {
-        let length = line.iter().take_while(|byte| **byte == mark).count();
-        let is_divider = mark == b'=' && matches!(line[length..], [] | [b'\r']);
-        length >= 7 && (is_divider || line.get(length) == Some(&b' '))
-    })
+/// `<<<<<<< name`, or `=======` on its own.
+fn is_mark(line: &[u8], mark: u8, size: usize) -> bool {
+    let line = line.trim_ascii_end();
+    let length = line.iter().take_while(|byte| **byte == mark).count();
+    length == size && if mark == b'=' { line.len() == size } else { matches!(line.get(size), None | Some(b' ')) }
 }
 
-fn hash(content: &Option<Vec<u8>>) -> u64 {
+/// What git keeps of a file. For a link that is where it leads.
+fn content_of(path: &Path) -> Option<Vec<u8>> {
+    let kind = path.symlink_metadata().ok()?.file_type();
+    if kind.is_symlink() {
+        return Some(fs::read_link(path).ok()?.into_os_string().into_vec());
+    }
+    // A folder here is a submodule.
+    Some(fs::read(path).unwrap_or_default())
+}
+
+fn hash(content: &Option<&Vec<u8>>) -> u64 {
     let mut hash = DefaultHasher::new();
     content.hash(&mut hash);
     hash.finish()

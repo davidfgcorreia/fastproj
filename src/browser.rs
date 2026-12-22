@@ -27,6 +27,8 @@ pub struct Appearance {
     /// A JPEG.
     pub picture: Vec<u8>,
     text: String,
+    /// Whether some of the page is in none of it but the text, because it scrolls inside or is very long.
+    pub is_cut: bool,
 }
 
 /// How high the window has to be so that nothing in it scrolls.
@@ -36,6 +38,16 @@ const SCROLLED_HEIGHT: &str = r#"() => {
     .filter((element) => element !== page && ["auto", "scroll"].includes(getComputedStyle(element).overflowY))
     .map((element) => element.scrollHeight - element.clientHeight);
   return Math.max(page.scrollHeight, innerHeight + Math.max(0, ...hidden));
+}"#;
+
+const IS_CUT: &str = r#"(most) => {
+  const page = document.scrollingElement;
+  return page.scrollHeight > most || page.scrollWidth > most || [...document.querySelectorAll("*")].some((element) => {
+    if (element === page) return false;
+    const { overflowX, overflowY } = getComputedStyle(element);
+    const scrolls = (overflow) => ["auto", "scroll"].includes(overflow);
+    return (scrolls(overflowY) && element.scrollHeight > element.clientHeight + 1) || (scrolls(overflowX) && element.scrollWidth > element.clientWidth + 1);
+  });
 }"#;
 
 pub struct Browser {
@@ -194,6 +206,7 @@ impl Browser {
         let height = self.run(SCROLLED_HEIGHT, &[])?.as_f64().unwrap_or_default().clamp(HEIGHT.into(), MOST);
         resize(self, height.ceil())?;
         thread::sleep(Duration::from_millis(150));
+        let is_cut = self.run(IS_CUT, &[json!(MOST)])? == true;
         let size = self.call("Page.getLayoutMetrics", json!({}))?;
         let [width, height] = ["width", "height"].map(|side| size["cssContentSize"][side].as_f64().unwrap_or_default());
         let (width, height) = (width.clamp(WIDTH.into(), MOST), height.clamp(HEIGHT.into(), MOST));
@@ -203,7 +216,7 @@ impl Browser {
         let picture = BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?;
         let text = self.run("() => document.body.innerText", &[])?;
         resize(self, HEIGHT.into())?;
-        Ok(Appearance { picture, text: text.as_str().unwrap_or_default().to_owned() })
+        Ok(Appearance { picture, text: text.as_str().unwrap_or_default().to_owned(), is_cut })
     }
 
     pub fn take_errors(&mut self) -> Vec<String> {

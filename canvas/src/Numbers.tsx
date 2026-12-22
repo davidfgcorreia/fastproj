@@ -4,7 +4,10 @@ import type { Loaded, PageSpeed, Report, Run, Speed } from "./api";
 const ms = (value: number) => `${Math.round(value)} ms`;
 const count = (value: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 
-/** Loads differ by chance. A change only counts when the two ranges do not overlap. */
+/** Nobody notices less, and a busy computer easily causes it. */
+const NOTICEABLE_MS = 20;
+
+/** Loads differ by chance. A change only counts when the two ranges are clearly apart. */
 function verdict(before: Loaded, after: Loaded) {
   if (after.result === "failed") return { tone: "failed", text: after.problem };
   if (after.result !== "shown") return undefined;
@@ -13,8 +16,8 @@ function verdict(before: Loaded, after: Loaded) {
     case "unknown": return { tone: "quiet", text: "not measured before" };
     case "failed": return { tone: "quiet", text: `Before: ${before.problem}` };
     case "shown":
-      if (after.range[0] > before.range[1]) return { tone: "failed", text: "slower" };
-      if (after.range[1] < before.range[0]) return { tone: "passed", text: "faster" };
+      if (after.range[0] >= before.range[1] + NOTICEABLE_MS) return { tone: "failed", text: "slower" };
+      if (after.range[1] <= before.range[0] - NOTICEABLE_MS) return { tone: "passed", text: "faster" };
       return { tone: "quiet", text: "no clear change" };
   }
 }

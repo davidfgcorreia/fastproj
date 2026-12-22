@@ -2,7 +2,9 @@
 
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -90,33 +92,20 @@ fn snapshot(repo: &Path, parent: &str) -> Result<String> {
     let folder = tempfile::tempdir()?;
     let index = folder.path().join("index");
     let run = |arguments: &[&str]| git_with_index(repo, &index, arguments);
-    run(&["read-tree", parent])?;
+    // It knows what the user staged, and which files git was told not to look at, for example because of passwords.
+    let staged = git(repo, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+    if Path::new(&staged).exists() {
+        fs::copy(staged, &index)?;
+    } else {
+        run(&["read-tree", parent])?;
+    }
     // Git would add the other repositories as links to their commits, and refuses those without one.
     let others: Vec<_> =
         nested_repositories(repo)?.iter().map(|folder| format!(":(exclude,literal){folder}")).collect();
     run(&["add", "--all", "--", "."].into_iter().chain(others.iter().map(String::as_str)).collect::<Vec<_>>())?;
-    // The user can stage a file that git would leave out.
-    let staged = git(repo, &["diff", "--cached", "--relative", "--name-only", "--diff-filter=A", "-z", "."])?;
-    for file in staged.split('\0').filter(|file| repo.join(file).is_file()) {
-        run(&["--literal-pathspecs", "add", "--force", "--", file])?;
-    }
-    // The user can stop following a file that git ignores from now on, and keep it.
-    let staged =
-        git(repo, &["diff", "--cached", "--relative", "--name-only", "--no-renames", "--diff-filter=D", "-z", "."])?;
-    for file in staged.split('\0').filter(|file| !file.is_empty() && repo.join(file).is_file()) {
-        if git(repo, &["check-ignore", "--quiet", "--", file]).is_ok() {
-            run(&["--literal-pathspecs", "rm", "--cached", "--quiet", "--", file])?;
-        }
-    }
-    let flagged = git(repo, &["ls-files", "-v", "-z", "."])?;
-    let flagged = flagged.split('\0').filter_map(|line| line.split_once(' '));
-    let hidden: BTreeSet<_> = flagged.filter(|(tag, _)| is_hidden(tag)).map(|(_, file)| file).collect();
-    let changed = run(&["diff", "--cached", "--relative", "--name-only", "--no-renames", "-z", parent, "--", "."])?;
-    for file in changed.split('\0').filter(|file| hidden.contains(file)) {
-        run(&["--literal-pathspecs", "reset", "--quiet", parent, "--", file])?;
-    }
     let tree = run(&["write-tree"])?;
-    ensure!(tree != git(repo, &["rev-parse", &format!("{parent}^{{tree}}")])?, "there are no uncommitted changes");
+    let changed = git(repo, &["diff-tree", "-r", "--relative", "--name-only", parent, &tree])?;
+    ensure!(!changed.is_empty(), "there are no uncommitted changes");
     run(&["commit-tree", &tree, "-p", parent, "-m", "Uncommitted changes"])
 }
 
@@ -210,7 +199,7 @@ fn try_merge(repo: &Path, branch: &str, base: &str) -> Result<(MergePlan, Option
     }
     let options = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", &branch];
     let merged = output(repo, None, &options)?;
-    let text = String::from_utf8(merged.stdout)?;
+    let text = String::from_utf8_lossy(&merged.stdout);
     let mut parts = text.split('\0').filter(|part| !part.is_empty()).map(str::to_owned);
     let tree = parts.next();
     match merged.status.code() {
@@ -238,11 +227,12 @@ pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<Merge
     let top = &worktree_of(repo)?;
     let old = git(top, &["rev-parse", "--verify", "HEAD"])?;
     let touched = Touched::between(top, &old, &tree)?;
-    touched.refuse_lost_work(top)?;
+    touched.refuse_lost_work(top, &old, &tree)?;
+    let made = touched.new_folders(top);
     let settings = ["-c", "commit.gpgSign=false", "commit-tree", &tree, "-m", title];
     let new = git(top, &[settings.as_slice(), &["-p", &old, "-p", &format!("refs/heads/{branch}")]].concat())?;
     if let Err(error) = git(top, &["read-tree", "-m", "-u", &old, &new]) {
-        touched.restore(top, &old)?;
+        touched.restore(top, &old, &made)?;
         return Err(error.context("nothing was merged"));
     }
     let into = format!("refs/heads/{}", plan.into);
@@ -274,12 +264,30 @@ struct Touched {
     added: BTreeSet<PathBuf>,
     edited: BTreeSet<PathBuf>,
     deleted: BTreeSet<PathBuf>,
+    /// Submodules that move to another commit. Git leaves their folders alone.
+    submodules: BTreeSet<PathBuf>,
 }
 
 impl Touched {
     fn between(top: &Path, old: &str, new: &str) -> Result<Self> {
         let list = |filter| paths(top, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", filter, old, new]);
+        // `:<old mode> <new mode> ...`, and then the path.
+        let raw = output(top, None, &["diff-tree", "-r", "-z", "--raw", "--no-renames", old, new])?.stdout;
+        let mut parts = raw.split(|byte| *byte == 0);
+        let mut submodules = BTreeSet::new();
+        while let (Some(modes), Some(file)) = (parts.next(), parts.next()) {
+            let is_link = |mode: &[u8]| mode.ends_with(b"160000");
+            let mut modes = modes.split(|byte| *byte == b' ');
+            let (was, is) = (modes.next().is_some_and(is_link), modes.next().is_some_and(is_link));
+            let file = PathBuf::from(OsStr::from_bytes(file));
+            // The folder has a repository of its own, with work that this one knows nothing about.
+            ensure!(!was || is, "The run takes away the submodule {}. Merge it yourself.", file.display());
+            if is {
+                submodules.insert(file);
+            }
+        }
         Ok(Self {
+            submodules,
             added: list("--diff-filter=A")?,
             edited: list("--diff-filter=ad")?,
             deleted: list("--diff-filter=D")?,
@@ -291,7 +299,7 @@ impl Touched {
     }
 
     /// Refuses when one of the files, or something in their way, is not exactly as it was committed.
-    fn refuse_lost_work(&self, top: &Path) -> Result<()> {
+    fn refuse_lost_work(&self, top: &Path, old: &str, new: &str) -> Result<()> {
         let refuse = |file: &Path| -> Result<()> {
             let file = file.display();
             bail!(
@@ -299,17 +307,43 @@ impl Touched {
             )
         };
         // Git says nothing about changes in files with these flags.
-        let flagged = git(top, &["ls-files", "-v", "-z"])?;
-        for (tag, file) in flagged.split('\0').filter_map(|line| line.split_once(' ')) {
-            if is_hidden(tag) && self.contains(Path::new(file)) && top.join(file).symlink_metadata().is_ok() {
+        let flagged = output(top, None, &["ls-files", "-v", "-z"])?.stdout;
+        for entry in flagged.split(|byte| *byte == 0).filter(|entry| entry.len() > 2) {
+            let file = Path::new(OsStr::from_bytes(&entry[2..]));
+            // Files that a sparse checkout leaves out have a flag as well.
+            let is_hidden =
+                entry[0].is_ascii_lowercase() || entry[0] == b'S' && top.join(file).symlink_metadata().is_ok();
+            if is_hidden && self.contains(file) {
+                let file = file.display();
                 bail!("The run changed {file}, and you told git not to look at your version of it. Merge it yourself.");
             }
         }
-        let diff = ["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all", "HEAD"];
-        let unstaged = paths(top, &diff)?;
-        let staged = paths(top, &[diff.as_slice(), &["--cached"]].concat())?;
-        if let Some(file) = unstaged.iter().chain(&staged).find(|file| self.contains(file)) {
+        // What is staged can be a version that is nowhere else, and git would mix it with the merge.
+        let staged = paths(top, &["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--cached", "HEAD"])?;
+        if let Some(file) = staged.first() {
+            bail!("{} is staged. Commit or unstage what you staged first.", file.display());
+        }
+        let ignores = if self.submodules.is_empty() { "all" } else { "none" };
+        let ignores = format!("--ignore-submodules={ignores}");
+        let unstaged = paths(top, &["diff", "-z", "--name-only", "--no-relative", "--no-renames", &ignores, "HEAD"])?;
+        if let Some(file) = unstaged.iter().find(|file| self.contains(file)) {
             refuse(file)?;
+        }
+        // A filter can hide a change, such as a password that it takes out. And one that fails would stop the merge.
+        for file in self.filtered(top)? {
+            let version = |commit: &str| -> Result<Option<Vec<u8>>> {
+                let name = file.to_str().context("the name of a file with a filter is not valid text")?;
+                let found = output(top, None, &["cat-file", "--filters", &format!("{commit}:{name}")])?;
+                let errors = String::from_utf8_lossy(&found.stderr);
+                ensure!(found.status.success(), "the filter for {name} does not work: {}", errors.trim());
+                Ok(Some(found.stdout))
+            };
+            if !self.deleted.contains(file) {
+                version(new)?;
+            }
+            if !self.added.contains(file) && version(old)? != fs::read(top.join(file)).ok() {
+                refuse(file)?;
+            }
         }
         for file in &self.added {
             for part in file.ancestors().filter(|part| !part.as_os_str().is_empty()) {
@@ -328,27 +362,70 @@ impl Touched {
         Ok(())
     }
 
+    /// The files that git changes when it writes or reads them.
+    fn filtered(&self, top: &Path) -> Result<Vec<&PathBuf>> {
+        let files: Vec<_> = [&self.added, &self.edited, &self.deleted].into_iter().flatten().collect();
+        let mut found = Vec::new();
+        for files in files.chunks(MANY) {
+            let names: Vec<_> = files.iter().map(|file| file.to_string_lossy()).collect();
+            let command = ["check-attr", "-z", "filter", "--"].into_iter().chain(names.iter().map(AsRef::as_ref));
+            let answer = git(top, &command.collect::<Vec<_>>())?;
+            // Three parts for each file: its name, `filter`, and the value.
+            let values = answer.split('\0').skip(2).step_by(3);
+            found.extend(files.iter().zip(values).filter(|(_, value)| *value != "unspecified").map(|(file, _)| *file));
+        }
+        Ok(found)
+    }
+
+    /// The folders that the merge makes, the innermost first.
+    fn new_folders(&self, top: &Path) -> Vec<PathBuf> {
+        let folders = self.added.iter().flat_map(|file| file.ancestors().skip(1));
+        let new: BTreeSet<_> = folders.filter(|folder| top.join(folder).symlink_metadata().is_err()).collect();
+        new.into_iter().rev().map(Path::to_owned).collect()
+    }
+
     /// Takes back a merge that stopped halfway. Everything it touched was as committed before.
-    fn restore(&self, top: &Path, commit: &str) -> Result<()> {
+    fn restore(&self, top: &Path, commit: &str, made: &[PathBuf]) -> Result<()> {
         for file in &self.added {
             let _ = fs::remove_file(top.join(file));
-            // Only works for folders that are empty now, which git would not have kept.
-            for folder in file.ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty()) {
-                let _ = fs::remove_dir(top.join(folder));
+        }
+        for folder in made {
+            let _ = fs::remove_dir(top.join(folder));
+        }
+        let changed = || {
+            paths(
+                top,
+                &["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all", commit],
+            )
+        };
+        let is_old = |file: &&PathBuf| self.edited.contains(*file) || self.deleted.contains(*file);
+        let restore = |files: &[&PathBuf]| {
+            let names: Vec<_> = files.iter().map(|file| file.to_string_lossy()).collect();
+            let command = ["--literal-pathspecs", "restore", "--worktree", "--source", commit, "--"];
+            git(top, &command.into_iter().chain(names.iter().map(AsRef::as_ref)).collect::<Vec<_>>())
+        };
+        let files = changed()?;
+        for files in files.iter().filter(is_old).collect::<Vec<_>>().chunks(MANY) {
+            if restore(files).is_err() {
+                // One bad file must not keep the others from coming back.
+                files.iter().for_each(|file| drop(restore(&[file])));
             }
         }
-        let diff = ["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all", commit];
-        for file in paths(top, &diff)?.iter().filter(|file| self.edited.contains(*file) || self.deleted.contains(*file))
-        {
-            let file = file.to_str().context("the name of a file is not valid text")?;
-            git(top, &["--literal-pathspecs", "restore", "--worktree", "--source", commit, "--", file])?;
-        }
+        let left: Vec<_> = changed()?.iter().filter(is_old).map(|file| file.display().to_string()).collect();
+        ensure!(left.is_empty(), "The merge stopped halfway. Bring these back with `git restore`: {}", left.join(", "));
         Ok(())
     }
 }
 
+/// How many files fit in one command.
+const MANY: usize = 500;
+
 fn paths(repo: &Path, command: &[&str]) -> Result<BTreeSet<PathBuf>> {
-    Ok(git(repo, command)?.split('\0').filter(|file| !file.is_empty()).map(PathBuf::from).collect())
+    let found = output(repo, None, command)?;
+    let errors = String::from_utf8_lossy(&found.stderr);
+    ensure!(found.status.success(), "git {}: {}", command[0], errors.trim());
+    let files = found.stdout.split(|byte| *byte == 0).filter(|file| !file.is_empty());
+    Ok(files.map(|file| PathBuf::from(OsStr::from_bytes(file))).collect())
 }
 
 fn files_below(top: &Path, folder: &Path) -> Result<Vec<PathBuf>> {
@@ -362,9 +439,4 @@ fn files_below(top: &Path, folder: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(found)
-}
-
-/// Whether `git ls-files -v` says that git does not look at the file, for example because it holds passwords.
-fn is_hidden(tag: &str) -> bool {
-    tag == "S" || tag.starts_with(char::is_lowercase)
 }

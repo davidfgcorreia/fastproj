@@ -40,6 +40,9 @@ pub struct PageSpeed {
     /// which can also be a random number in the new data.
     #[serde(default)]
     pub filled_look: Look,
+    /// Some of the page is not in the pictures, so only its text was compared.
+    #[serde(default)]
+    pub is_cut: bool,
 }
 
 /// How the page looks now, compared with before.
@@ -226,6 +229,7 @@ pub fn measure(
             after: loaded(new_loads),
             look,
             filled_look: Look::Unknown,
+            is_cut: new_picture.is_cut,
         });
     }
     if let Some(demo) = demo {
@@ -256,6 +260,7 @@ fn look_filled(
             Ok(picture)
         };
         let new = shoot(after, Shot::FilledAfter)?;
+        page.is_cut |= new.is_cut;
         if let Some(app) = before.as_mut().filter(|_| page.before != Loaded::Absent) {
             let is_same = shoot(app, Shot::FilledBefore)? == new;
             page.filled_look = if is_same { Look::Same } else { Look::Different };

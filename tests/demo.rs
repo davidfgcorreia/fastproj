@@ -178,6 +178,13 @@ fn a_page_that_looks_different_is_noticed_also_below_the_window() {
         Box::leak(format!("<h1>Stats</h1><div style='height:9500px'></div>{words}").into_boxed_str())
     };
     assert_eq!(look(endless("old"), endless("new")), Look::Different);
+    let list = |color: &str| -> &'static str {
+        let rows = format!("<p style='height:900px'></p><p style='color:{color}'>Row</p>");
+        Box::leak(format!("<h1>Stats</h1><div style='height:300px;overflow-y:auto'>{rows}</div>").into_boxed_str())
+    };
+    // The picture does not show it, so at least the report has to say so.
+    assert!(compare(Some(app(list("red"))), &mut app(list("green")))[0].is_cut);
+    assert!(!compare(Some(app(page)), &mut app(page))[0].is_cut);
     let clock = "<h1></h1><script>document.querySelector('h1').textContent = Math.random()</script>";
     assert_eq!(look(clock, clock), Look::Unsteady);
     assert_eq!(compare(None, &mut app(page))[0].look, Look::Unknown);
@@ -220,11 +227,12 @@ fn a_slower_page_is_noticed_and_the_same_page_is_not() {
             other => panic!("{other:?}"),
         }
     };
-    // The screen calls a page slower when even its fastest load took longer than every load before.
+    // The screen calls a page slower when even its fastest load took this much longer than every load before.
+    let noticeable = 20.0;
     let (before, after) = speeds(slow);
-    assert!(after.0 > before.1, "{before:?} {after:?}");
+    assert!(after.0 >= before.1 + noticeable, "{before:?} {after:?}");
     let (before, after) = speeds(quick);
-    assert!(after.0 <= before.1 && before.0 <= after.1, "{before:?} {after:?}");
+    assert!(after.0 < before.1 + noticeable && before.0 < after.1 + noticeable, "{before:?} {after:?}");
 }
 
 #[test]

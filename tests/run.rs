@@ -1008,10 +1008,12 @@ async fn the_users_git_settings_do_not_change_a_merge() {
     sh(&lab.repo, &format!("git branch -M main; echo 1 > s.txt; {COMMIT_ALL} s; git config merge.autoStash true"));
     let (_, run) = ended(&lab).await;
     sh(&lab.repo, "echo staged > s.txt; git add s.txt; echo unstaged >> s.txt; echo mine > ok.txt");
+    refuses_to_merge(&lab, &run, "s.txt is staged");
+    sh(&lab.repo, "git reset -q");
     refuses_to_merge(&lab, &run, "overwrite ok.txt");
     sh(&lab.repo, "git checkout ok.txt; git config branch.main.mergeOptions '--no-commit --autostash'");
     assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
-    assert_eq!(sh(&lab.repo, "git status --short; git stash list; git show :s.txt"), "MM s.txt\nstaged\n");
+    assert_eq!(sh(&lab.repo, "git status --short; git stash list"), " M s.txt\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1220,4 +1222,111 @@ async fn a_file_that_git_no_longer_follows_is_deleted_in_the_review() {
     sh(&lab.repo, &script);
     let (_, files) = reviewed(&lab.runs, &lab.repo, None).await;
     assert_eq!(files, [".env"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_inside_a_submodule_is_safe_from_a_merge() {
+    for (work, change, reason) in [
+        ("sh:git rm -qf sub; echo file > sub", "echo mine > sub/lib.txt", "takes away the submodule sub"),
+        ("work", "echo mine > sub/lib.txt", ""),
+    ] {
+        let lab = lab(work);
+        let script = format!(
+            "git init -q ../lib; cd ../lib; echo 1 > lib.txt; {COMMIT_ALL} lib; cd ../repo
+             git -c protocol.file.allow=always submodule --quiet add ../lib sub; {COMMIT_ALL} sub"
+        );
+        sh(&lab.repo, &script.replace("../repo", lab.repo.to_str().unwrap()));
+        let (_, run) = ended(&lab).await;
+        sh(&lab.repo, change);
+        if reason.is_empty() {
+            assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+        } else {
+            sh(&run.workspace, "git ls-files -s sub | grep -v ^160000");
+            refuses_to_merge(&lab, &run, reason);
+        }
+        assert_eq!(sh(&lab.repo, "cat sub/lib.txt"), "mine\n");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_looks_through_filters() {
+    let lab = lab("sh:echo agent >> c.cfg; echo a > a.bin");
+    let filters = "git config filter.strip.clean 'grep -v password'; git config filter.strip.smudge cat
+        git config filter.broken.clean cat; git config filter.broken.smudge cat; git config filter.broken.required true";
+    let files = "printf 'c.cfg filter=strip\\n*.bin filter=broken\\n' > .gitattributes; echo 1 > c.cfg";
+    sh(&lab.repo, &format!("git branch -M main; {filters}; {files}; {COMMIT_ALL} s"));
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "echo password=1 >> c.cfg");
+    refuses_to_merge(&lab, &run, "overwrite c.cfg");
+    assert_eq!(sh(&lab.repo, "cat c.cfg"), "1\npassword=1\n");
+    sh(&lab.repo, "echo 1 > c.cfg; git config filter.broken.smudge false");
+    refuses_to_merge(&lab, &run, "the filter for a.bin does not work");
+    sh(&lab.repo, "git config filter.broken.smudge cat");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_strange_file_name_and_an_empty_folder_survive_a_failed_merge() {
+    let lab = lab("sh:echo a > ro/a.txt; mkdir -p empty/new; echo a > empty/new/a.txt");
+    sh(
+        &lab.repo,
+        &format!("git branch -M main; mkdir ro; echo 1 > ro/a.txt; touch \"$(printf 'caf\\351.txt')\"; {COMMIT_ALL} s"),
+    );
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "mkdir empty; chmod 555 ro");
+    refuses_to_merge(&lab, &run, "nothing was merged");
+    assert_eq!(sh(&lab.repo, "ls -d empty; ls empty; chmod 755 ro"), "empty\n");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_both_sides_changed_is_not_forgotten() {
+    let lab = lab("sh:ln -sfn v2 current");
+    sh(&lab.repo, &format!("git branch -M main; mkdir v1 v2 v3; ln -s v1 current; {COMMIT_ALL} s"));
+    let (run, state) = ended(&lab).await;
+    sh(&lab.repo, &format!("ln -sfn v3 current; {COMMIT_ALL} mine"));
+    lab.runs.resolve(&state.id).unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(lab.runs.plan_merge(&state.id).unwrap().undecided, ["current (now as on the branch of this run)"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leftovers_of_a_conflict_are_told_from_headings() {
+    // `left` is what the agent leaves behind.
+    for (size, agent, user, left, is_settled) in [
+        ("", "agent", "user", "agent\\nuser\\n||||||| 1234567\\nold", false),
+        ("", "agent", "Title\\n=======\\nuser", "agent\\n=======\\nuser", false),
+        ("", "agent", "Title\\n=======\\nuser", "Title\\n=======\\nagent user", true),
+        ("", "Title\\n=======\\nagent", "user", "Title\\n=======\\nagent user", true),
+        ("5", "agent", "user", "<<<<< HEAD\\nagent\\n=====\\nuser\\n>>>>> 1234567", false),
+    ] {
+        let lab = lab(&format!("sh:printf '{agent}\\n' > both.txt"));
+        let attributes = format!("echo 'both.txt conflict-marker-size={size}' > .gitattributes;");
+        let attributes = if size.is_empty() { "" } else { &attributes };
+        sh(&lab.repo, &format!("git branch -M main; {attributes} echo old > both.txt; {COMMIT_ALL} s"));
+        let (run, state) = ended(&lab).await;
+        sh(&lab.repo, &format!("printf '{user}\\n' > both.txt; {COMMIT_ALL} mine"));
+        lab.runs.resolve(&state.id).unwrap();
+        run.drive().await.unwrap();
+        run.resume(&format!("sh:printf '{left}\\n' > both.txt")).unwrap();
+        run.drive().await.unwrap();
+        assert_eq!(lab.runs.plan_merge(&state.id).is_ok(), is_settled, "{left}");
+    }
+}
+
+#[test]
+fn a_review_has_everything_that_is_staged() {
+    let lab = lab("x");
+    let start = "echo build > .gitignore; echo 1 > conf.txt; ln -s nowhere out; echo 1 > s.sh";
+    sh(&lab.repo, &format!("{start}; {COMMIT_ALL} s; git config core.fileMode false"));
+    let staged = "mkdir build; git mv conf.txt build/conf.txt; ln -s nowhere build/link; git add -f build/link
+        git update-index --chmod=+x s.sh; echo out >> .gitignore; git rm -q --cached out; touch \"$(printf 'caf\\351.txt')\"";
+    sh(&lab.repo, staged);
+    let before = sh(&lab.repo, "git status --porcelain=v2");
+    let taken = local::take(&lab.repo, None).unwrap();
+    let found = sh(&lab.repo, &format!("git show --format= --name-status --no-renames {}", taken.head));
+    let expected =
+        "M\t.gitignore\nA\tbuild/conf.txt\nA\tbuild/link\nA\t\"caf\\351.txt\"\nD\tconf.txt\nD\tout\nM\ts.sh\n";
+    assert_eq!(found, expected);
+    assert_eq!(sh(&lab.repo, "git status --porcelain=v2"), before);
 }

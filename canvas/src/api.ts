@@ -82,7 +82,7 @@ export type Loaded =
   | { result: "unknown" };
 /** Whether the page looks as before. `unsteady` pages look different each time they are opened. */
 export type Look = "same" | "different" | "unsteady" | "unknown";
-export type PageSpeed = { path: string; before: Loaded; after: Loaded; look?: Look; filled_look?: Look };
+export type PageSpeed = { path: string; before: Loaded; after: Loaded; look?: Look; filled_look?: Look; is_cut?: boolean };
 export type Report = {
   pages: PageSpeed[];
   note: string | null;

@@ -58,6 +58,12 @@ test("a block that both named the same is one block", () => {
   expect(after.blocks.map(({ key, label }) => [key, label])).toEqual([["new-1", "GET /api/sums"]]);
 });
 
+test("a new block takes the name that the user gave another one", () => {
+  const sums = block("new-7", "endpoint", "GET /api/sums");
+  const after = answered(toDesign({ ...sent, blocks: [totals, sums] }), { ...sent, blocks: [{ ...totals, label: "GET /api/sums" }] });
+  expect(after.blocks.map(({ key, label }) => [key, label])).toEqual([["new-1", "GET /api/sums"]]);
+});
+
 test("Claude describes a block from the code that the user only added", () => {
   const page = { ...block("page:/orders", "page", "/orders"), isNew: false };
   const graph = { ...NOTHING, nodes: [{ id: "page:/orders" }] } as Graph;

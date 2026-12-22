@@ -171,7 +171,9 @@ function share(answer: Draft, sent: Draft, now: Draft): { answer: Draft; now: Dr
     now: { ...now, blocks },
     answer: {
       ...answer,
-      blocks: answer.blocks.map((block) => ({ ...block, key: key(block.key) })),
+      // The answer can also still have the block that the user gave this name.
+      blocks: answer.blocks.filter((block) => !answer.blocks.some((other) => other.key === keys.get(block.key)))
+        .map((block) => ({ ...block, key: key(block.key) })),
       links: answer.links.map((link) => ({ ...link, from: key(link.from), to: key(link.to) })),
     },
   };

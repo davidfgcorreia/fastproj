@@ -188,9 +188,16 @@ async fn reach(
     State(project): State<Arc<Project>>,
     Query(query): Query<ReachQuery>,
 ) -> Result<Json<Vec<Reached>>, Failure> {
-    let graph = project.graph.lock().unwrap_or_else(PoisonError::into_inner);
-    let links = graph.as_ref().map(|graph| graph.links.iter()).into_iter().flatten();
-    Ok(Json(reached(links, &[query.block])))
+    let work = move || -> anyhow::Result<Vec<Reached>> {
+        let mut graph = project.graph.lock().unwrap_or_else(PoisonError::into_inner);
+        // A tab can stay open while fastproj starts again.
+        let graph = match &mut *graph {
+            Some(graph) => graph,
+            none => none.insert(analyze(&project.root)?.architecture),
+        };
+        Ok(reached(graph.links.iter(), &[query.block]))
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await.context("analysis stopped")??))
 }
 
 #[derive(Deserialize)]

@@ -28,7 +28,8 @@ fn run(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<Str
     let errors = String::from_utf8_lossy(&output.stderr);
     let settings = arguments.iter().take_while(|argument| **argument == "-c" || argument.contains('=')).count();
     ensure!(output.status.success(), "git {}: {}", arguments.get(settings).unwrap_or(&""), errors.trim());
-    Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
+    // One file with a strange name must not make the whole repo unusable.
+    Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_owned())
 }
 
 /// For commands whose exit code is an answer.

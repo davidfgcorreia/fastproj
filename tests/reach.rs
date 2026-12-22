@@ -61,6 +61,17 @@ fn a_change_reaches_the_pages_that_use_it_or_show_its_data() {
 }
 
 #[test]
+fn an_endpoint_can_write_through_another_one() {
+    let links = [
+        link("endpoint:POST /checkout", LinkKind::Http, "endpoint:POST /orders"),
+        link("endpoint:POST /orders", LinkKind::Writes, "table:orders"),
+        link("page:/print", LinkKind::Reads, "table:orders"),
+    ];
+    let expected = ["page:/print Data endpoint:POST /checkout endpoint:POST /orders table:orders"];
+    assert_eq!(pages(&links, &["endpoint:POST /checkout"]), expected);
+}
+
+#[test]
 fn blocks_that_use_each_other_do_not_go_round_forever() {
     let links = [
         link("component:Tree", LinkKind::Renders, "component:Leaf"),
