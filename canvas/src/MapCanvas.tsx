@@ -1,6 +1,6 @@
 import { Background, ConnectionMode, Controls, type Edge, Handle, MarkerType, type Node, type NodeProps, Position, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { GraphNode, TicketStatus } from "./api";
+import type { Finding, GraphNode, TicketStatus } from "./api";
 import type { Place } from "./design/Chat";
 import type { Sketch } from "./design/features";
 import { Block, type BlockNode } from "./Block";
@@ -10,7 +10,9 @@ import type { ShownGraph } from "./GraphCanvas";
 import { type Box, NODE, type Size } from "./layout";
 import { liveSize, type useLivePages } from "./live";
 import { bundle, type Matrix, matrix } from "./matrix";
+import type { Presence } from "./presence";
 import { linkId, type Selection } from "./selection";
+import { hasChanged } from "./simplify";
 
 /** Below this the text of a block cannot be read, so its box only shows a name. */
 const FAR = 0.36;
@@ -22,7 +24,7 @@ const TALLEST = 190;
 
 type LaneNode = Node<{ flow: string; count: number; isChosen?: boolean; onChoose?: () => void }, "lane">;
 type ColumnNode = Node<{ column: Column }, "column">;
-type CellNode = Node<{ flow: string; column: Column; count: number; planned: number; isFar: boolean; isChosen: boolean }, "cell">;
+type CellNode = Node<{ flow: string; column: Column; count: number; planned: number; planWord: string; isFar: boolean; isChosen: boolean }, "cell">;
 
 const Lane = ({ data: { flow, count, isChosen, onChoose } }: NodeProps<LaneNode>) => (
   <div className="lane" data-chosen={isChosen}><div><strong>{onChoose ? <button aria-pressed={isChosen} title={`Say what you want for ${flow}`} onClick={onChoose}>{flow}</button> : flow}</strong><span>{count} {count === 1 ? "block" : "blocks"}</span></div></div>
@@ -30,10 +32,10 @@ const Lane = ({ data: { flow, count, isChosen, onChoose } }: NodeProps<LaneNode>
 const ColumnHead = ({ data: { column } }: NodeProps<ColumnNode>) => (
   <div className="column" data-kind={column}><strong>{COLUMN_NAMES[column]}</strong></div>
 );
-const Cell = ({ data: { flow, column, count, planned, isFar, isChosen } }: NodeProps<CellNode>) => (
+const Cell = ({ data: { flow, column, count, planned, planWord, isFar, isChosen } }: NodeProps<CellNode>) => (
   <div className="cell" data-kind={column} data-far={isFar} data-empty={count === 0} data-planned={planned > 0} data-chosen={isChosen}>
     <Handle type="target" position={Position.Left} />
-    <strong>{flow}</strong><span>{COLUMN_NAMES[column]} · {count}{planned > 0 && `, ${planned} in this design`}</span>
+    <strong>{flow}</strong><span>{COLUMN_NAMES[column]} · {count}{planned > 0 && `, ${planned} ${planWord}`}</span>
     <Handle type="source" position={Position.Right} />
   </div>
 );
@@ -61,6 +63,8 @@ type Props = {
   onSelect: (selection: Selection | undefined) => void;
   /** Blocks to go to. `count` makes the same ones new again. */
   target: { ids: string[]; count: number } | undefined;
+  /** What the map shows about the work of an agent. */
+  review?: { findings: Finding[]; presence: ReadonlyMap<string, Presence> | undefined };
   /** What the map needs when it is designed on. */
   design?: {
     sketches: ReadonlyMap<string, Sketch>;
@@ -73,6 +77,10 @@ type Props = {
   };
 };
 
+const remarksOn = ({ location, end, parts = [] }: GraphNode, findings: Finding[]) => findings.filter(({ file, line }) => (
+  [{ ...location, end }, ...parts].some((part) => file === part.file && line >= part.line && line <= part.end)
+)).length;
+
 const gap = 12;
 /** A block that changes shows how it is and how it will be, next to each other. */
 function sizeWith(picture: Drawn | undefined, sketch: Sketch | undefined): Size {
@@ -81,7 +89,7 @@ function sizeWith(picture: Drawn | undefined, sketch: Sketch | undefined): Size 
   return { width: after.width + (before ? before.width + gap : 0), height: Math.max(after.height, before?.height ?? 0) + (before ? 20 : 0) };
 }
 
-function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, design }: Props) {
+function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, review, design }: Props) {
   const [placed, setPlaced] = useState<{ graph: ShownGraph; map: Matrix }>();
   const [error, setError] = useState<string>();
   const { fitView, fitBounds } = useReactFlow();
@@ -99,7 +107,7 @@ function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, desig
     let isCurrent = true;
     const size = (node: GraphNode): Size => {
       const own = sizeWith(drawn.get(node.id), sketches?.get(node.id));
-      if (node.kind !== "page") return own;
+      if (node.kind !== "page" || ("change" in node && node.change === "removed")) return own;
       const page = pages.get(node.id);
       return page ? liveSize(page) : { width: own.width, height: own.height + 38 };
     };
@@ -121,25 +129,26 @@ function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, desig
     if (!map) return [];
     const at = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) => ({ position: { x, y }, width, height });
     const planned = new Map<string, number>();
-    for (const { id, change } of graph.nodes) {
-      const cell = map.cellOf.get(id);
-      if (change && cell) planned.set(cell, (planned.get(cell) ?? 0) + 1);
+    for (const node of graph.nodes) {
+      const cell = map.cellOf.get(node.id);
+      if (hasChanged(node) && cell) planned.set(cell, (planned.get(cell) ?? 0) + 1);
     }
     return [
       ...map.rows.map((row): LaneNode => ({ id: row.id, type: "lane", ...at(row), selectable: false, focusable: false, zIndex: -3, data: { ...row, isChosen: place === row.id, onChoose: onPlace && (() => onPlace({ id: row.id, name: `the flow ${row.flow}` })) } })),
       ...map.columns.map((column): ColumnNode => ({ id: column.id, type: "column", ...at(column), selectable: false, focusable: false, data: column })),
-      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.flow}, ${COLUMN_NAMES[cell.column]}`, data: { ...cell, isFar, planned: planned.get(cell.id) ?? 0, isChosen: place === cell.id } })),
+      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.flow}, ${COLUMN_NAMES[cell.column]}`, data: { ...cell, isFar, planned: planned.get(cell.id) ?? 0, planWord: review ? "changed" : "in this design", isChosen: place === cell.id } })),
       // An open live page would load again if it left the canvas.
       ...graph.nodes.filter((block) => map.blocks.has(block.id) && (!isFar || pages.has(block.id))).map((block): BlockNode => ({
         id: block.id, type: "block", ...at(map.blocks.get(block.id) ?? { x: 0, y: 0, ...NODE }),
         className: near && !near.has(block.id) ? "aside" : undefined, hidden: false, selected: block.id === chosen, style: isFar ? { visibility: "hidden" } : undefined,
         data: {
           block, change: block.change, picture: drawn.get(block.id)?.url, sketch: sketches?.get(block.id), isBeingDrawn: drawing?.has(block.id), ticket: tickets?.get(block.id), isDrawing: design?.onConnect !== undefined,
-          controls: block.kind === "page" && block.change !== "to-add" ? live.controls(block) : undefined,
+          remarks: review && remarksOn(block, review.findings), presence: review?.presence?.get(block.id),
+          controls: block.kind === "page" && block.change !== "to-add" && block.change !== "removed" ? live.controls(block) : undefined,
         },
       })),
     ];
-  }, [map, graph, isFar, drawn, pages, chosen, near, sketches, drawing, tickets, place, isDesigning]);
+  }, [map, graph, isFar, drawn, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review]);
 
   const edges = useMemo<Edge[]>(() => {
     if (!map) return [];
@@ -151,13 +160,13 @@ function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, desig
     }
     const isInside = (link: { from: string; to: string }) => map.cellOf.get(link.from) === map.cellOf.get(link.to);
     const shown = graph.links.length <= MANY_LINKS ? graph.links
-      : graph.links.filter((link) => isInside(link) || link.change || link.from === chosen || link.to === chosen || (selection?.type === "link" && selection.id === linkId(link)));
+      : graph.links.filter((link) => isInside(link) || hasChanged(link) || link.from === chosen || link.to === chosen || (selection?.type === "link" && selection.id === linkId(link)));
     return shown.map((link) => {
       const id = linkId(link);
       const isNear = link.from === chosen || link.to === chosen;
       const tone = isNear ? "near" : near || !isInside(link) ? "quiet" : "";
       return {
-        id, source: link.from, target: link.to, markerEnd, className: `${link.certainty} ${link.change ? "added" : tone}`, label: isNear ? link.kind : undefined,
+        id, source: link.from, target: link.to, markerEnd, className: `${link.certainty} ${hasChanged(link) ? (link.change === "removed" ? "removed" : "added") : tone}`, label: isNear ? link.kind : undefined,
         selected: selection?.type === "link" && selection.id === id, zIndex: isNear ? 2 : 0,
       };
     });

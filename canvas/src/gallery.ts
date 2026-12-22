@@ -3,8 +3,8 @@ import { fetchComponentPicture, fetchGallery, type Gallery, makeGallery, type Pi
 
 export type Drawn = Picture & { url: string };
 
-/** What the components look like in the running app, by block id. The first visit after a commit takes the pictures. */
-export function useGallery() {
+/** What the components look like in the running app, by block id. The first visit after a commit takes the pictures, unless `mayStart` is false. */
+export function useGallery(mayStart = true) {
   const [gallery, setGallery] = useState<Gallery>();
   const [drawn, setDrawn] = useState<ReadonlyMap<string, Drawn>>(new Map());
   const [error, setError] = useState<string>();
@@ -18,7 +18,7 @@ export function useGallery() {
       if (!isCurrent) return;
       setGallery(gallery);
       if (gallery.is_running) timer = setTimeout(look, 1500);
-      else if (!gallery.pictures && !gallery.problem && gallery.can_run) void start();
+      else if (!gallery.pictures && !gallery.problem && gallery.can_run && mayStart) void start();
     }, (reason: Error) => isCurrent && setError(reason.message));
     void look();
     return () => { isCurrent = false; clearTimeout(timer); };

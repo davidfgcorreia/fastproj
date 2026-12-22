@@ -663,7 +663,10 @@ struct Server(std::process::Child);
 
 impl Server {
     fn start(folder: &Path) -> Self {
-        let program = env!("CARGO_BIN_EXE_fastproj");
+        Self::start_at(Path::new(env!("CARGO_BIN_EXE_fastproj")), folder)
+    }
+
+    fn start_at(program: &Path, folder: &Path) -> Self {
         let mut command = Command::new(program);
         command.args(["open", "repo", "--port", "0"]).current_dir(folder).env("FASTPROJ_DATA", folder.join("data"));
         Self(command.stdout(std::process::Stdio::null()).spawn().unwrap())
@@ -730,4 +733,32 @@ async fn a_stop_while_a_ticket_takes_in_the_others_starts_that_again() {
         // Files that fail together are for the user, and settled conflicts are joined.
         assert_eq!(ticket().0, command == "conflict-marker-size", "{command}: {:?}", ticket().1);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_of_fastproj_does_not_break_the_one_that_runs() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "sleep 2; echo a > a.txt", &[]), ticket(2, "echo b > b.txt", &[1])]);
+    lab.features.build(&id).unwrap();
+    let Lab { features, runs, dir, .. } = lab;
+    let data = runs.folder().to_owned();
+    drop((features, runs));
+    let program = dir.path().join("fastproj");
+    fs::copy(env!("CARGO_BIN_EXE_fastproj"), &program).unwrap();
+    let _server = Server::start_at(&program, dir.path());
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // What an installer does: the old file goes away, and another one takes its name.
+    fs::copy(env!("CARGO_BIN_EXE_fastproj"), dir.path().join("new")).unwrap();
+    fs::rename(dir.path().join("new"), &program).unwrap();
+    let tickets = || -> Value {
+        let text = fs::read(data.join("features").join(&id).join("feature.json")).unwrap();
+        serde_json::from_slice::<Value>(&text).unwrap()["tickets"].take()
+    };
+    for _ in 0..400 {
+        if tickets()[1]["is_joined"] == true {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{:#}", tickets());
 }

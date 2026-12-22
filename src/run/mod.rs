@@ -15,7 +15,7 @@ use std::{
     io::ErrorKind,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, OnceLock, PoisonError},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -408,11 +408,22 @@ impl RunDir {
     }
 }
 
-/// Tells one build of fastproj from another.
+/// Where the running program is, and what tells this build of fastproj from another.
+///
+/// Both are looked up once. When the program is updated while it runs, its file is gone, and another one takes its place.
+fn build() -> Result<&'static (PathBuf, String)> {
+    static BUILD: OnceLock<(PathBuf, String)> = OnceLock::new();
+    if let Some(build) = BUILD.get() {
+        return Ok(build);
+    }
+    let program = std::env::current_exe()?;
+    let info = fs::metadata(&program)?;
+    let changed = info.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
+    Ok(BUILD.get_or_init(|| (program, format!("{}-{changed}", info.len()))))
+}
+
 fn analyzer() -> Result<String> {
-    let program = fs::metadata(std::env::current_exe()?)?;
-    let changed = program.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
-    Ok(format!("{}-{changed}", program.len()))
+    Ok(build()?.1.clone())
 }
 
 /// All runs of one repo.
@@ -430,6 +441,7 @@ impl Runs {
         fs::create_dir_all(&dir)?;
         let lock = File::create(dir.join("lock"))?;
         lock.try_lock().context("fastproj is already open for this repo")?;
+        build()?;
         Ok(Self { repo: repo.to_owned(), dir, _lock: lock })
     }
 

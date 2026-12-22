@@ -25,7 +25,7 @@ export function Block({ data: { block, change, controls, isDrawing, remarks = 0,
       </div>
       {!controls?.live && (picture || sketch) && (
         <div className="looks">
-          {picture && <figure>{sketch && <figcaption>Today</figcaption>}<img className="drawn" src={picture} alt={`${block.label} in the app`} draggable={false} /></figure>}
+          {picture && <figure>{(sketch || change === "changed") && <figcaption>{sketch ? "Today" : "Before"}</figcaption>}<img className="drawn" src={picture} alt={`${block.label} in the app`} draggable={false} /></figure>}
           {sketch && <figure>{picture && <figcaption>After</figcaption>}<Mockup sketch={sketch} label={block.label} /></figure>}
         </div>
       )}

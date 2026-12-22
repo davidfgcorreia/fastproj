@@ -1,10 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type Graph, type Run, startPreview } from "./api";
+import { idOf } from "./design/model";
 import { Details } from "./Details";
 import { Diff } from "./Diff";
-import { FocusBar, Start, useFocus } from "./Focus";
-import { GraphCanvas, type ShownGraph } from "./GraphCanvas";
+import { Find } from "./Focus";
+import { useGallery } from "./gallery";
+import type { ShownGraph } from "./GraphCanvas";
 import { useLivePages } from "./live";
+import { MapCanvas } from "./MapCanvas";
 import { useNotes } from "./notes";
 import { plan, presence } from "./presence";
 import { RunPanel } from "./RunPanel";
@@ -36,27 +39,41 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   const review = load.status === "loaded" ? load.review : undefined;
   const planned = useMemo(() => plan(repoGraph, run.design), [repoGraph, run.design]);
   const present = useMemo(() => presence(activity.items, planned, run.workspace), [activity.items, planned, run.workspace]);
-  const whole: ShownGraph | undefined = load.status === "unfinished" ? planned : review;
+  // What was built stays in the row it was designed in.
+  const whole = useMemo<ShownGraph | undefined>(() => {
+    const graph = load.status === "unfinished" ? planned : review;
+    const rows = new Map(run.design.blocks.map((block) => [idOf(block), block.flow]));
+    return graph && { ...graph, nodes: graph.nodes.map((node) => ({ ...node, flow: rows.get(node.id) ?? node.flow })) };
+  }, [load.status, planned, review, run.design]);
   const simplified = useSimplified(whole ?? NOTHING);
   const graph = whole && simplified.graph;
-  const view = useFocus(simplified.graph, useMemo(() => touched(simplified.graph), [simplified.graph]));
+  // Pictures are of the code from before. An agent may be using the app now, so none are taken here.
+  const { drawn } = useGallery(false);
+  const shown = useMemo(() => ({ findings, presence: review ? undefined : present }), [findings, review, present]);
+  const [target, setTarget] = useState<{ ids: string[]; count: number }>();
+  const lookAt = (ids: string[]) => setTarget((old) => ({ ids, count: (old?.count ?? 0) + 1 }));
+  const goTo = (id: string) => { setSelection({ type: "node", id }); lookAt([id]); };
+  // What changed is in view when the run opens, and again when its work can be read.
+  useEffect(() => {
+    if (load.status !== "loading" && whole) lookAt(touched(whole));
+  }, [load.status]);
   const files = review?.files;
   const diff = selection?.type === "file" ? files?.find((diff) => diff.file === selection.file) : undefined;
 
   return (
     <main>
-      <section aria-label="Code graph">
+      <section className="framed" aria-label="Map of what changed">
+        <div className="bar">
+          {graph && <Find graph={graph} onChoose={goTo} />}
+          {whole && touched(whole).length > 0 && <button className="action" onClick={() => lookAt(touched(whole))}>Show what {review ? "changed" : "is planned"}</button>}
+          {simplified.notice}
+        </div>
         {load.status === "loading" && <p className="message">Reading the changes…</p>}
         {load.status === "failed" && (
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
-        {graph && <div className="float"><FocusBar graph={graph} view={view} onFocus={(id) => setSelection({ type: "node", id })} />{simplified.notice}</div>}
-        {graph && graph.nodes.length > 0 && view.shown.nodes.length === 0 && <Start graph={graph} onFocus={view.focus} />}
-        {graph && view.shown.nodes.length > 0 && (
-          <GraphCanvas
-            key={review ? "review" : "repo"} graph={view.shown} showKinds selection={selection}
-            onSelect={setSelection} live={review && live} findings={findings} presence={review ? undefined : present}
-          />
+        {graph && graph.nodes.length > 0 && (
+          <MapCanvas graph={graph} drawn={drawn} live={live} selection={selection} onSelect={setSelection} target={target} review={shown} />
         )}
       </section>
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}
@@ -64,7 +81,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         <RunPanel
           run={run} notes={notes} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
           onOpenFile={(file) => setSelection({ type: "file", file })}
-          onOpenBlock={(id) => { view.focus(id); setSelection({ type: "node", id }); }}
+          onOpenBlock={goTo}
         />
       </aside>
       {selection && (

@@ -1,7 +1,7 @@
 //! The rules an agent works under. Claude Code calls these, so the agent never has to remember them.
 
 use std::{
-    env, fs,
+    fs,
     io::ErrorKind,
     path::{Component, Path, PathBuf},
     sync::LazyLock,
@@ -82,7 +82,7 @@ pub struct BackgroundTask {
 }
 
 pub fn settings(dir: &RunDir) -> Result<Value> {
-    let program = env::current_exe()?;
+    let program = &super::build()?.0;
     let hook = |event: &str| json!({ "type": "command", "command": program, "args": ["hook", event, dir.0] });
     // If the guard itself breaks, the tool call must not go through.
     let mut guard = hook("before-tool");
@@ -194,7 +194,7 @@ pub fn forget_attempts(dir: &RunDir) -> Result<()> {
 /// Installing a package can run its scripts, so the command goes through the sandbox.
 fn in_sandbox(workspace: &Path, command: &str) -> Result<String> {
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
-    let program = env::current_exe()?;
+    let program = &super::build()?.0;
     let [program, workspace] = [program.as_path(), workspace].map(|path| quote(&path.to_string_lossy()));
     // Checks have no network, so crates have to be downloaded now.
     let fetch = if command.contains("cargo add") { " && cargo fetch" } else { "" };
