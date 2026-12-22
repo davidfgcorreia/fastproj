@@ -8,7 +8,7 @@ export type Live =
   | { step: "open"; url: string; visit: number }
   | { step: "failed"; message: string };
 
-export type LiveControls = { live: Live | undefined; show: () => void; load: (path: string) => void; back: () => void; close: () => void };
+export type LiveControls = { live: Live | undefined; show: () => void; load: (path: string) => void; /** Shows an address of the page, wherever the user is. */ open: (path: string) => void; back: () => void; close: () => void };
 
 const PARAMETER = /:\w+|\{\w+\}/;
 
@@ -57,6 +57,7 @@ export function useLivePages(start: () => Promise<{ url: string; entry: string |
       else load(id, label);
     },
     load: (path) => load(id, path),
+    open: (path) => { setLatest(id); load(id, path); },
     back: () => setPages((old) => {
       const live = old.get(id);
       return live?.step === "open" ? new Map(old).set(id, { ...live, visit: live.visit + 1 }) : old;

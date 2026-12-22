@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { ShownGraph } from "./GraphCanvas";
+import type { ShownGraph } from "./simplify";
 import { hasChanged, visualOnly, without, withoutShared } from "./simplify";
 
 /** Leaves out what hides the picture, and says so. `kept` are blocks that always stay. */

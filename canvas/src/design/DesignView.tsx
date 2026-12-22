@@ -3,7 +3,7 @@ import {
   buildFeature, createFeature, createTickets, deleteFeature, type Design, type Feature, type Graph, pauseFeature, resumeFeature, say, saveDesign, unplanFeature,
 } from "../api";
 import { Details } from "../Details";
-import { Find } from "../Focus";
+import { Find } from "../Find";
 import { useGallery } from "../gallery";
 import { useLivePages } from "../live";
 import { startRepoPreview } from "../api";

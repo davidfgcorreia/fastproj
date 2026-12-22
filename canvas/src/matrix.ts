@@ -1,9 +1,12 @@
-import type { GraphLink, GraphNode } from "./api";
-import { type Column, COLUMNS, flows, OTHER, SHARED } from "./flows";
+import type { Change, GraphLink, GraphNode, NodeKind } from "./api";
+import { type Column, COLUMN_NAMES, COLUMNS, flows, OTHER, SHARED } from "./flows";
 import { type Box, layout, type Size } from "./layout";
+import { hasChanged } from "./simplify";
 
-export type Cell = Box & { id: string; flow: string; column: Column; count: number };
-export type Row = Box & { id: string; flow: string; count: number };
+/** A box with blocks in it. `place` says where it is, or what kind of blocks it has. */
+export type Cell = Box & { id: string; name: string; kind: NodeKind; place: string; count: number };
+/** `label` is the width of the part with its name. */
+export type Row = Box & { id: string; name: string; label: number; count: number };
 export type Matrix = {
   rows: Row[];
   columns: (Box & { id: string; column: Column })[];
@@ -12,13 +15,12 @@ export type Matrix = {
   cellOf: Map<string, string>;
 };
 /** Links between two cells, seen from far away. */
-export type Bundle = { from: string; to: string; count: number };
+export type Bundle = { from: string; to: string; count: number; hasChanged: boolean };
 
 const PADDING = 28;
 /** Room for the name of a cell. */
-const HEAD = 56;
+const HEAD = 70;
 const GAP = 60;
-const LABEL = 300;
 const COLUMN_HEAD = 90;
 const LEAST: Size = { width: 260, height: 130 };
 
@@ -58,9 +60,10 @@ export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, 
 
   const used = hasEmptyCells ? [...COLUMNS] : COLUMNS.filter((column) => names.some((flow) => members.has(cellId(flow, column))));
   const columns: Matrix["columns"] = [];
-  let x = LABEL + GAP;
-  for (const column of used) {
-    const width = Math.max(LEAST.width, ...names.map((flow) => sizes.get(cellId(flow, column))?.width ?? 0));
+  const widths = new Map(used.map((column) => [column, Math.max(LEAST.width, ...names.map((flow) => sizes.get(cellId(flow, column))?.width ?? 0))]));
+  const label = Math.max(300, 0.14 * [...widths.values()].reduce((sum, width) => sum + width, 0));
+  let x = label + GAP;
+  for (const [column, width] of widths) {
     columns.push({ id: `column:${column}`, column, x, y: 0, width, height: COLUMN_HEAD });
     x += width + GAP;
   }
@@ -74,12 +77,12 @@ export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, 
   let y = head + GAP / 2;
   for (const flow of names) {
     const height = Math.max(least, ...used.map((column) => sizes.get(cellId(flow, column))?.height ?? 0));
-    rows.push({ id: `row:${flow}`, flow, count: counts.get(flow) ?? 0, x: 0, y: y - GAP / 4, width: x - GAP / 2, height: height + GAP / 2 });
+    rows.push({ id: `row:${flow}`, name: flow, label, count: counts.get(flow) ?? 0, x: 0, y: y - GAP / 4, width: x - GAP / 2, height: height + GAP / 2 });
     for (const { column, x, width } of columns) {
       const id = cellId(flow, column);
       const nodes = members.get(id) ?? [];
       if (nodes.length === 0 && !hasEmptyCells) continue;
-      cells.push({ id, flow, column, count: nodes.length, x, y, width, height });
+      cells.push({ id, name: flow, kind: column, place: COLUMN_NAMES[column], count: nodes.length, x, y, width, height });
       const own = sizes.get(id) ?? LEAST;
       for (const [node, box] of inside.get(id) ?? []) {
         blocks.set(node, { ...box, x: x + (width - own.width) / 2 + PADDING + box.x, y: y + HEAD + (height - own.height) / 2 + box.y });
@@ -91,14 +94,16 @@ export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, 
 }
 
 /** The links between cells, with how many there are. */
-export function bundle(links: GraphLink[], cellOf: Map<string, string>): Bundle[] {
+export function bundle(links: (GraphLink & { change?: Change })[], cellOf: Map<string, string>): Bundle[] {
   const found = new Map<string, Bundle>();
   for (const link of links) {
     const [from, to] = [cellOf.get(link.from), cellOf.get(link.to)];
     if (!from || !to || from === to) continue;
     const known = found.get(`${from} ${to}`);
-    if (known) known.count += 1;
-    else found.set(`${from} ${to}`, { from, to, count: 1 });
+    if (known) {
+      known.count += 1;
+      known.hasChanged ||= hasChanged(link);
+    } else found.set(`${from} ${to}`, { from, to, count: 1, hasChanged: hasChanged(link) });
   }
   return [...found.values()];
 }

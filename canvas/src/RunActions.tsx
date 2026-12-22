@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { cancelRun, checkRun, resumeRun, type Run } from "./api";
-import { isInProgress } from "./runs";
+import { isInProgress } from "./states";
 
 export function RunActions({ run, onChange }: { run: Run; onChange: (run: Run) => void }) {
   const [message, setMessage] = useState("");

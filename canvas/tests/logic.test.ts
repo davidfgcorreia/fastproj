@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import type { Activity, Design, Graph, GraphLink, GraphNode, NodeKind } from "../src/api";
+import type { Activity, Change, Design, Graph, GraphLink, GraphNode, NodeKind, Run, State } from "../src/api";
 import { addBlock, changeBlock, connect, editBlock, nameProblem, planned, removeBlock } from "../src/design/model";
 import { flows } from "../src/flows";
+import { folderMap, foldersOf } from "../src/folders";
+import { marksOf } from "../src/marks";
 import { matrix } from "../src/matrix";
 import { instruction } from "../src/notes";
 import { plan, presence } from "../src/presence";
+import { tasksOf } from "../src/tasks";
 import { visualOnly, without, withoutShared } from "../src/simplify";
 
 const NOTHING: Graph = { nodes: [], links: [], unresolved: [] };
@@ -137,4 +140,49 @@ test("a map has no blocks on top of each other", async () => {
     expect(a.x >= cell.x && a.y >= cell.y && a.x + a.width <= cell.x + cell.width && a.y + a.height <= cell.y + cell.height).toBe(true);
     for (const b of boxes) expect(a === b || a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
   }
+});
+
+test("large folders are split up, and small ones stay together", () => {
+  const many = (folder: string, count: number) => Array.from({ length: count }, (_, index) => `${folder}/${index}.ts`);
+  const found = foldersOf([...many("web/src/pages", 20), ...many("web/src/ui", 15), "web/src/lib/a.ts", "web/src/main.ts", ...many("api", 4), "build.ts"]);
+  expect(found.get("web/src/pages/3.ts")).toBe("web/src/pages");
+  expect(found.get("web/src/ui/3.ts")).toBe("web/src/ui");
+  // One file is not worth a box.
+  expect(found.get("web/src/lib/a.ts")).toBe("web/src");
+  expect(found.get("web/src/main.ts")).toBe("web/src");
+  expect(found.get("api/0.ts")).toBe("api");
+  expect(found.get("build.ts")).toBe("");
+});
+
+test("files of a folder are in its box, and boxes do not overlap", async () => {
+  const nodes = ["a", "a", "a", "b", "b", "b", "b"].map((folder, index): GraphNode => ({ ...inCode("module", `${folder}/${index}.ts`), location: { file: `${folder}/${index}.ts`, line: 1 } }));
+  const { cells, blocks, cellOf } = await folderMap({ nodes, links: [] });
+  expect(cells.length).toBe(2);
+  for (const node of nodes) {
+    const [block, cell] = [blocks.get(node.id), cells.find(({ id }) => id === cellOf.get(node.id))];
+    if (!block || !cell) throw new Error(`${node.id} has no place`);
+    expect(block.x >= cell.x && block.y >= cell.y && block.x + block.width <= cell.x + cell.width && block.y + block.height <= cell.y + cell.height).toBe(true);
+  }
+  const [one, two] = cells;
+  if (one && two) expect(one.x + one.width <= two.x || two.x + two.width <= one.x || one.y + one.height <= two.y || two.y + two.height <= one.y).toBe(true);
+});
+
+test("what needs the user comes first, and old reviews of the same code are finished", () => {
+  const run = (id: string, created_at: number, state: State, more: Partial<Run> = {}) => ({ id, created_at, state, design: { ...EMPTY, title: id }, progress: [], checks: [], source: null, ...more }) as unknown as Run;
+  const branch = { source: { type: "local", branch: "wording" } } as const;
+  const tasks = tasksOf([
+    run("ready", 5, { name: "ready" }), run("merged", 6, { name: "ready" }, { is_merged: true }), run("working", 1, { name: "working", process: null, from: 0 }),
+    run("old", 2, { name: "needs-you", reason: "a check" }, branch), run("new", 3, { name: "needs-you", reason: "a check\nand more" }, branch),
+    run("ticket", 9, { name: "ready" }, { part: { feature: "f", ticket: 1 } }),
+  ], []);
+  expect(tasks.map(({ id, group }) => `${id} ${group}`)).toEqual(["new needs-you", "working working", "ready ready", "merged finished", "old finished"]);
+  expect(tasks[0]?.note).toBe("a check");
+});
+
+test("a box says what changed in it, and which blocks can notice that", () => {
+  const node = (label: string, change: Change) => ({ ...inCode("page", label), location: { file: `${label}.ts`, line: 1 }, end: 9, change });
+  const nodes = [node("a", "added"), node("b", "changed"), node("c", "same"), node("d", "same")];
+  const areas = new Map([["page:a", "one"], ["page:b", "one"], ["page:c", "one"], ["page:d", "two"]]);
+  const finding = { file: "b.ts", line: 4, severity: "bug", title: "", why: "", fix: "", status: "open" } as const;
+  expect([...marksOf(nodes, areas, [finding], new Set(["page:b", "page:c"]))]).toEqual([["one", { added: 1, changed: 1, problem: 1, reached: 1 }]]);
 });

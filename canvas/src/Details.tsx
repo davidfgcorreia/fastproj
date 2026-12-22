@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { FileDiff, Finding, Location } from "./api";
 import { CHANGE_WORDS } from "./change";
 import { Diff } from "./Diff";
-import type { ShownGraph } from "./GraphCanvas";
+import type { ShownGraph } from "./simplify";
 import type { Notes } from "./notes";
 import { Reach } from "./Reach";
 import { linkId, type Selection } from "./selection";

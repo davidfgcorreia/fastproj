@@ -3,15 +3,15 @@ import { type Analysis, fetchAnalysis, type Run } from "./api";
 import { ArchitectureView } from "./ArchitectureView";
 import { DesignView } from "./design/DesignView";
 import { useFeatures } from "./design/features";
-import { RepoView } from "./RepoView";
+import { FilesView } from "./FilesView";
 import { go, useRoute } from "./route";
 import { ReviewStart } from "./ReviewStart";
-import { RunList } from "./RunList";
 import { useRuns } from "./runs";
 import { Setup } from "./Setup";
 import { RunView } from "./RunView";
-
-const VIEWS = { architecture: "Architecture", modules: "Files" } as const;
+import { Sidebar } from "./Sidebar";
+import { TaskBar } from "./TaskBar";
+import { tasksOf } from "./tasks";
 
 export function App() {
   const [analysis, setAnalysis] = useState<Analysis>();
@@ -30,25 +30,14 @@ export function App() {
   const started = (run: Run) => { replace(run); go({ type: "run", id: run.id }); };
   return (
     <>
-      <header>
-        <strong>{analysis.repo}</strong>
-        <nav aria-label="Repo views">{(["architecture", "modules"] as const).map((view) => (
-          <button key={view} aria-pressed={(route.type === "repo" && route.view === view) || (route.type === "design" && view === "architecture")} onClick={() => go({ type: "repo", view })}>
-            {VIEWS[view]}
-          </button>
-        ))}
-          <button aria-pressed={route.type === "pulls"} onClick={() => go({ type: "pulls" })}>Review</button>
-          <button aria-pressed={route.type === "setup"} onClick={() => go({ type: "setup" })}>Setup</button>
-        </nav>
-        <RunList runs={runs} features={features.features} selected={route.type === "design" ? route.id : run?.id} />
-        {runsError && <span role="alert" title={runsError}>Could not read the runs</span>}
-      </header>
+      <Sidebar repo={analysis.repo} route={route} />
+      <TaskBar tasks={runs && features.features && tasksOf(runs, features.features)} selected={route.type === "design" ? route.id : run?.id} error={runsError} />
       {route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={analysis.architecture} />}
-      {route.type === "repo" && route.view === "modules" && <RepoView graph={analysis.modules} />}
+      {route.type === "repo" && route.view === "modules" && <FilesView graph={analysis.modules} />}
       {route.type === "design" && <DesignView graph={analysis.architecture} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}
       {route.type === "setup" && <Setup />}
-      {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} onDeleted={(id) => { remove(id); go({ type: "repo", view: "architecture" }); }} />}
+      {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} onDeleted={(id) => { remove(id); go({ type: "pulls" }); }} />}
       {route.type === "run" && !run && (
         <main className="message"><p>{runs ? "There is no run at this address." : "Reading the runs…"}</p></main>
       )}

@@ -3,20 +3,16 @@ import { useState } from "react";
 import { type Activity, type CheckResult, deleteRun, nextLimit, raiseLimit, type FileDiff, type Reached, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
-import { Merge } from "./Merge";
 import { NoteList } from "./NoteList";
 import type { Notes } from "./notes";
-import { Numbers } from "./Numbers";
+import { Effort, Speeds } from "./Numbers";
 import { PageLooks } from "./PageLooks";
-import { CommentOnSource, PullRequest } from "./PullRequest";
 import { relative } from "./paths";
 import { ReachList } from "./Reach";
-import { RunActions } from "./RunActions";
 import { Progress } from "./Progress";
 import { Prose } from "./Prose";
-import { go } from "./route";
 import { Team } from "./Team";
-import { isInProgress, STATE_WORDS } from "./runs";
+import { isInProgress, STATE_WORDS } from "./states";
 
 function Check({ check, workspace }: { check: CheckResult; workspace: string }) {
   const [tone, words] = check.passed ? ["passed", "Passed"]
@@ -67,7 +63,8 @@ function DeleteRun({ run, onDeleted }: { run: Run; onDeleted: (id: string) => vo
   );
 }
 
-export function RunPanel({ run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
+export function RunPanel({ onTry, run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
+  onTry: ((path: string) => void) | undefined;
   run: Run;
   notes: Notes | undefined;
   files: FileDiff[] | undefined;
@@ -81,49 +78,46 @@ export function RunPanel({ run, notes, files, reached, activity, results, onResu
   onOpenBlock: (id: string) => void;
 }) {
   const { state, workspace } = run;
+  const open = run.checks.filter(({ passed }) => !passed);
+  const passed = run.checks.filter((check) => check.passed);
+  const list = (checks: CheckResult[]) => <ul className="checks">{checks.map((check) => <Check key={check.name} check={check} workspace={workspace} />)}</ul>;
   return (
     <>
-      {run.part && <button className="action" onClick={() => run.part && go({ type: "design", id: run.part.feature })}>Back to the feature</button>}
       <h2>{run.design.title}</h2>
-      <p className="goal text"><Prose text={run.design.goal.replace(/^## /gm, "")} /></p>
-      {(run.messages?.length ?? 0) > 0 && (
-        <details>
-          <summary>What you asked for later</summary>
-          <ol className="said">{run.messages?.map((message, index) => <li key={index}>{message}</li>)}</ol>
-        </details>
-      )}
       <p className="state" data-state={state.name} role="status">{STATE_WORDS[state.name]}</p>
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}
       {run.is_over_limit && !run.part?.ticket && <RaiseLimit run={run} onChange={onChange} />}
+      {run.design.goal && (
+        <details>
+          <summary>What was asked for</summary>
+          <p className="goal text"><Prose text={run.design.goal.replace(/^## /gm, "")} /></p>
+          {(run.messages?.length ?? 0) > 0 && <ol className="said">{run.messages?.map((message, index) => <li key={index}>{message}</li>)}</ol>}
+        </details>
+      )}
       {notes && <NoteList run={run} notes={notes} onChange={onChange} onOpenFile={onOpenFile} />}
-      <RunActions run={run} onChange={onChange} />
       <Team items={activity.items} workspace={workspace} isRunning={isInProgress(run)} />
-      {results?.recording && <DemoPlayer runId={run.id} recording={results.recording} />}
+      {results?.recording && <DemoPlayer runId={run.id} recording={results.recording} onTry={onTry} />}
       {results?.findings && (
         <FindingList run={run} findings={results.findings} onResults={onResults} onChange={onChange} onOpenFile={onOpenFile} />
       )}
+      <h3>Checks</h3>
+      {run.checks.length === 0 && <p className="quiet">No checks have run yet.</p>}
+      {list(open)}
+      {passed.length > 0 && <details><summary><b className="passed">{passed.length} passed</b></summary>{list(passed)}</details>}
+      {results && <Speeds report={results.report} />}
+      {results?.report && <PageLooks runId={run.id} report={results.report} />}
       {reached.length > 0 && <>
         <h3>Unchanged pages that can notice this</h3>
         <ReachList reached={reached} onOpen={onOpenBlock} />
       </>}
-      {results?.report && <PageLooks runId={run.id} report={results.report} />}
-      <h3>Checks</h3>
-      {run.checks.length === 0 ? <p className="quiet">No checks have run yet.</p> : (
-        <ul className="checks">{run.checks.map((check) => <Check key={check.name} check={check} workspace={workspace} />)}</ul>
-      )}
-      <h3>Changed files</h3>
+      <h3>Changed files{files && files.length > 0 && ` · ${files.length}`}</h3>
       {files === undefined && <p className="quiet">Listed once the run stops.</p>}
       {files?.length === 0 && <p className="quiet">No files changed.</p>}
       <ul>{files?.map(({ file }) => (
         <li key={file}><button onClick={() => onOpenFile(file)}>{file}</button></li>
       ))}</ul>
-      {!isInProgress(run) && <Numbers run={run} report={results?.report ?? null} reviewCost={results?.findings?.cost_usd} />}
-      {results && run.source && <CommentOnSource run={run} open={results.findings?.items.filter(({ status }) => status === "open").length ?? 0} />}
-      {!isInProgress(run) && !run.part?.ticket && (!run.source || (run.source.type === "local" && run.source.branch !== null)) && <Merge key={run.state.name} run={run} onChange={onChange} />}
-      {results && !run.part?.ticket && run.source?.type !== "pull-request" && (
-        <PullRequest run={run} request={results.pull_request} onPublished={(pull_request) => onResults({ ...results, pull_request })} />
-      )}
+      {!isInProgress(run) && <Effort run={run} reviewCost={results?.findings?.cost_usd} />}
       <h3>Activity, newest first</h3>
       {activity.error && <p role="alert">{activity.error}</p>}
       <ActivityFeed items={activity.items} workspace={workspace} />

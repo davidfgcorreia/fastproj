@@ -50,6 +50,8 @@ export type Run = {
   messages?: string[];
   state: State;
   is_over_limit: boolean;
+  /** Its work is on the branch that the user is on. */
+  is_merged?: boolean;
   /** What reading the change has cost. */
   review_usd: number;
   created_at: number;

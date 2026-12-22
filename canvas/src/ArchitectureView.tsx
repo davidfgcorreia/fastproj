@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { type Graph, startRepoPreview } from "./api";
 import { Details } from "./Details";
-import { Find } from "./Focus";
+import { Find } from "./Find";
 import { useGallery } from "./gallery";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
@@ -53,7 +53,7 @@ export function ArchitectureView({ graph }: { graph: Graph }) {
           : <p className="message">No pages, endpoints or tables found. Try the Files view.</p>}
       </section>
       <aside>
-        {selection && selection.type !== "file" ? (
+        {selection?.type === "node" || selection?.type === "link" ? (
           <Details
             key={JSON.stringify(selection)} selection={selection} graph={graph} code={{ type: "repo" }} onSelect={setSelection}
             picture={picture && <>

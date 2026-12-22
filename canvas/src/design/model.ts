@@ -1,6 +1,6 @@
 import type { Change, Design, DesignBlock, Graph, GraphNode, LinkKind, NodeKind } from "../api";
 import { flows } from "../flows";
-import type { ShownGraph } from "../GraphCanvas";
+import type { ShownGraph } from "../simplify";
 
 export type DrawnKind = Exclude<NodeKind, "module">;
 export type DesignLink = Design["links"][number];

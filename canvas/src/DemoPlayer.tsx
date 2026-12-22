@@ -63,9 +63,14 @@ function Stage({ recording, pictures, index, onIndex, isPlaying, onPlaying }: {
   );
 }
 
-export function DemoPlayer({ runId, recording }: { runId: string; recording: Recording }) {
+/** The page where the demo shows the feature. */
+export const pageOf = ({ steps }: Recording) => steps.flatMap((step) => (step.do === "visit" && !step.is_start ? [step.path] : [])).at(-1)
+  ?? steps.flatMap((step) => (step.do === "visit" ? [step.path] : [])).at(-1);
+
+export function DemoPlayer({ runId, recording, onTry }: { runId: string; recording: Recording; onTry: ((path: string) => void) | undefined }) {
   const pictures = usePictures(runId, recording);
   const last = recording.steps.length - 1;
+  const path = pageOf(recording);
   const [index, setIndex] = useState(last);
   const [isPlaying, setIsPlaying] = useState(false);
   const large = useRef<HTMLDialogElement>(null);
@@ -92,7 +97,9 @@ export function DemoPlayer({ runId, recording }: { runId: string; recording: Rec
         <pre className="reason">{recording.errors.join("\n")}</pre>
       </>}
       <h3>How to check it yourself</h3>
-      <p>Press “Show live” on a page in the graph, then:</p>
+      {path && onTry
+        ? <p><button className="action primary" onClick={() => onTry(path)}>Open {path.split(/[?#]/)[0]} live</button></p>
+        : <p>Press “Show live” on a page of the map, then:</p>}
       <ol className="howto">{recording.steps.map((played, step) => (
         <li key={step} aria-current={step === index}>
           <button onClick={() => { setIsPlaying(false); setIndex(step); }}>

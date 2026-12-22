@@ -1,5 +1,5 @@
 import type { Activity, Design, Graph } from "./api";
-import type { ShownGraph } from "./GraphCanvas";
+import type { ShownGraph } from "./simplify";
 
 /** The code as it is, with what the design is going to add and change. */
 export function plan(graph: Graph, design: Design): ShownGraph {

@@ -52,7 +52,7 @@ export function FindingList({ run, findings, onResults, onChange, onOpenFile }: 
           </p>
         </li>
       ))}</ul>
-      {open.length > 0 && (
+      {open.length > 0 && !run.part?.ticket && (
         <form onSubmit={(event) => { event.preventDefault(); attempt(fixFindings(run.id, selected, note), onChange); }}>
           <label className="field">Anything to add?<textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} /></label>
           <button className="action primary" disabled={isBusy || selected.length === 0}>

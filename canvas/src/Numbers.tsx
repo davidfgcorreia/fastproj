@@ -47,8 +47,7 @@ function Page({ page }: { page: PageSpeed }) {
   );
 }
 
-export function Numbers({ run, report, reviewCost }: { run: Run; report: Report | null; reviewCost: number | undefined }) {
-  const { effort } = run;
+export function Speeds({ report }: { report: Report | null }) {
   return (
     <>
       <h3>Speed of the app</h3>
@@ -69,11 +68,19 @@ export function Numbers({ run, report, reviewCost }: { run: Run; report: Report 
           <dt>Lines removed</dt><dd>{report.code.removed}</dd>
         </dl>
       </>}
+    </>
+  );
+}
+
+export function Effort({ run, reviewCost }: { run: Run; reviewCost: number | undefined }) {
+  const { effort } = run;
+  return (
+    <>
       <h3>Work of the agent</h3>
       <dl>
         <dt>Cost</dt><dd>${effort.cost_usd.toFixed(2)}{effort.is_partial && " and what the stopped turn cost"}</dd>
         {reviewCost !== undefined && <><dt>Cost of the review</dt><dd>${reviewCost.toFixed(2)}</dd></>}
-        <dt>Limit for each instruction</dt><dd>${run.options.budget_usd}</dd>
+        <dt>Limit</dt><dd>${run.options.budget_usd}</dd>
         <dt>Model</dt><dd>{effort.models.join(", ") || "–"}</dd>
         <dt>Time thinking and writing</dt><dd>{duration(effort.model_seconds)}{effort.is_partial && " and the stopped turn"}</dd>
         <dt>Turns</dt><dd>{effort.turns}</dd>

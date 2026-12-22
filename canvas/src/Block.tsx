@@ -7,21 +7,22 @@ import { LivePage } from "./LivePage";
 import type { LiveControls } from "./live";
 import type { Presence } from "./presence";
 
-export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; presence?: Presence; picture?: string; sketch?: Sketch; isBeingDrawn?: boolean; ticket?: { number: number; status: TicketStatus } }, "block">;
+export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; isReached?: boolean; presence?: Presence; picture?: string; sketch?: Sketch; isBeingDrawn?: boolean; ticket?: { number: number; status: TicketStatus } }, "block">;
 
 const describe = ({ agent, verb, isNow, edits }: Presence) => (
   isNow ? `${agent} ${agent === "agent" ? `is ${verb}` : verb}` : `${edits} ${edits === 1 ? "edit" : "edits"}`
 );
 
-export function Block({ data: { block, change, controls, isDrawing, remarks = 0, presence, picture, sketch, isBeingDrawn, ticket } }: NodeProps<BlockNode>) {
+export function Block({ data: { block, change, controls, isDrawing, remarks = 0, isReached, presence, picture, sketch, isBeingDrawn, ticket } }: NodeProps<BlockNode>) {
+  const isFile = block.kind === "module";
   return (
     <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing} data-status={ticket?.status} data-present={presence?.isNow ? "now" : undefined}>
       <Handle type="target" position={Position.Left} />
       <div className="title">
-        <small>{block.kind}{block.language !== "new" && ` · ${block.language}`}</small>
+        <small>{isFile ? `${block.language} · ${block.end} ${block.end === 1 ? "line" : "lines"}` : `${block.kind}${block.language === "new" ? "" : ` · ${block.language}`}`}</small>
         {ticket ? <b>#{ticket.number} {STATUS_WORDS[ticket.status]}</b> : presence && (presence.isNow || presence.edits > 0) ? <b>{describe(presence)}</b> : remarks > 0 ? <b className="remarks">{remarks} {remarks === 1 ? "finding" : "findings"}</b>
-          : change && change !== "same" && <b>{CHANGE_WORDS[change]}</b>}
-        <strong title={block.label}>{block.label}</strong>
+          : change && change !== "same" ? <b>{CHANGE_WORDS[change]}</b> : isReached && <b className="quiet">Can notice it</b>}
+        <strong title={block.label}>{isFile ? block.label.split("/").at(-1) : block.label}</strong>
       </div>
       {!controls?.live && (picture || sketch) && (
         <div className="looks">
