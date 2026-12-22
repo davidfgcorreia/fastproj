@@ -66,6 +66,12 @@ export function RunPanel({ run, notes, files, reached, activity, results, onResu
     <>
       <h2>{run.design.title}</h2>
       <p className="goal">{run.design.goal}</p>
+      {(run.messages?.length ?? 0) > 0 && (
+        <details>
+          <summary>What you asked for later</summary>
+          <ol className="said">{run.messages?.map((message, index) => <li key={index}>{message}</li>)}</ol>
+        </details>
+      )}
       <p className="state" data-state={state.name} role="status">{STATE_WORDS[state.name]}</p>
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}

@@ -152,6 +152,9 @@ pub struct Run {
     /// Where finished code came from. `None` when an agent builds a design.
     #[serde(default)]
     pub source: Option<Source>,
+    /// What the user told the agent after the design, in their own words.
+    #[serde(default)]
+    pub messages: Vec<String>,
     #[serde(default)]
     pub effort: Effort,
     pub checks: Vec<CheckResult>,
@@ -401,7 +404,7 @@ impl Runs {
                  show {commit}:./<file>` prints the version of {into}. Decide what each file should be."
             );
         }
-        dir.resume(&format!("{text}\n\nThen look for code elsewhere that {into} changed and your work relies on."))
+        dir.carry_on(&format!("{text}\n\nThen look for code elsewhere that {into} changed and your work relies on."))
     }
 
     /// A run that stands still, with all of its work on its branch.
@@ -448,6 +451,7 @@ impl Runs {
             base: taken.as_ref().map_or(worktree.base, |taken| taken.base.clone()),
             source: taken.map(|taken| taken.source),
             session: uuid::Uuid::new_v4().to_string(),
+            messages: Vec::new(),
             effort: Effort::default(),
             checks: Vec::new(),
         })?;
@@ -842,6 +846,7 @@ impl RunDir {
             let subject = Subject {
                 workspace: &run.workspace,
                 design: &run.design,
+                messages: &run.messages,
                 files: &files,
                 checks: &checks,
                 earlier: &earlier.items,
@@ -904,7 +909,8 @@ impl RunDir {
         for index in chosen {
             self.mark_finding(*index, Status::Sent)?;
         }
-        self.resume(&instruction)
+        self.carry_on(&instruction)?;
+        self.remember(note)
     }
 
     fn forget_results(&self) -> Result<()> {
@@ -1012,8 +1018,20 @@ impl RunDir {
         })
     }
 
-    /// Continues the same agent conversation with a new instruction.
+    /// Tells the agent something in the words of the user.
     pub fn resume(&self, message: &str) -> Result<()> {
+        self.carry_on(message)?;
+        self.remember(message)
+    }
+
+    /// The review judges the work by everything the user asked for, not only by the design.
+    fn remember(&self, message: &str) -> Result<()> {
+        let message = message.trim();
+        if message.is_empty() { Ok(()) } else { self.update(|run| run.messages.push(message.to_owned())) }
+    }
+
+    /// Continues the same agent conversation with a new instruction.
+    fn carry_on(&self, message: &str) -> Result<()> {
         ensure!(!Driver::is_active(&self.0), "the last turn is still stopping, try again in a moment");
         // An agent that never got going has no conversation to continue.
         if fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len()) == 0 {

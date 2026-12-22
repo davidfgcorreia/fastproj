@@ -569,6 +569,12 @@ async fn findings_can_be_fixed_or_dismissed() {
     let asked = fs::read_to_string(workspace.join("../asked.md")).unwrap();
     assert!(asked.contains("still there\n\n- made.txt:1 A: w"), "{asked}");
     assert!(asked.contains("Do not report them again\n\n- made.txt:1 B: w"), "{asked}");
+    assert!(asked.contains("<message>\nand hurry\n</message>"), "{asked}");
+    // The instruction that fastproj wrote around it is not something the user said.
+    assert_eq!(run.run().unwrap().messages, ["and hurry"]);
+    run.resume("work").unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().messages, ["and hurry", "work"]);
 
     // A reviewer that fails leaves the work as it is, and says so.
     fs::write(workspace.join("../../../review.json"), "no credit").unwrap();

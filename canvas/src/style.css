@@ -217,3 +217,4 @@ aside li button > small { display: block; }
 .diff code:hover button.sign, .diff button.sign:focus-visible { background: var(--page); color: var(--surface); }
 .remark textarea { width: 100%; resize: vertical; }
 .remark .row { margin: 4px 0 0; justify-content: flex-start; }
+.said li { white-space: pre-wrap; overflow-wrap: anywhere; }

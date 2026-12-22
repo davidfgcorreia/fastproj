@@ -43,6 +43,8 @@ export type Run = {
   id: string;
   design: Design;
   options: { model: string | null; budget_usd: number; team: boolean; review: boolean };
+  /** What the user told the agent after the design. */
+  messages?: string[];
   state: State;
   created_at: number;
   workspace: string;

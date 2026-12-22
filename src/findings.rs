@@ -80,6 +80,8 @@ Severity: `bug` does the wrong thing in normal use, `risk` goes wrong in some si
 pub struct Subject<'a> {
     pub workspace: &'a Path,
     pub design: &'a Design,
+    /// What the user told the agent later, oldest first.
+    pub messages: &'a [String],
     pub files: &'a [FileDiff],
     pub checks: &'a [String],
     /// What the last review said, and what became of it.
@@ -141,7 +143,13 @@ impl Findings {
 }
 
 fn prompt(subject: &Subject) -> String {
-    let mut text = format!("# What was asked for\n\n{}\n\n# Checks that passed\n\n", subject.design.brief());
+    let mut text = format!("# What was asked for\n\n{}\n\n", subject.design.brief());
+    if !subject.messages.is_empty() {
+        text += "# What the owner asked for after that\n\nOldest first. Where they differ from what is above, or from \
+                 each other, the latest one counts. Doing what it says is never a finding.\n\n";
+        text.extend(subject.messages.iter().map(|message| format!("<message>\n{message}\n</message>\n\n")));
+    }
+    text += "# Checks that passed\n\n";
     text.extend(subject.checks.iter().map(|name| format!("- {name}\n")));
     let of = |status| subject.earlier.iter().filter(move |finding| finding.status == status);
     let list =
