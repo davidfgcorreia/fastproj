@@ -14,23 +14,41 @@ async fn status(uri: &str, headers: &[(&str, &str)]) -> StatusCode {
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let router = router(Project::open(&shop, data.path()).unwrap());
+    let router = router(Project::open(&shop, data.path()).unwrap(), "secret".into());
     router.oneshot(request.body(Body::empty()).unwrap()).await.unwrap().status()
 }
 
 const LOCAL: (&str, &str) = ("host", "127.0.0.1:7700");
+const KEY: (&str, &str) = ("x-fastproj-key", "secret");
 
 #[tokio::test]
 async fn serves_source_from_inside_the_repo_only() {
-    assert_eq!(status("/api/source?file=web/src/api.ts&line=3", &[LOCAL]).await, StatusCode::OK);
-    assert_eq!(status("/api/source?file=../../Cargo.toml&line=1", &[LOCAL]).await, StatusCode::FORBIDDEN);
-    assert_eq!(status("/api/source?file=/etc/passwd&line=1", &[LOCAL]).await, StatusCode::FORBIDDEN);
+    assert_eq!(status("/api/source?file=web/src/api.ts&line=3", &[LOCAL, KEY]).await, StatusCode::OK);
+    assert_eq!(status("/api/source?file=../../Cargo.toml&line=1", &[LOCAL, KEY]).await, StatusCode::FORBIDDEN);
+    assert_eq!(status("/api/source?file=/etc/passwd&line=1", &[LOCAL, KEY]).await, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
 async fn refuses_other_websites() {
     let uri = "/api/source?file=web/src/api.ts&line=3";
-    assert_eq!(status(uri, &[("host", "evil.example")]).await, StatusCode::FORBIDDEN);
-    assert_eq!(status(uri, &[LOCAL, ("origin", "http://evil.example")]).await, StatusCode::FORBIDDEN);
-    assert_eq!(status(uri, &[LOCAL, ("origin", "http://127.0.0.1:7700")]).await, StatusCode::OK);
+    assert_eq!(status(uri, &[("host", "evil.example"), KEY]).await, StatusCode::FORBIDDEN);
+    assert_eq!(status(uri, &[LOCAL, KEY, ("origin", "http://evil.example")]).await, StatusCode::FORBIDDEN);
+    assert_eq!(status(uri, &[LOCAL, KEY, ("origin", "http://127.0.0.1:7700")]).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn refuses_local_programs_that_lack_the_key() {
+    assert_eq!(status("/api/runs", &[LOCAL]).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status("/api/runs", &[LOCAL, ("x-fastproj-key", "wrong")]).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status("/api/runs", &[LOCAL, KEY]).await, StatusCode::OK);
+}
+
+#[test]
+fn one_repo_is_open_once() {
+    let shop = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shop");
+    let data = tempfile::tempdir().unwrap();
+    let first = Project::open(&shop, data.path()).unwrap();
+    assert!(Project::open(&shop, data.path()).is_err());
+    drop(first);
+    assert!(Project::open(&shop, data.path()).is_ok());
 }

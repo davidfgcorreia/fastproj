@@ -82,6 +82,8 @@ pub fn diff(workspace: &Path, base: &str) -> Result<Vec<FileDiff>> {
             "--relative",
             "--no-renames",
             "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=all",
             "--no-color",
             "--src-prefix=a/",
             "--dst-prefix=b/",

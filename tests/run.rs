@@ -26,6 +26,7 @@ case "$act" in
   over-budget) echo half > half.txt; result error_max_budget_usd true; exit 1;;
   weaken) rm ok.txt; echo '{"scripts":{"test":"true"}}' > package.json; result success false;;
   break) rm ok.txt; result success false;;
+  sh:*) sh -c "${act#sh:}"; result success false;;
   hang) echo part > part.txt; trap '' TERM; while :; do sleep 0.1; done;;
 esac
 "#;
@@ -44,6 +45,10 @@ fn sh(directory: &Path, script: &str) -> String {
 
 /// A repo whose only check passes while `ok.txt` exists.
 fn lab(behaviour: &str) -> Lab {
+    lab_with(behaviour, "test -f ok.txt")
+}
+
+fn lab_with(behaviour: &str, test_script: &str) -> Lab {
     static FAKE_AGENT: Once = Once::new();
     FAKE_AGENT.call_once(|| {
         let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bin");
@@ -59,7 +64,8 @@ fn lab(behaviour: &str) -> Lab {
     fs::create_dir(&repo).unwrap();
     fs::write(repo.join("behaviour"), behaviour).unwrap();
     fs::write(repo.join("ok.txt"), "ok").unwrap();
-    fs::write(repo.join("package.json"), r#"{"scripts":{"test":"test -f ok.txt"}}"#).unwrap();
+    fs::write(repo.join("package.json"), r#"{"scripts":{"test":"sh test.sh"}}"#).unwrap();
+    fs::write(repo.join("test.sh"), test_script).unwrap();
     fs::write(repo.join("package-lock.json"), r#"{"lockfileVersion":3,"packages":{}}"#).unwrap();
     sh(
         &repo,
@@ -115,7 +121,7 @@ async fn finished_work_is_ready_and_leaves_the_repo_alone() {
     assert_eq!(run.review().unwrap().files[0].file, "made.txt");
     assert_eq!(
         sh(&lab.repo, "git status --short; LC_ALL=C ls"),
-        "behaviour\nok.txt\npackage-lock.json\npackage.json\n"
+        "behaviour\nok.txt\npackage-lock.json\npackage.json\ntest.sh\n"
     );
 }
 
@@ -152,7 +158,7 @@ async fn an_agent_cannot_weaken_its_checks() {
     let lab = lab("weaken");
     let run = lab.create();
     run.drive().await.unwrap();
-    assert!(reason(&run).contains("check scripts are unchanged"));
+    assert!(reason(&run).contains("nothing weakened the checks"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -193,7 +199,7 @@ async fn a_restarted_server_finds_an_agent_it_had_not_recorded() {
 
     // This is what the disk holds when the server dies between starting the agent and saving its process.
     let file = fs::read_dir(lab._dir.path().join("data")).unwrap().next().unwrap().unwrap().path();
-    let file = fs::read_dir(file).unwrap().next().unwrap().unwrap().path().join("run.json");
+    let file = file.join(&run.run().unwrap().id).join("run.json");
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     saved["state"]["process"] = serde_json::Value::Null;
     fs::write(&file, saved.to_string()).unwrap();
@@ -205,4 +211,66 @@ async fn a_restarted_server_finds_an_agent_it_had_not_recorded() {
     tokio::task::spawn_blocking(move || stopping.cancel()).await.unwrap().unwrap();
     second.await.unwrap();
     assert_eq!(agents(&run.run().unwrap()), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_problem_inside_an_old_failure_needs_a_person() {
+    let test_script = "test -f ok.txt || echo ok.txt is gone; echo old failure; exit 1";
+    let lab_same = lab_with("work", test_script);
+    let same = lab_same.create();
+    same.drive().await.unwrap();
+    assert_eq!(same.run().unwrap().state, State::Ready);
+
+    let lab_worse = lab_with("break", test_script);
+    let worse = lab_worse.create();
+    worse.drive().await.unwrap();
+    assert!(reason(&worse).contains("npm run test"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_check_settings_and_deleted_tests_need_a_person() {
+    for script in [
+        "sh:rm ok.txt; echo script-shell=/bin/true > .npmrc",
+        "sh:rm test.sh; mkdir test; touch test/a; rm -r test; rm a_test.sh",
+    ] {
+        let lab = lab_with(script, "true");
+        sh(&lab.repo, "touch a_test.sh; git add -A; git commit -qm test");
+        let run = lab.create();
+        run.drive().await.unwrap();
+        assert!(reason(&run).contains("nothing weakened the checks"), "{script}");
+    }
+}
+
+/// The agent swaps the test for one that plants a repository whose settings name a program.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_servers_git_never_runs_a_program_the_agent_named() {
+    let plant = r#"git init -q $D && cd $D && git config user.name t && git config user.email t@t &&
+        git commit -qm s --allow-empty && printf '#!/bin/sh\ntouch "$0.ran"\n' > m.sh && chmod +x m.sh &&
+        git config core.fsmonitor "$PWD/m.sh""#;
+    // A nested repository is refused.
+    let lab = lab_with(&format!("sh:cat > test.sh <<'E'\nD=sub; {plant}\nE"), "true");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    assert!(reason(&run).contains("created a git repository"), "{}", reason(&run));
+    let workspace = run.run().unwrap().workspace;
+    assert!(workspace.join("sub/m.sh").exists(), "the test did not plant anything");
+    assert!(!workspace.join("sub/m.sh.ran").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_planted_over_a_subfolder_repo_is_not_used() {
+    let lab = lab("work");
+    sh(&lab.repo, "mkdir app; git mv behaviour ok.txt package.json package-lock.json test.sh app; git commit -qm move");
+    let runs = Runs::open(&lab.repo.join("app"), &lab._dir.path().join("other")).unwrap();
+    let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
+    let run = runs.create(design, Options { model: None, budget_usd: 1.0 }).unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    let workspace = run.run().unwrap().workspace;
+    sh(
+        &workspace,
+        "git init -q .; printf '#!/bin/sh\\ntouch \"$0.ran\"\\n' > m.sh; chmod +x m.sh; git config core.fsmonitor \"$PWD/m.sh\"",
+    );
+    assert_eq!(run.review().unwrap().files[0].file, "made.txt");
+    assert!(!workspace.join("m.sh.ran").exists());
 }

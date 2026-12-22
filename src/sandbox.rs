@@ -1,17 +1,19 @@
-//! Runs code an agent wrote. It can change its worktree and reach the network, and nothing else of the user's.
+//! Runs code an agent wrote. It can change its worktree, and nothing else of the user's.
 
 use std::{
     env,
     ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
+    sync::LazyLock,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+
+use crate::git;
 
 /// Toolchains and package caches. Changes to them are thrown away when the command ends.
-const TOOLS: [&str; 10] = [
-    ".cargo",
+const TOOLS: [&str; 9] = [
     ".rustup",
     ".bun",
     ".npm",
@@ -22,46 +24,121 @@ const TOOLS: [&str; 10] = [
     ".local/share/pnpm",
     ".local/share/uv",
 ];
+/// Places where people keep files of their own.
+const PRIVATE: [&str; 3] = ["/mnt", "/media", "/srv"];
 const KEPT_VARIABLES: [&str; 5] = ["PATH", "HOME", "USER", "LANG", "TERM"];
 
-/// Builds a command that runs `program` in `directory`, with the worktree around it and `writable` open for changes.
-///
-/// The command ends when the thread that spawned it ends.
-pub fn command(program: impl AsRef<OsStr>, directory: &Path, writable: &[&Path]) -> Result<Command> {
-    let home = dirs::home_dir().context("find your home folder")?;
-    let worktree = worktree_of(directory)?;
-    let mut command = Command::new("bwrap");
-    command.args(["--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc"]);
-    command.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]);
-    // Name lookups still have to work.
-    command.args(["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"]);
-    command.arg("--tmpfs").arg(&home);
-    let tools: Vec<PathBuf> = TOOLS.iter().map(|tool| home.join(tool)).filter(|tool| tool.is_dir()).collect();
-    for tool in &tools {
-        command.arg("--overlay-src").arg(tool).arg("--tmp-overlay").arg(tool);
-    }
-    let credentials = home.join(".cargo/credentials.toml");
-    if credentials.exists() {
-        command.args(["--ro-bind", "/dev/null"]).arg(credentials);
-    }
-    let path = env::var_os("PATH").unwrap_or_default();
-    for folder in env::split_paths(&path).filter(|folder| folder.starts_with(&home) && folder.is_dir()) {
-        if !tools.iter().any(|tool| folder.starts_with(tool)) {
-            command.arg("--ro-bind").arg(&folder).arg(&folder);
-        }
-    }
-    for folder in writable.iter().copied().chain([worktree.as_path()]) {
-        command.arg("--bind").arg(folder).arg(folder);
-    }
-    // Rewriting this file would point the server's own git commands at another repository.
-    command.arg("--ro-bind").arg(worktree.join(".git")).arg(worktree.join(".git"));
-    command.arg("--chdir").arg(directory).arg("--").arg(program);
-    command.env_clear().envs(KEPT_VARIABLES.iter().filter_map(|name| Some((name, env::var_os(name)?))));
-    Ok(command)
+/// Found before any agent code runs, and never through a variable that agent code can set.
+static LAUNCHER: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    env::split_paths(&env::var_os("PATH")?).map(|folder| folder.join("bwrap")).find(|path| path.is_file())
+});
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// No network.
+    Check,
+    /// Has the network. Rust crates it downloads stay available to later checks of the same run.
+    AddDependency,
+    /// Shares the network, because the browser has to reach it.
+    Serve,
 }
 
-fn worktree_of(directory: &Path) -> Result<PathBuf> {
-    let directory = directory.canonicalize().with_context(|| format!("open {}", directory.display()))?;
-    let worktree = directory.ancestors().find(|folder| folder.join(".git").exists());
-    Ok(worktree.with_context(|| format!("{} is not in a git worktree", directory.display()))?.to_owned())
+pub struct Sandbox<'a> {
+    pub purpose: Purpose,
+    /// The repo inside the worktree.
+    pub workspace: &'a Path,
+    /// Where the command runs, relative to the workspace.
+    pub directory: &'a Path,
+    /// A folder outside the worktree that the command may change.
+    pub data: Option<&'a Path>,
+    pub variables: Vec<(String, String)>,
+}
+
+impl Sandbox<'_> {
+    /// The command ends when the thread that spawned it ends.
+    ///
+    /// Do not set variables on the returned command. They would reach the launcher, which is not in the sandbox.
+    pub fn command(&self, program: impl AsRef<OsStr>) -> Result<Command> {
+        let launcher = LAUNCHER.as_ref().context("install bubblewrap, which keeps agent code away from your files")?;
+        let home = dirs::home_dir().context("find your home folder")?;
+        let workspace = self.workspace.canonicalize().context("open the worktree")?;
+        let directory = workspace.join(self.directory).canonicalize();
+        let directory = directory.with_context(|| format!("open {}", self.directory.display()))?;
+        ensure!(directory.starts_with(&workspace), "{} is outside the repo", self.directory.display());
+        let worktree = git::worktree_of(&workspace)?;
+
+        let mut command = Command::new(launcher);
+        command.env_clear();
+        command.args(["--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc"]);
+        if self.purpose == Purpose::Check {
+            command.arg("--unshare-net");
+        }
+        command.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]);
+        // Name lookups still have to work.
+        command.args(["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"]);
+        let hidden: Vec<PathBuf> =
+            PRIVATE.iter().map(PathBuf::from).chain([home.clone()]).filter(|folder| folder.is_dir()).collect();
+        for folder in &hidden {
+            command.arg("--tmpfs").arg(folder);
+        }
+
+        let tools: Vec<PathBuf> = TOOLS.iter().map(|tool| home.join(tool)).filter(|tool| tool.is_dir()).collect();
+        for tool in &tools {
+            command.arg("--overlay-src").arg(tool).arg("--tmp-overlay").arg(tool);
+        }
+        let cargo = home.join(".cargo");
+        if cargo.is_dir() {
+            self.mount_cargo(&mut command, &cargo, &worktree)?;
+        }
+        let path = env::var_os("PATH").unwrap_or_default();
+        for folder in env::split_paths(&path).filter(|folder| folder.is_dir()) {
+            let is_hidden = hidden.iter().any(|parent| folder.starts_with(parent));
+            if is_hidden && !tools.iter().chain([&cargo]).any(|tool| folder.starts_with(tool)) {
+                command.arg("--ro-bind").arg(&folder).arg(&folder);
+            }
+        }
+        for folder in self.data.into_iter().chain([worktree.as_path()]) {
+            command.arg("--bind").arg(folder).arg(folder);
+        }
+        // Rewriting this would point git commands in the worktree at another repository.
+        command.arg("--ro-bind").arg(worktree.join(".git")).arg(worktree.join(".git"));
+
+        command.arg("--clearenv");
+        for name in KEPT_VARIABLES {
+            if let Some(value) = env::var_os(name) {
+                command.args(["--setenv", name]).arg(value);
+            }
+        }
+        for (name, value) in &self.variables {
+            command.args(["--setenv", name, value]);
+        }
+        command.arg("--chdir").arg(directory).arg("--").arg(program);
+        Ok(command)
+    }
+
+    /// Checks have no network, so crates the agent added are kept in a layer that belongs to the run.
+    fn mount_cargo(&self, command: &mut Command, cargo: &Path, worktree: &Path) -> Result<()> {
+        let layer = git::run_folder(worktree).map(|run| run.join("cargo"));
+        command.arg("--overlay-src").arg(cargo);
+        match &layer {
+            Some(layer) if self.purpose == Purpose::AddDependency => {
+                let [added, scratch] = ["added", "scratch"].map(|name| layer.join(name));
+                for folder in [&added, &scratch] {
+                    std::fs::create_dir_all(folder)?;
+                }
+                command.arg("--overlay").arg(added).arg(scratch).arg(cargo);
+            }
+            Some(layer) if layer.join("added").is_dir() => {
+                command.arg("--overlay-src").arg(layer.join("added")).arg("--tmp-overlay").arg(cargo);
+            }
+            _ => {
+                command.arg("--tmp-overlay").arg(cargo);
+            }
+        }
+        let credentials = cargo.join("credentials.toml");
+        if credentials.exists() {
+            command.args(["--ro-bind", "/dev/null"]).arg(credentials);
+        }
+        Ok(())
+    }
 }

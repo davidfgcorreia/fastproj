@@ -10,7 +10,7 @@ mod worktree;
 
 use std::{
     collections::BTreeSet,
-    fs,
+    fs::{self, File},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     thread,
@@ -24,7 +24,7 @@ pub use self::activity::{Activity, ActivityPage};
 use self::claude::Process;
 use crate::{
     analyze::analyze,
-    checks::{self, CheckResult},
+    checks::{self, Baseline, CheckResult},
     design::Design,
     graph::Graph,
     preview::Preview,
@@ -50,6 +50,10 @@ pub enum State {
         reason: String,
     },
     Cancelled,
+}
+
+fn is_waiting(state: &State) -> bool {
+    matches!(state, State::Ready | State::NeedsYou { .. } | State::Cancelled)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,7 +133,13 @@ impl RunDir {
     }
 
     pub fn preview(&self) -> Result<Preview> {
-        Preview::start(&self.run()?.workspace, &self.file("preview"))
+        let run = self.run()?;
+        // The server's git commands must never run at the same time as agent code.
+        ensure!(
+            is_waiting(&run.state) && !Driver::is_active(&self.0),
+            "the app can be shown when the agent has stopped"
+        );
+        Preview::start(&run.workspace, &self.file("preview"), &self.file("preview-logs"))
     }
 
     pub fn activity(&self, after: u64) -> Result<ActivityPage> {
@@ -141,6 +151,8 @@ impl RunDir {
 pub struct Runs {
     repo: PathBuf,
     dir: PathBuf,
+    /// Held while the server lives. Two servers would both drive the same runs.
+    _lock: File,
 }
 
 impl Runs {
@@ -148,7 +160,9 @@ impl Runs {
         let name = repo.to_string_lossy().replace(['/', '\\'], "-");
         let dir = data.join(name.trim_start_matches('-'));
         fs::create_dir_all(&dir)?;
-        Ok(Self { repo: repo.to_owned(), dir })
+        let lock = File::create(dir.join("lock"))?;
+        lock.try_lock().context("fastproj is already open for this repo")?;
+        Ok(Self { repo: repo.to_owned(), dir, _lock: lock })
     }
 
     pub fn list(&self) -> Result<Vec<Run>> {
@@ -292,7 +306,7 @@ impl RunDir {
                         run.state = if failed.is_empty() {
                             State::Ready
                         } else {
-                            State::NeedsYou { reason: format!("These checks fail: {}", failed.join(", ")) }
+                            State::NeedsYou { reason: format!("Look at these checks: {}", failed.join(", ")) }
                         };
                     })?;
                 }
@@ -313,16 +327,24 @@ impl RunDir {
 
     /// Runs every finish check and compares the code with the design.
     fn check(&self, run: &Run) -> Result<Vec<CheckResult>> {
-        let (packages, scripts) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
+        let (packages, mut edited) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
         let changed = worktree::changed_files(run)?;
-        let baseline: Vec<CheckResult> = self.read("baseline.json")?;
+        let baseline: Vec<Baseline> = self.read("baseline.json")?;
         let mut results = checks::before_finish(&run.workspace, &packages, &changed, &baseline);
         let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
-        results.push(scripts);
+        edited.extend(worktree::check_setting_changes(run, &changed));
+        results.push(CheckResult {
+            name: "nothing weakened the checks".to_owned(),
+            passed: edited.is_empty(),
+            failed_before: false,
+            is_for_agent: false,
+            output: edited.join("\n"),
+        });
         results.push(CheckResult {
             name: "code matches the design".to_owned(),
             passed: problems.is_empty(),
             failed_before: false,
+            is_for_agent: true,
             output: problems.join("\n"),
         });
         Ok(results)
@@ -350,7 +372,6 @@ impl RunDir {
     /// Continues the same agent conversation with a new instruction.
     pub fn resume(&self, message: &str) -> Result<()> {
         ensure!(!Driver::is_active(&self.0), "the last turn is still stopping, try again in a moment");
-        let is_waiting = |state: &State| matches!(state, State::Ready | State::NeedsYou { .. } | State::Cancelled);
         // An agent that never got going has no conversation to continue.
         if fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len()) == 0 {
             return self.locked(|run| {

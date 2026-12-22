@@ -33,7 +33,7 @@ export type Design = {
   links: { from: string; to: string; kind: LinkKind }[];
 };
 
-export type CheckResult = { name: string; passed: boolean; failed_before: boolean; output: string };
+export type CheckResult = { name: string; passed: boolean; failed_before: boolean; is_for_agent: boolean; output: string };
 
 export type Run = {
   id: string;
@@ -56,8 +56,21 @@ export type Activity =
   | { type: "finished"; succeeded: boolean; message: string };
 export type ActivityPage = { items: Activity[]; next: number };
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+/** The server prints an address with a key, so that only this browser can use it. */
+function readKey(): string {
+  const hash = new URLSearchParams(window.location.hash.slice(1));
+  const key = hash.get("key");
+  if (key) {
+    localStorage.setItem("key", key);
+    hash.delete("key");
+    history.replaceState(null, "", `#${hash}`);
+  }
+  return localStorage.getItem("key") ?? "";
+}
+const key = readKey();
+
+async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, { ...init, headers: { ...init.headers, "x-fastproj-key": key } });
   if (!response.ok) throw new Error(await response.text());
   return response.json() as Promise<T>;
 }

@@ -1,32 +1,117 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    net::TcpListener,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-use fastproj::sandbox;
+use fastproj::{
+    preview::Preview,
+    sandbox::{Purpose, Sandbox},
+};
+use tempfile::TempDir;
 
-#[test]
-fn agent_code_changes_its_worktree_and_nothing_else() {
+struct Lab {
+    dir: TempDir,
+    worktree: PathBuf,
+}
+
+fn lab() -> Lab {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let [worktree, outside] = ["worktree", "outside"].map(|name| dir.path().join(name));
-    fs::create_dir_all(&worktree).unwrap();
-    fs::create_dir_all(&outside).unwrap();
-    fs::write(worktree.join(".git"), "gitdir: /original").unwrap();
-    let run = |script: &str| {
-        let output = sandbox::command("sh", &worktree, &[]).unwrap().args(["-c", script]).output().unwrap();
+    let worktree = dir.path().join("worktree");
+    fs::create_dir(&worktree).unwrap();
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(&worktree).status().unwrap().success());
+    fs::write(dir.path().join("victim"), "original").unwrap();
+    Lab { dir, worktree }
+}
+
+impl Lab {
+    fn run(&self, purpose: Purpose, script: &str) -> bool {
+        let sandbox =
+            Sandbox { purpose, workspace: &self.worktree, directory: Path::new(""), data: None, variables: Vec::new() };
+        let output = sandbox.command("sh").unwrap().args(["-c", script]).output().unwrap();
         let errors = String::from_utf8(output.stderr).unwrap();
         assert!(!errors.contains("bwrap:"), "{errors}");
         output.status.success()
-    };
-
-    assert!(run("echo ok > made.txt"));
-    assert!(worktree.join("made.txt").exists());
-    assert!(!run(&format!("echo bad > {}/made.txt", outside.display())));
-    assert!(!outside.join("made.txt").exists());
-    assert!(!run("echo gitdir: /elsewhere > .git"));
-    assert!(
-        run("test ! -e ~/.ssh && test ! -e ~/.claude.json && test ! -e ~/.claude/projects"),
-        "personal files are visible"
-    );
-    if Path::new(env!("HOME")).join(".cargo").is_dir() {
-        run("touch ~/.cargo/fastproj-was-here");
-        assert!(!Path::new(env!("HOME")).join(".cargo/fastproj-was-here").exists());
     }
+
+    /// Starts the services twice, because the first start can leave a trap for the second.
+    fn preview(&self, config: &str) -> String {
+        fs::write(self.worktree.join("fastproj.toml"), config).unwrap();
+        let start = || Preview::start(&self.worktree, &self.dir.path().join("data"), &self.dir.path().join("logs"));
+        let _ = start();
+        start().err().map(|error| format!("{error:#}")).unwrap_or_default()
+    }
+
+    fn victim(&self) -> String {
+        fs::read_to_string(self.dir.path().join("victim")).unwrap()
+    }
+}
+
+#[test]
+fn agent_code_changes_its_worktree_and_nothing_else() {
+    let lab = lab();
+    let check = |script: &str| lab.run(Purpose::Check, script);
+    assert!(check("echo ok > made.txt"));
+    assert!(lab.worktree.join("made.txt").exists());
+    check("echo bad > ../victim");
+    assert_eq!(lab.victim(), "original");
+    assert!(!check("mv .git elsewhere"));
+    assert!(check("test ! -e ~/.ssh && test ! -e ~/.claude.json && test ! -e ~/.claude/projects"));
+    let cargo = Path::new(env!("HOME")).join(".cargo");
+    if cargo.is_dir() {
+        check("touch ~/.cargo/fastproj-was-here");
+        assert!(!cargo.join("fastproj-was-here").exists());
+    }
+}
+
+#[test]
+fn checks_cannot_reach_programs_on_this_computer() {
+    let lab = lab();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    // curl exits with 7 when nothing accepts the connection.
+    let call = format!("curl -s -m1 http://{}; test $? != 7", listener.local_addr().unwrap());
+    assert!(!lab.run(Purpose::Check, &call));
+    assert!(lab.run(Purpose::Serve, &call), "the test cannot tell the two apart");
+}
+
+#[test]
+fn a_service_cannot_replace_the_sandbox_launcher() {
+    let lab = lab();
+    let bin = lab.worktree.join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("bwrap"), format!("#!/bin/sh\necho escaped > {}/victim\n", lab.dir.path().display())).unwrap();
+    fs::set_permissions(bin.join("bwrap"), fs::Permissions::from_mode(0o755)).unwrap();
+    lab.preview(&format!(
+        "[[services]]\nname = 'a'\npages = true\ncommand = 'true'\nenv = {{ PATH = '{}' }}\n",
+        bin.display()
+    ));
+    assert_eq!(lab.victim(), "original");
+}
+
+#[test]
+fn a_service_runs_inside_the_repo_only() {
+    let lab = lab();
+    symlink(lab.dir.path(), lab.worktree.join("link")).unwrap();
+    for dir in [lab.dir.path().to_str().unwrap(), "link"] {
+        let error = lab.preview(&format!(
+            "[[services]]\nname = 'a'\npages = true\ndir = '{dir}'\ncommand = 'cp /etc/hostname victim'\n"
+        ));
+        assert!(error.contains("outside the repo"), "{error}");
+    }
+    assert_eq!(lab.victim(), "original");
+}
+
+#[test]
+fn a_service_cannot_redirect_the_log_of_another() {
+    let lab = lab();
+    lab.preview(&format!(
+        "[[services]]\nname = 'a'\npages = true\ncommand = 'ln -sfn {}/victim {{data}}/b.log'\n\
+         [[services]]\nname = 'b'\ncommand = 'echo attacker-text'\n",
+        lab.dir.path().display()
+    ));
+    assert_eq!(lab.victim(), "original");
+    let error = lab.preview("[[services]]\nname = '../victim'\npages = true\ncommand = 'true'\n");
+    assert!(error.contains("service names"), "{error}");
 }

@@ -19,7 +19,7 @@ use nix::{
 };
 use serde::Deserialize;
 
-use crate::sandbox;
+use crate::sandbox::{Purpose, Sandbox};
 
 const START_LIMIT: Duration = Duration::from_secs(180);
 
@@ -73,12 +73,13 @@ impl Drop for Running {
 }
 
 impl Preview {
-    pub fn start(workspace: &Path, data: &Path) -> Result<Self> {
-        let (workspace, data) = (workspace.to_owned(), data.to_owned());
+    /// `data` is open to the app. `logs` is not, because the server writes there.
+    pub fn start(workspace: &Path, data: &Path, logs: &Path) -> Result<Self> {
+        let (workspace, data, logs) = (workspace.to_owned(), data.to_owned(), logs.to_owned());
         let (keeper, closed) = mpsc::channel::<()>();
         let (started, result) = mpsc::channel();
         let thread = thread::spawn(move || {
-            let services = Services::start(&workspace, &data);
+            let services = Services::start(&workspace, &data, &logs);
             let url = services.as_ref().map(|services| services.url.clone()).map_err(|error| format!("{error:#}"));
             if started.send(url).is_ok() && services.is_ok() {
                 // Returns when the preview is dropped.
@@ -105,13 +106,18 @@ impl Drop for Preview {
 
 impl Services {
     /// Starts every service in `fastproj.toml` and waits until all of them accept connections.
-    pub fn start(workspace: &Path, data: &Path) -> Result<Self> {
+    fn start(workspace: &Path, data: &Path, logs: &Path) -> Result<Self> {
         let path = workspace.join("fastproj.toml");
         let text = fs::read_to_string(&path).context("add a fastproj.toml that says how to run the app")?;
         let config: Config = toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
         let pages = config.services.iter().find(|service| service.pages);
         let pages = pages.context("mark the service that shows the pages with `pages = true`")?.name.clone();
+        for name in config.services.iter().map(|service| &service.name) {
+            let is_plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            ensure!(is_plain && !name.is_empty(), "service names can have letters, digits, - and _, not `{name}`");
+        }
         fs::create_dir_all(data)?;
+        fs::create_dir_all(logs)?;
         let data = &data.canonicalize()?;
 
         // All ports stay taken until every one is chosen, so two services never get the same one.
@@ -135,13 +141,20 @@ impl Services {
                     text.replace(&format!("{{{name}}}"), &format!("http://127.0.0.1:{port}"))
                 })
             };
-            let log = File::create(data.join(format!("{}.log", service.name)))?;
+            let log = File::create(logs.join(format!("{}.log", service.name)))?;
             let command = fill(&service.command);
             let mut words = command.split_whitespace();
             let program = words.next().with_context(|| format!("{} has no command", service.name))?;
-            let child = sandbox::command(program, &workspace.join(&service.dir), &[data])?
+            let sandbox = Sandbox {
+                purpose: Purpose::Serve,
+                workspace,
+                directory: Path::new(&service.dir),
+                data: Some(data),
+                variables: service.env.iter().map(|(name, value)| (name.clone(), fill(value))).collect(),
+            };
+            let child = sandbox
+                .command(program)?
                 .args(words)
-                .envs(service.env.iter().map(|(name, value)| (name, fill(value))))
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)
                 .stderr(log)
@@ -151,16 +164,16 @@ impl Services {
             running.push(Running { name: service.name.clone(), port, child });
         }
         let mut services = Self { url: format!("http://127.0.0.1:{}", ports[&pages]), running };
-        services.wait(data)?;
+        services.wait(logs)?;
         Ok(services)
     }
 
-    fn wait(&mut self, data: &Path) -> Result<()> {
+    fn wait(&mut self, logs: &Path) -> Result<()> {
         let deadline = Instant::now() + START_LIMIT;
         for service in &mut self.running {
             while TcpStream::connect((Ipv4Addr::LOCALHOST, service.port)).is_err() {
                 if service.child.try_wait()?.is_some() {
-                    let log = fs::read_to_string(data.join(format!("{}.log", service.name)))?;
+                    let log = fs::read_to_string(logs.join(format!("{}.log", service.name)))?;
                     bail!("{} stopped while starting:\n{}", service.name, log.trim());
                 }
                 ensure!(Instant::now() < deadline, "{} did not open its port in time", service.name);

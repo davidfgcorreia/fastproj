@@ -104,7 +104,9 @@ fn in_sandbox(workspace: &Path, command: &str) -> Result<String> {
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let program = env::current_exe()?;
     let [program, workspace] = [program.as_path(), workspace].map(|path| quote(&path.to_string_lossy()));
-    Ok(format!("{program} sandbox {workspace} {}", quote(command)))
+    // Checks have no network, so crates have to be downloaded now.
+    let fetch = if command.contains("cargo add") { " && cargo fetch" } else { "" };
+    Ok(format!("{program} sandbox {workspace} {}", quote(&format!("{command}{fetch}"))))
 }
 
 fn context(event: &str, text: &str) -> Value {
@@ -114,7 +116,7 @@ fn context(event: &str, text: &str) -> Value {
 fn failures(results: &[CheckResult]) -> Option<String> {
     let failed: Vec<_> = results
         .iter()
-        .filter(|result| result.is_blocking())
+        .filter(|result| result.is_blocking() && result.is_for_agent)
         .map(|result| format!("{} failed:\n{}", result.name, result.output))
         .collect();
     (!failed.is_empty()).then(|| failed.join("\n\n"))

@@ -1,10 +1,61 @@
-use std::{path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{Context, Result, ensure};
 
+/// Settings a repo could use to make git run a program.
+const NO_PROGRAMS: [&str; 6] =
+    ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit"];
+
+/// Runs git. Agent code may have been at work in `directory`, so nothing found there decides what git runs.
 pub fn git(directory: &Path, arguments: &[&str]) -> Result<String> {
-    let output = Command::new("git").args(arguments).current_dir(directory).output().context("run git")?;
+    let mut command = Command::new("git");
+    command.args(NO_PROGRAMS).args(arguments).current_dir(directory);
+    if let Some(run) = run_folder(directory) {
+        // Agent code could plant a `.git` in a subfolder. Naming the repository means git never looks for one.
+        let worktree = run.join("worktree");
+        let link = fs::read_to_string(worktree.join(".git")).context("read the worktree's git link")?;
+        let repository = link.trim().strip_prefix("gitdir: ").context("the worktree's git link is damaged")?;
+        command.env("GIT_DIR", repository).env("GIT_WORK_TREE", worktree);
+    }
+    let output = command.output().context("run git")?;
     let errors = String::from_utf8_lossy(&output.stderr);
     ensure!(output.status.success(), "git {}: {}", arguments.first().unwrap_or(&""), errors.trim());
     Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
+}
+
+/// The folder of the run that `path` belongs to: the outermost one, because agent code only controls inner ones.
+pub fn run_folder(path: &Path) -> Option<PathBuf> {
+    let is_run = |folder: &&Path| folder.join("run.json").is_file() && path.starts_with(folder.join("worktree"));
+    path.ancestors().filter(is_run).last().map(Path::to_owned)
+}
+
+pub fn worktree_of(workspace: &Path) -> Result<PathBuf> {
+    if let Some(run) = run_folder(workspace) {
+        return Ok(run.join("worktree"));
+    }
+    let worktree = workspace.ancestors().find(|folder| folder.join(".git").exists());
+    Ok(worktree.with_context(|| format!("{} is not in a git worktree", workspace.display()))?.to_owned())
+}
+
+/// Git runs programs named in the settings of repositories nested in the one it works on, so there must be none.
+pub fn refuse_nested_repositories(worktree: &Path) -> Result<()> {
+    let mut folders = vec![worktree.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            ensure!(
+                folder == worktree || entry.file_name() != ".git",
+                "The agent created a git repository in {}. Remove it, then send the agent a message to continue.",
+                folder.display()
+            );
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
 }

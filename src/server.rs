@@ -53,8 +53,9 @@ pub async fn serve(project: Project, port: u16) -> Result<()> {
     for run in project.runs.list()? {
         drive(project.runs.get(&run.id)?);
     }
-    println!("Open http://{}", listener.local_addr()?);
-    axum::serve(listener, router(project)).with_graceful_shutdown(stop_signal()).await?;
+    let key = uuid::Uuid::new_v4().to_string();
+    println!("Open http://{}/#key={key}", listener.local_addr()?);
+    axum::serve(listener, router(project, key)).with_graceful_shutdown(stop_signal()).await?;
     Ok(())
 }
 
@@ -69,8 +70,9 @@ async fn stop_signal() {
     }
 }
 
-pub fn router(project: Project) -> Router {
-    Router::new()
+/// `key` is known to the user's browser only. An app in a preview can reach this server too, but must not use it.
+pub fn router(project: Project, key: String) -> Router {
+    let api = Router::new()
         .route("/api/analysis", get(analysis))
         .route("/api/source", get(source))
         .route("/api/runs", get(list_runs).post(start_run))
@@ -80,14 +82,21 @@ pub fn router(project: Project) -> Router {
         .route("/api/runs/{id}/preview", post(preview))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
-        .fallback(canvas)
-        .layer(middleware::from_fn(only_local))
-        .with_state(Arc::new(project))
+        .route_layer(middleware::from_fn_with_state(Arc::<str>::from(key), only_with_key));
+    api.fallback(canvas).layer(middleware::from_fn(only_local)).with_state(Arc::new(project))
 }
 
 /// Rejects requests that another website makes through the user's browser.
 async fn only_local(request: Request, next: Next) -> Response {
     if is_local(request.headers()) { next.run(request).await } else { StatusCode::FORBIDDEN.into_response() }
+}
+
+async fn only_with_key(State(key): State<Arc<str>>, request: Request, next: Next) -> Response {
+    if request.headers().get("x-fastproj-key").is_some_and(|given| given.as_bytes() == key.as_bytes()) {
+        next.run(request).await
+    } else {
+        (StatusCode::UNAUTHORIZED, "Open the full address that fastproj printed when it started.").into_response()
+    }
 }
 
 fn is_local(headers: &HeaderMap) -> bool {

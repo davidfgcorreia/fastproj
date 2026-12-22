@@ -1,17 +1,14 @@
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use std::{collections::BTreeSet, fs, path::Path};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use tempfile::TempDir;
+
+use crate::git::git;
 
 /// Every file git tracks or would track. Ignored files such as `node_modules` are left out.
 pub fn list_files(root: &Path) -> Result<Vec<String>> {
-    let listing = Command::new("git")
-        .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "."])
-        .current_dir(root)
-        .output()
-        .with_context(|| format!("list files in {}", root.display()))?;
-    ensure!(listing.status.success(), "git ls-files: {}", String::from_utf8_lossy(&listing.stderr).trim());
-    Ok(String::from_utf8(listing.stdout)?.split_terminator('\0').map(str::to_owned).collect())
+    let listing = git(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "."])?;
+    Ok(listing.split_terminator('\0').map(str::to_owned).collect())
 }
 
 /// A throwaway copy of a repo, so indexing never writes into the user's working copy.
@@ -23,11 +20,13 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn take(root: &Path) -> Result<Self> {
         let dir = tempfile::Builder::new().prefix("fastproj-").tempdir()?;
+        let real_root = root.canonicalize()?;
         let mut files = BTreeSet::new();
         for file in list_files(root)? {
             let source = root.join(&file);
-            // A tracked file can be deleted in the working copy, and a symlink could point outside the repo.
-            if !source.symlink_metadata().is_ok_and(|info| info.is_file()) {
+            // A tracked file can be deleted, and it or a folder above it can be a symlink that leads out of the repo.
+            let is_inside = source.canonicalize().is_ok_and(|real| real.starts_with(&real_root));
+            if !is_inside || !source.symlink_metadata().is_ok_and(|info| info.is_file()) {
                 continue;
             }
             let target = dir.path().join(&file);

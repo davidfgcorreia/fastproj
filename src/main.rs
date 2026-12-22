@@ -1,6 +1,6 @@
 use std::{
     env, io,
-    path::{self, PathBuf},
+    path::{self, Path, PathBuf},
     process,
 };
 
@@ -12,7 +12,7 @@ use fastproj::{
         RunDir,
         hooks::{self, Event},
     },
-    sandbox,
+    sandbox::{Purpose, Sandbox},
     server::{Project, serve},
 };
 
@@ -62,7 +62,16 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Sandbox { workspace, command } => {
-            let status = sandbox::command("sh", &workspace, &[])?.args(["-c", &command]).status()?;
+            let status = Sandbox {
+                purpose: Purpose::AddDependency,
+                workspace: &workspace,
+                directory: Path::new(""),
+                data: None,
+                variables: Vec::new(),
+            }
+            .command("sh")?
+            .args(["-c", &command])
+            .status()?;
             process::exit(status.code().unwrap_or(1));
         }
         Command::Hook { event, run } => {
