@@ -6,9 +6,17 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-/// Settings a repo could use to make git run a program.
-const NO_PROGRAMS: [&str; 6] =
-    ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit"];
+/// Settings a repo could use to make git run a program, or work in repositories inside of it.
+const SETTINGS: [&str; 8] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "safe.bareRepository=explicit",
+    "-c",
+    "submodule.recurse=false",
+];
 
 /// The files of a run that git leaves out: the user's own list, and what checks made. It lies in the run's folder.
 pub const IGNORED: &str = "ignored";
@@ -32,11 +40,19 @@ fn run(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<Str
     Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_owned())
 }
 
+/// Copies an index with its time. Git compares that with the times of files, to know which of them it has to read again.
+pub fn copy_index(from: &Path, to: &Path) -> Result<()> {
+    let time = fs::metadata(from)?.modified()?;
+    fs::copy(from, to)?;
+    fs::File::options().write(true).open(to)?.set_modified(time)?;
+    Ok(())
+}
+
 /// For commands whose exit code is an answer.
 pub fn output(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<Output> {
     let mut command = Command::new("git");
     command.envs(index.map(|index| ("GIT_INDEX_FILE", index)));
-    command.args(NO_PROGRAMS).current_dir(directory);
+    command.args(SETTINGS).current_dir(directory);
     if let Some(run) = run_folder(directory) {
         command.arg("-c").arg(format!("core.excludesFile={}", run.join(IGNORED).display()));
         // Agent code could plant a `.git` in a subfolder. Naming the repository means git never looks for one.

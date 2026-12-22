@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
     io::Write,
@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -193,6 +193,8 @@ pub struct Conflict {
     sides: [String; 2],
     /// How many characters a mark has.
     mark: usize,
+    /// Whether git kept the version of the user, because the run has none.
+    is_of_user: bool,
 }
 
 /// The conflicts of a run that nobody settled yet.
@@ -213,12 +215,22 @@ pub fn bring_in(run: &Run, commit: &str) -> Result<Vec<Conflict>> {
         let ours = git(&run.workspace, &["rev-parse", "HEAD"])?;
         let options = ["-c", "rerere.enabled=false", "merge", "--quiet", "--no-ff", "--no-commit", commit];
         let merged = output(&run.workspace, None, &options)?;
-        let files = git(&run.workspace, &["diff", "-z", "--no-relative", "--name-only", "--diff-filter=U"])?;
-        let files: BTreeSet<_> = files.split('\0').filter(|file| !file.is_empty()).collect();
+        // `<mode> <commit> <side>\t<path>`. Side 1 is from before both, 2 is the run, and 3 is the user.
+        let list = output(&run.workspace, None, &["ls-files", "--unmerged", "-z", "--full-name", ":/"])?.stdout;
+        let mut files: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for entry in list.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
+            let Ok(entry) = str::from_utf8(entry) else {
+                let entry = String::from_utf8_lossy(entry);
+                let name = entry.split_once('\t').map_or(&*entry, |(_, name)| name);
+                bail!("{name} has a conflict, and its name is not valid text. Merge it yourself.");
+            };
+            let (about, file) = entry.split_once('\t').context("read the conflicts")?;
+            files.entry(file).or_default().push(about.rsplit(' ').next().unwrap_or_default());
+        }
         let errors = String::from_utf8_lossy(&merged.stderr);
         ensure!(merged.status.success() || !files.is_empty(), "git merge: {}", errors.trim());
         let prefix = git(&run.workspace, &["rev-parse", "--show-prefix"])?;
-        let conflicts = files.into_iter().map(|file| {
+        let conflicts = files.into_iter().map(|(file, versions)| {
             let inside = file.strip_prefix(&prefix);
             let file = inside.with_context(|| format!("{file} has a conflict, and is outside of this project"))?;
             // Both sides moved the file away, each to another place. Those places are in the list too.
@@ -227,7 +239,14 @@ pub fn bring_in(run: &Run, commit: &str) -> Result<Vec<Conflict>> {
             let mark = size.rsplit(' ').next().and_then(|size| size.parse().ok()).unwrap_or(7);
             let sides = [ours.clone(), commit.to_owned()];
             let hash = hash(&Some(&content));
-            let conflict = Conflict { file: file.to_owned(), is_marked: false, content: hash, sides, mark };
+            let conflict = Conflict {
+                file: file.to_owned(),
+                is_marked: false,
+                content: hash,
+                sides,
+                mark,
+                is_of_user: !versions.contains(&"2"),
+            };
             Ok(Some(Conflict { is_marked: conflict.is_still_marked(run), ..conflict }))
         });
         let conflicts = conflicts.filter_map(Result::transpose).collect::<Result<_>>()?;
@@ -255,8 +274,14 @@ pub fn unsettled(run: &Run, conflicts: &[Conflict]) -> Result<Unsettled> {
         }
     };
     let undecided = conflicts.iter().filter(|conflict| conflict.is_undecided(run)).map(|conflict| {
-        let is_of_user = content_of(&run.workspace.join(&conflict.file)) == conflict.version(run, 1);
-        format!("{} (now as on {})", conflict.file, if is_of_user { "your branch" } else { "the branch of this run" })
+        let is_there = run.workspace.join(&conflict.file).symlink_metadata().is_ok();
+        let now = match conflict.is_of_user {
+            _ if !is_there => "now deleted",
+            true if conflict.version(run, 1).is_none() => "new on your branch, and moved here",
+            true => "now as on your branch",
+            false => "now as on the branch of this run",
+        };
+        format!("{} ({now})", conflict.file)
     });
     Ok(Unsettled {
         marked: changed_files(run)?.into_iter().filter(is_marked).collect(),
@@ -267,6 +292,12 @@ pub fn unsettled(run: &Run, conflicts: &[Conflict]) -> Result<Unsettled> {
 impl Conflict {
     pub fn is_undecided(&self, run: &Run) -> bool {
         !self.is_marked && hash(&content_of(&run.workspace.join(&self.file)).as_ref()) == self.content
+    }
+
+    /// The same open question, after more of the user's branch was brought in.
+    pub fn renewed(self, run: &Run) -> Self {
+        let content = hash(&content_of(&run.workspace.join(&self.file)).as_ref());
+        Self { content, sides: [self.sides[0].clone(), run.base.clone()], ..self }
     }
 
     /// The file as one of the sides had it.

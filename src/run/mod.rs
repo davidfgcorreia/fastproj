@@ -223,7 +223,8 @@ impl RunDir {
         let earlier = self.conflicts()?.into_iter().filter(|conflict| conflict.is_undecided(&run)).collect::<Vec<_>>();
         let conflicts = worktree::bring_in(&run, commit)?;
         let is_known = |file: &str| conflicts.iter().any(|conflict| conflict.file == file);
-        let earlier = earlier.into_iter().filter(|conflict| !is_known(&conflict.file));
+        let earlier =
+            earlier.into_iter().filter(|conflict| !is_known(&conflict.file)).map(|conflict| conflict.renewed(&run));
         let conflicts: Vec<_> = earlier.chain(conflicts.iter().cloned()).collect();
         self.write(CONFLICTS, &conflicts)?;
         self.update(|run| run.base = commit.to_owned())?;

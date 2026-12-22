@@ -1330,3 +1330,150 @@ fn a_review_has_everything_that_is_staged() {
     assert_eq!(found, expected);
     assert_eq!(sh(&lab.repo, "git status --porcelain=v2"), before);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_can_be_committed_in_the_middle_of_a_merge() {
+    let lab = lab("sh:echo agent > both.txt");
+    let start = "echo old > both.txt; echo 'both.txt merge=slow' > .gitattributes";
+    sh(&lab.repo, &format!("git branch -M main; {start}; {COMMIT_ALL} s"));
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, &format!("echo user > both.txt; {COMMIT_ALL} mine; git tag mine"));
+    // The driver plays the user, who is busy in the same folder.
+    let driver = lab.repo.parent().unwrap().join("driver");
+    let user = "echo late > late.txt; git add late.txt; git commit -qm late; $SWITCH; echo user agent > $1";
+    let text = format!(
+        "#!/bin/sh\nSWITCH=$(cat ../switch)\nout=$(realpath $1); set -- $out; cd {}\n{user}\n",
+        lab.repo.display()
+    );
+    fs::write(&driver, text).unwrap();
+    sh(&lab.repo, &format!("chmod +x {0}; git config merge.slow.driver '{0} %A'", driver.display()));
+    fs::write(lab.repo.parent().unwrap().join("switch"), "git switch -qc other").unwrap();
+    let error = lab.runs.merge(&run.id).unwrap_err().to_string();
+    assert!(error.contains("You switched branches"), "{error}");
+    assert_eq!(sh(&lab.repo, "git diff mine; git switch -q main; git diff mine; rm late.txt"), "");
+    fs::write(lab.repo.parent().unwrap().join("switch"), "true").unwrap();
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+    let found =
+        sh(&lab.repo, "git branch --show-current; git status --short; git diff --name-only mine HEAD; cat both.txt");
+    assert_eq!(found, "main\n?? late.txt\nboth.txt\nuser agent\n");
+    assert_eq!(sh(&lab.repo, "git rev-parse HEAD^1"), sh(&lab.repo, "git rev-parse mine"));
+
+    sh(&lab.repo, "git config --unset merge.slow.driver; git reset -q --hard mine; touch .git/index.lock");
+    let error = lab.runs.merge(&run.id).unwrap_err().to_string();
+    assert!(error.contains("Another git command"), "{error}");
+    assert!(lab.repo.join(".git/index.lock").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_undoes_itself_when_a_file_cannot_be_deleted_or_the_branch_not_moved() {
+    let lab = lab("sh:rm ro/a.txt; echo a > made.txt; rm c; mkdir -p c/d; echo c > c/d/e; echo agent > ok.txt");
+    sh(&lab.repo, &format!("git branch -M main; mkdir ro; echo 1 > ro/a.txt; echo c > c; {COMMIT_ALL} s"));
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "chmod 555 ro");
+    refuses_to_merge(&lab, &run, "nothing was merged");
+    sh(&lab.repo, "chmod 755 ro; touch .git/refs/heads/main.lock");
+    refuses_to_merge(&lab, &run, "nothing was merged");
+    sh(&lab.repo, "rm .git/refs/heads/main.lock");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+    assert_eq!(sh(&lab.repo, "git status --short; ls .git | grep -E 'lock|fastproj' || true"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_saved_in_the_middle_of_a_failed_merge_is_kept() {
+    let lab = lab("sh:echo agent > a.txt; echo agent > new.txt; echo agent > z.slow");
+    let start = "echo old > a.txt; echo old > z.slow; echo '*.slow filter=slow' > .gitattributes";
+    sh(
+        &lab.repo,
+        &format!(
+            "git branch -M main; git config filter.slow.smudge cat; git config filter.slow.clean cat; {start}; {COMMIT_ALL} s"
+        ),
+    );
+    let (_, run) = ended(&lab).await;
+    // The filter runs three times: for both checks, and when git writes the file.
+    let filter = lab.repo.parent().unwrap().join("filter");
+    let count = "echo x >> ../count; test $(wc -l < ../count) -lt 3 && exec cat; echo user > a.txt; echo user > new.txt; exit 1";
+    fs::write(&filter, format!("#!/bin/sh\ncd {}\n{count}\n", lab.repo.display())).unwrap();
+    sh(
+        &lab.repo,
+        &format!(
+            "chmod +x {0}; git config filter.slow.smudge {0}; git config filter.slow.required true",
+            filter.display()
+        ),
+    );
+    let error = lab.runs.merge(&run.id).unwrap_err().to_string();
+    assert!(error.contains("Look at them: a.txt, new.txt"), "{error}");
+    assert_eq!(sh(&lab.repo, "cat a.txt new.txt; git log -1 --format=%s"), "user\nuser\ns\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conflict_in_a_file_with_a_strange_name_is_not_forgotten() {
+    let lab = lab(r#"sh:echo agent > "$(printf 'caf\351.txt')""#);
+    let write = |who: &str| format!(r#"echo {who} > "$(printf 'caf\351.txt')"; {COMMIT_ALL} {who}"#);
+    sh(&lab.repo, &format!("git branch -M main; {}", write("old")));
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, &write("user"));
+    let error = lab.runs.resolve(&run.id).unwrap_err().to_string();
+    assert!(error.contains("not valid text"), "{error}");
+    refuses_to_merge(&lab, &run, "same places");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_question_stays_open_and_names_the_right_side() {
+    let lab = lab("sh:git mv lib src; rm run.bat");
+    let start =
+        "mkdir lib; for i in 1 2 3; do seq $i 30 > lib/$i.txt; done; echo '*.bat text eol=crlf' > .gitattributes";
+    sh(&lab.repo, &format!("git branch -M main; {start}; printf 'a\\r\\n' > run.bat; {COMMIT_ALL} s"));
+    let (run, state) = ended(&lab).await;
+    let edit = format!("printf 'user\\r\\n' >> run.bat; {COMMIT_ALL} mine");
+    for change in [format!("echo new > lib/new.txt; {edit}"), edit] {
+        sh(&lab.repo, &change);
+        lab.runs.resolve(&state.id).unwrap();
+        run.drive().await.unwrap();
+        let expected = ["run.bat (now as on your branch)", "src/new.txt (new on your branch, and moved here)"];
+        let mut undecided = lab.runs.plan_merge(&state.id).unwrap().undecided;
+        undecided.sort();
+        assert_eq!(undecided, expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_never_works_inside_a_submodule() {
+    let lab = lab("sh:git update-index --cacheinfo 160000,$(cat next),sub; echo a > made.txt");
+    let script = format!(
+        "git init -q ../lib; cd ../lib; echo secret.txt > .gitignore; {COMMIT_ALL} lib; cd REPO
+         git -c protocol.file.allow=always submodule --quiet add ../lib sub; cd sub
+         echo theirs > secret.txt; git add -f secret.txt; {COMMIT_ALL} two; git rev-parse HEAD > ../next
+         git reset -q --hard HEAD~1; cd ..; {COMMIT_ALL} sub"
+    );
+    sh(&lab.repo, &script.replace("REPO", lab.repo.to_str().unwrap()));
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "echo mine > sub/secret.txt; git config submodule.recurse true");
+    let _ = lab.runs.merge(&run.id);
+    assert_eq!(sh(&lab.repo, "cat sub/secret.txt; git -C sub symbolic-ref HEAD | wc -l"), "mine\n1\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_an_amend_the_advice_works() {
+    let lab = lab("sh:echo agent > made.txt; printf '\\0\\1' > made.bin");
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "git branch -M main; echo more > more.txt; git add -A; git commit -q --amend -m better");
+    let error = lab.runs.merge(&run.id).unwrap_err().to_string();
+    let (_, command) = error.split_once("use: ").expect(&error);
+    sh(&lab.repo, command);
+    assert_eq!(sh(&lab.repo, "cat made.txt more.txt; git status --short"), "agent\nmore\nA  made.bin\nA  made.txt\n");
+}
+
+#[test]
+fn a_review_notices_an_edit_in_the_same_moment_as_the_commit() {
+    let lab = lab("x");
+    // Git reads a file again when it is as new as the index, because its size and time can still be the same.
+    let edit = "touch -r ok.txt ../time; echo b > ok.txt; touch -r ../time ok.txt .git/index";
+    sh(
+        &lab.repo,
+        &format!(
+            "git config core.trustctime false; echo a > ok.txt; touch -d '1 hour ago' ok.txt; {COMMIT_ALL} s; {edit}"
+        ),
+    );
+    let taken = local::take(&lab.repo, None).unwrap();
+    assert_eq!(sh(&lab.repo, &format!("git show {}:ok.txt", taken.head)), "b\n");
+}

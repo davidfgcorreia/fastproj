@@ -4,6 +4,7 @@ use std::{
     collections::BTreeSet,
     ffi::OsStr,
     fs,
+    io::ErrorKind,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
@@ -12,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use crate::{
-    git::{git, git_with_index, output, worktree_of},
+    git::{copy_index, git, git_with_index, output, worktree_of},
     run::{Source, TakenIn},
 };
 
@@ -95,7 +96,7 @@ fn snapshot(repo: &Path, parent: &str) -> Result<String> {
     // It knows what the user staged, and which files git was told not to look at, for example because of passwords.
     let staged = git(repo, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     if Path::new(&staged).exists() {
-        fs::copy(staged, &index)?;
+        copy_index(Path::new(&staged), &index)?;
     } else {
         run(&["read-tree", parent])?;
     }
@@ -195,7 +196,16 @@ fn try_merge(repo: &Path, branch: &str, base: &str) -> Result<(MergePlan, Option
     // Merging would bring along commits that nobody saw in the review.
     if git(repo, &["merge-base", "--is-ancestor", base, "HEAD"]).is_err() {
         let start = git(repo, &["log", "-1", "--format=%h \"%s\"", base])?;
-        bail!("This work began from {start}, which is not on {into}. Switch to a branch that has it.");
+        let having = git(repo, &["for-each-ref", "--format=%(refname:lstrip=2)", "--contains", base, "refs/heads"])?;
+        if having.lines().any(|name| !name.starts_with(RUN_BRANCHES)) {
+            bail!("This work began from {start}, which is not on {into}. Switch to a branch that has it.");
+        }
+        // The old commit would come back with the merge, and it can be gone for a reason.
+        let short = branch.trim_start_matches("refs/heads/");
+        bail!(
+            "This work began from {start}, which is on none of your branches any more, for example because you amended \
+             it. To take over only the changes of the run, use: git diff --binary {base} {short} | git apply --3way"
+        );
     }
     let options = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", &branch];
     let merged = output(repo, None, &options)?;
@@ -214,6 +224,9 @@ fn try_merge(repo: &Path, branch: &str, base: &str) -> Result<(MergePlan, Option
 /// `git merge` would follow the user's settings, overwrite ignored files, and leave traces when it fails. So this only
 /// writes the files that differ, after checking that each of them is as it was committed.
 pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<MergePlan> {
+    let top = &worktree_of(repo)?;
+    let index = Index::lock(top)?;
+    refuse_half_done_work(repo)?;
     let (plan, tree) = try_merge(repo, branch, base)?;
     let Some(tree) = tree else {
         return match plan.outcome {
@@ -223,24 +236,63 @@ pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<Merge
             _ => Ok(plan),
         };
     };
-    refuse_half_done_work(repo)?;
-    let top = &worktree_of(repo)?;
     let old = git(top, &["rev-parse", "--verify", "HEAD"])?;
     let touched = Touched::between(top, &old, &tree)?;
     touched.refuse_lost_work(top, &old, &tree)?;
     let made = touched.new_folders(top);
     let settings = ["-c", "commit.gpgSign=false", "commit-tree", &tree, "-m", title];
     let new = git(top, &[settings.as_slice(), &["-p", &old, "-p", &format!("refs/heads/{branch}")]].concat())?;
-    if let Err(error) = git(top, &["read-tree", "-m", "-u", &old, &new]) {
-        touched.restore(top, &old, &made)?;
+    // The lock does not stop `git switch --create`.
+    ensure!(git(top, &["branch", "--show-current"])? == plan.into, "You switched branches just now. Try again.");
+    let work = || {
+        git_with_index(top, &index.new, &["read-tree", "-m", "-u", &old, &new])?;
+        touched.check_deleted(top)?;
+        git(top, &["update-ref", "-m", &format!("merge {branch}"), "HEAD", &new, &old])
+    };
+    if let Err(error) = work() {
+        touched.restore(top, &old, &new, &made)?;
         return Err(error.context("nothing was merged"));
     }
-    let into = format!("refs/heads/{}", plan.into);
-    if let Err(error) = git(top, &["update-ref", "-m", &format!("merge {branch}"), &into, &new, &old]) {
-        git(top, &["read-tree", "-m", "-u", &new, &old])?;
-        return Err(error.context("nothing was merged"));
-    }
+    index.save()?;
     plan_merge(repo, branch, base)
+}
+
+/// Keeps other git commands from committing, staging or switching branches in the user's folder.
+struct Index {
+    path: PathBuf,
+    lock: PathBuf,
+    /// A copy to work on. The real one stays as it is until all went well.
+    new: PathBuf,
+}
+
+impl Index {
+    fn lock(top: &Path) -> Result<Self> {
+        let path = PathBuf::from(git(top, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
+        let lock = path.with_extension("lock");
+        if let Err(error) = fs::File::create_new(&lock) {
+            ensure!(
+                error.kind() != ErrorKind::AlreadyExists,
+                "Another git command is at work in your folder. Try again in a moment. If none is, remove {}.",
+                lock.display()
+            );
+            return Err(error).with_context(|| format!("create {}", lock.display()));
+        }
+        // From here on the lock goes away by itself.
+        let index = Self { new: path.with_extension("fastproj"), path, lock };
+        copy_index(&index.path, &index.new).context("copy the git index")?;
+        Ok(index)
+    }
+
+    fn save(self) -> Result<()> {
+        fs::rename(&self.new, &self.path).context("save the git index")
+    }
+}
+
+impl Drop for Index {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.new);
+        let _ = fs::remove_file(&self.lock);
+    }
 }
 
 /// Moving the branch in the middle of these breaks their `--continue` and `--abort`.
@@ -384,9 +436,33 @@ impl Touched {
         new.into_iter().rev().map(Path::to_owned).collect()
     }
 
-    /// Takes back a merge that stopped halfway. Everything it touched was as committed before.
-    fn restore(&self, top: &Path, commit: &str, made: &[PathBuf]) -> Result<()> {
-        for file in &self.added {
+    /// Git only warns about files that it cannot delete.
+    fn check_deleted(&self, top: &Path) -> Result<()> {
+        let is_replaced = |file: &Path| file.ancestors().any(|part| self.added.contains(part));
+        for file in self.deleted.iter().filter(|file| !is_replaced(file)) {
+            let is_there = top.join(file).symlink_metadata().is_ok_and(|found| !found.is_dir());
+            ensure!(!is_there, "{} cannot be deleted", file.display());
+        }
+        Ok(())
+    }
+
+    /// Takes back a merge to `new` that stopped halfway. Everything it touched was as in `commit` before.
+    fn restore(&self, top: &Path, commit: &str, new: &str, made: &[PathBuf]) -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let index = folder.path().join("index");
+        git_with_index(top, &index, &["read-tree", new])?;
+        let other = output(
+            top,
+            Some(&index),
+            &["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all"],
+        )?
+        .stdout;
+        let other = split_paths(&other);
+        // Files that are there and that the merge did not write. The user saved them in the meantime.
+        let is_there = |file: &Path| top.join(file).symlink_metadata().is_ok_and(|found| !found.is_dir());
+        let is_of_user = |file: &Path| is_there(file) && (other.contains(file) || self.deleted.contains(file));
+        let mut kept: BTreeSet<_> = self.added.iter().filter(|file| is_of_user(file)).cloned().collect();
+        for file in self.added.iter().filter(|file| !kept.contains(*file)) {
             let _ = fs::remove_file(top.join(file));
         }
         for folder in made {
@@ -402,17 +478,30 @@ impl Touched {
         let restore = |files: &[&PathBuf]| {
             let names: Vec<_> = files.iter().map(|file| file.to_string_lossy()).collect();
             let command = ["--literal-pathspecs", "restore", "--worktree", "--source", commit, "--"];
-            git(top, &command.into_iter().chain(names.iter().map(AsRef::as_ref)).collect::<Vec<_>>())
+            git_with_index(top, &index, &command.into_iter().chain(names.iter().map(AsRef::as_ref)).collect::<Vec<_>>())
         };
-        let files = changed()?;
+        let mut files = changed()?;
+        kept.extend(files.iter().filter(|file| is_old(file) && is_of_user(file)).cloned());
+        files.retain(|file| !kept.contains(file));
         for files in files.iter().filter(is_old).collect::<Vec<_>>().chunks(MANY) {
             if restore(files).is_err() {
                 // One bad file must not keep the others from coming back.
                 files.iter().for_each(|file| drop(restore(&[file])));
             }
         }
-        let left: Vec<_> = changed()?.iter().filter(is_old).map(|file| file.display().to_string()).collect();
-        ensure!(left.is_empty(), "The merge stopped halfway. Bring these back with `git restore`: {}", left.join(", "));
+        let list =
+            |files: Vec<&PathBuf>| files.iter().map(|file| file.display().to_string()).collect::<Vec<_>>().join(", ");
+        let now = changed()?;
+        let left = list(now.iter().filter(|file| is_old(file) && !kept.contains(*file)).collect());
+        let kept = list(kept.iter().collect());
+        let mut text = String::new();
+        if !kept.is_empty() {
+            text += &format!("These files changed at the same time and stay as they are. Look at them: {kept}. ");
+        }
+        if !left.is_empty() {
+            text += &format!("These could not be brought back. Use `git restore` on them: {left}. ");
+        }
+        ensure!(text.is_empty(), "The merge stopped halfway, and your branch is as it was. {}", text.trim_end());
         Ok(())
     }
 }
@@ -424,8 +513,12 @@ fn paths(repo: &Path, command: &[&str]) -> Result<BTreeSet<PathBuf>> {
     let found = output(repo, None, command)?;
     let errors = String::from_utf8_lossy(&found.stderr);
     ensure!(found.status.success(), "git {}: {}", command[0], errors.trim());
-    let files = found.stdout.split(|byte| *byte == 0).filter(|file| !file.is_empty());
-    Ok(files.map(|file| PathBuf::from(OsStr::from_bytes(file))).collect())
+    Ok(split_paths(&found.stdout))
+}
+
+fn split_paths(list: &[u8]) -> BTreeSet<PathBuf> {
+    let files = list.split(|byte| *byte == 0).filter(|file| !file.is_empty());
+    files.map(|file| PathBuf::from(OsStr::from_bytes(file))).collect()
 }
 
 fn files_below(top: &Path, folder: &Path) -> Result<Vec<PathBuf>> {
