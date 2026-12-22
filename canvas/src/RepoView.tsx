@@ -7,7 +7,7 @@ import type { Selection } from "./selection";
 import { useSimplified } from "./Simplified";
 import { Source } from "./Source";
 
-export function RepoView({ graph, showKinds }: { graph: Graph; showKinds: boolean }) {
+export function RepoView({ graph }: { graph: Graph }) {
   const [selection, setSelection] = useState<Selection>();
   const { graph: useful, notice } = useSimplified(graph);
   const view = useFocus(useful, []);
@@ -20,7 +20,7 @@ export function RepoView({ graph, showKinds }: { graph: Graph; showKinds: boolea
           {notice}
         </div>
         {view.shown.nodes.length > 0
-          ? <GraphCanvas graph={view.shown} showKinds={showKinds} selection={selection} onSelect={setSelection} />
+          ? <GraphCanvas graph={view.shown} showKinds={false} selection={selection} onSelect={setSelection} />
           : view.isLarge && <Start graph={useful} onFocus={choose} />}
         {graph.nodes.length === 0 && <p className="message">No pages, endpoints or tables found. Try the Files view.</p>}
       </section>

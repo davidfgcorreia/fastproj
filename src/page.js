@@ -150,7 +150,93 @@
       + `\nFields: ${shown(isField, (e) => first(fieldNames(e)))}\nText:\n${document.body.innerText.slice(0, 1200)}`;
   }
 
+  const nameOf = (type) => {
+    if (typeof type === "function") return type.displayName || type.name;
+    return type && typeof type === "object" ? type.displayName || nameOf(type.render ?? type.type) : undefined;
+  };
+
+  /** The outermost elements that a component drew. React calls such a place in the tree a fiber. */
+  const drawnBy = (fiber) => {
+    const found = [];
+    const queue = fiber.child ? [fiber.child] : [];
+    for (let next = queue.pop(); next; next = queue.pop()) {
+      if (next.sibling) queue.push(next.sibling);
+      if (next.stateNode instanceof Element) found.push(next.stateNode);
+      else if (next.child) queue.push(next.child);
+    }
+    const drawn = found.filter(isDrawn);
+    // An open dialog also has a cover over the whole page and the button that opened it. The dialog is what counts.
+    const dialog = drawn.map((e) => (e.matches("[role=dialog], [role=alertdialog]") ? e : e.querySelector("[role=dialog], [role=alertdialog]"))).find((e) => e && isDrawn(e));
+    return dialog ? [dialog] : drawn;
+  };
+
+  const around = (elements) => {
+    const boxes = elements.map((e) => e.getBoundingClientRect());
+    const [left, top] = [Math.min(...boxes.map((box) => box.left)), Math.min(...boxes.map((box) => box.top))];
+    return { left, top, width: Math.max(...boxes.map((box) => box.right)) - left, height: Math.max(...boxes.map((box) => box.bottom)) - top };
+  };
+
+  let pictured = new Map();
+
+  /** The size of the largest copy of each component on the page. */
+  function components(names) {
+    const wanted = new Set(names);
+    pictured = new Map();
+    const sizes = {};
+    const add = (name, fiber) => {
+      if (!wanted.has(name)) return;
+      const elements = drawnBy(fiber);
+      if (elements.length === 0) return;
+      const { width, height } = around(elements);
+      const size = Math.min(width, innerWidth) * Math.min(height, innerHeight);
+      if (width < 8 || height < 8 || size <= (sizes[name] ?? 0)) return;
+      sizes[name] = size;
+      pictured.set(name, elements);
+    };
+    for (const e of [document, ...all()]) {
+      const key = Object.keys(e).find((key) => key.startsWith("__reactContainer$"));
+      const root = key && e[key]?.stateNode?.current;
+      const queue = root ? [root] : [];
+      for (let fiber = queue.pop(); fiber; fiber = queue.pop()) {
+        if (fiber.sibling) queue.push(fiber.sibling);
+        if (fiber.child) queue.push(fiber.child);
+        add(nameOf(fiber.type), fiber);
+        // Components that ran on the server left only their names.
+        for (const info of fiber._debugInfo ?? []) if (info.name) add(info.name, { child: { ...pick(fiber), sibling: null } });
+      }
+    }
+    return sizes;
+  }
+  const pick = ({ stateNode, child }) => ({ stateNode, child });
+
+  /** Scrolls to a component and says where it is in the window. */
+  function frame(name) {
+    const elements = pictured.get(name)?.filter((e) => e.isConnected);
+    if (!elements?.length) return null;
+    elements[0].scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const { left, top, width, height } = around(elements);
+    const [x, y] = [Math.max(0, left), Math.max(0, top)];
+    const [right, bottom] = [Math.min(innerWidth, left + width), Math.min(innerHeight, top + height)];
+    return right - x < 4 || bottom - y < 4 ? null : [x, y, right - x, bottom - y];
+  }
+
+  const isMenu = (e) => ["menu", "true"].includes(e.getAttribute("aria-haspopup"));
+  const lists = {
+    /** What shows more of the page when it is pressed. */
+    openers: () => all().filter((e) => (e.matches("[role=tab], [aria-haspopup=dialog]") || isMenu(e)) && isDrawn(e) && !e.matches(":disabled")),
+    /** What is in the menu that is open now. Signing out would end the tour. */
+    entries: () => all().filter((e) => e.matches("[role=menuitem]") && isDrawn(e) && !/(log|sign)[\s-]?(out|off)/i.test(e.innerText)),
+  };
+  /** Equal buttons in the rows of a table count as one. */
+  const openers = () => lists.openers().map((e) => `${e.tagName} ${e.className} ${clean(e.innerText)}`);
+  const press = (list, index) => {
+    const e = lists[list]()[index];
+    if (!e) return null;
+    show(e);
+    return middle(e.getBoundingClientRect());
+  };
+
   window.open = (url) => { if (url) location.href = url; return window; };
   // A page that defines the same name cannot take over the demo by accident.
-  Object.defineProperty(window, "__fastproj", { value: Object.freeze({ see, reach, startFilling, isFilled, summary }) });
+  Object.defineProperty(window, "__fastproj", { value: Object.freeze({ see, reach, startFilling, isFilled, summary, components, frame, openers, entries: lists.entries, press }) });
 })();

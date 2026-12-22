@@ -5,7 +5,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
 use anyhow::{Context, Result};
@@ -24,8 +24,10 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::{
     analyze::{Analysis, analyze},
     assistant::{self, Answer},
+    config::Config,
     design::Design,
     findings::Status,
+    gallery::{self, Pictures},
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::{Graph, NodeId},
     local::{self, MergePlan, Work},
@@ -38,7 +40,8 @@ use crate::{
     setup::{self, Trial},
 };
 
-const LINES_AROUND: usize = 4;
+/// How much of a long file is shown before and after a line.
+const LINES_AROUND: usize = 3000;
 
 #[derive(Embed)]
 #[folder = "canvas/dist"]
@@ -54,6 +57,16 @@ pub struct Project {
     setup: Mutex<()>,
     /// The graph that the user looks at.
     graph: Mutex<Option<Graph>>,
+    gallery: Mutex<Tour>,
+}
+
+/// What became of the last try to take pictures.
+#[derive(Default)]
+enum Tour {
+    #[default]
+    Idle,
+    Running,
+    Failed(String),
 }
 
 impl Project {
@@ -64,6 +77,7 @@ impl Project {
             previews: Mutex::default(),
             setup: Mutex::default(),
             graph: Mutex::default(),
+            gallery: Mutex::default(),
             root,
             data: data.to_owned(),
         })
@@ -102,6 +116,7 @@ async fn stop_signal() {
         _ = terminate.recv() => {}
         _ = hang_up.recv() => {}
     }
+    gallery::STOPS.store(true, Ordering::Relaxed);
 }
 
 /// `key` is known to the user's browser only. An app in a preview can reach this server too, but must not use it.
@@ -110,6 +125,9 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/analysis", get(analysis))
         .route("/api/source", get(source))
         .route("/api/reach", get(reach))
+        .route("/api/gallery", get(show_gallery).post(make_gallery))
+        .route("/api/gallery/{file}", get(gallery_picture))
+        .route("/api/preview", post(repo_preview))
         .route("/api/runs", get(list_runs).post(start_run))
         .route("/api/runs/{id}", get(show_run))
         .route("/api/runs/{id}/activity", get(activity))
@@ -223,6 +241,65 @@ async fn source(State(project): State<Arc<Project>>, Query(query): Query<SourceQ
     Ok(Json(Excerpt { start, lines }).into_response())
 }
 
+#[derive(Serialize)]
+struct Gallery {
+    is_running: bool,
+    problem: Option<String>,
+    /// Whether the repo says how its app runs. Without that there is nothing to photograph.
+    can_run: bool,
+    /// Absent until they are taken for the last commit.
+    pictures: Option<Pictures>,
+}
+
+async fn show_gallery(State(project): State<Arc<Project>>) -> Result<Json<Gallery>, Failure> {
+    let (is_running, problem) = match &*project.gallery.lock().unwrap_or_else(PoisonError::into_inner) {
+        Tour::Idle => (false, None),
+        Tour::Running => (true, None),
+        Tour::Failed(problem) => (false, Some(problem.clone())),
+    };
+    // A repo without commits has no pictures, which is nothing to complain about.
+    let pictures = gallery::read(&project.root, project.runs.folder()).unwrap_or_default();
+    let can_run = Config::read(&project.root).ok().flatten().is_some_and(|config| !config.services.is_empty());
+    Ok(Json(Gallery { is_running, problem, can_run, pictures }))
+}
+
+/// Takes the pictures in the background.
+async fn make_gallery(State(project): State<Arc<Project>>) -> StatusCode {
+    let set = |project: &Project, tour| *project.gallery.lock().unwrap_or_else(PoisonError::into_inner) = tour;
+    {
+        let mut tour = project.gallery.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*tour, Tour::Running) {
+            return StatusCode::ACCEPTED;
+        }
+        *tour = Tour::Running;
+    }
+    tokio::task::spawn_blocking(move || {
+        let work = || -> Result<()> {
+            let graph = analyze(&project.root)?.architecture;
+            let folder = gallery::folder(&project.root, project.runs.folder())?;
+            let demo = project.runs.demo();
+            let (app, browser) = {
+                let _turn = project.setup.lock().unwrap_or_else(PoisonError::into_inner);
+                gallery::start(&project.root, project.runs.folder(), "gallery", demo.as_ref())?
+            };
+            let browser = browser.context("install Chrome or Chromium to see the components")?;
+            gallery::make(&app, browser, &graph, &folder).map(drop)
+        };
+        let done = work();
+        set(&project, done.map_or_else(|error| Tour::Failed(format!("{error:#}")), |()| Tour::Idle));
+    });
+    StatusCode::ACCEPTED
+}
+
+async fn gallery_picture(
+    State(project): State<Arc<Project>>,
+    UrlPath(file): UrlPath<usize>,
+) -> Result<Response, Failure> {
+    let folder = gallery::folder(&project.root, project.runs.folder())?;
+    let picture = fs::read(folder.join(format!("{file}.jpg"))).context("there is no such picture")?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg")], picture).into_response())
+}
+
 /// Moves a run forward in the background. A run that already waits for a person is left as it is.
 fn drive(run: RunDir) {
     tokio::spawn(async move {
@@ -317,6 +394,28 @@ async fn preview(
     UrlPath(id): UrlPath<String>,
 ) -> Result<Json<PreviewReply>, Failure> {
     let run = project.runs.get(&id)?;
+    show_preview(project, id, move |_| run.preview()).await
+}
+
+/// Starts the app of the last commit. `/api/runs/{id}/preview` does it for a run.
+async fn repo_preview(State(project): State<Arc<Project>>) -> Result<Json<PreviewReply>, Failure> {
+    show_preview(project, String::new(), |project| {
+        let demo = project.runs.demo();
+        let _turn = project.setup.lock().unwrap_or_else(PoisonError::into_inner);
+        let (preview, browser) = gallery::start(&project.root, project.runs.folder(), "live", demo.as_ref())?;
+        if let Some(mut browser) = browser {
+            let _ = preview.share_session(&mut browser);
+        }
+        Ok(preview)
+    })
+    .await
+}
+
+async fn show_preview(
+    project: Arc<Project>,
+    id: String,
+    start: impl FnOnce(&Project) -> Result<Preview> + Send + 'static,
+) -> Result<Json<PreviewReply>, Failure> {
     let reply = tokio::task::spawn_blocking(move || -> Result<PreviewReply> {
         let reply = |preview: &Preview| PreviewReply { url: preview.url.clone(), entry: preview.entry() };
         let slot = {
@@ -329,7 +428,7 @@ async fn preview(
         }
         // Stop what is left of the old one first, because both would use the same data folder.
         *slot = None;
-        Ok(reply(slot.insert(run.preview()?)))
+        Ok(reply(slot.insert(start(&project)?)))
     })
     .await??;
     Ok(Json(reply))

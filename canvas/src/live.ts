@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type GraphNode, startPreview } from "./api";
+import type { GraphNode } from "./api";
 import { NODE, type Size } from "./layout";
 
 export type Live =
@@ -21,8 +21,8 @@ const SIZES: Record<Live["step"] | "closed", Size> = {
 };
 export const liveSize = (live: Live | undefined) => SIZES[live?.step ?? "closed"];
 
-/** The live pages of one run, by block id. A new turn of the agent closes them, because the server stops the app. */
-export function useLivePages(runId: string, isFinished: boolean) {
+/** The live pages of one app, by block id. `start` starts it, or finds it running. A new turn of the agent closes them, because the server stops the app. */
+export function useLivePages(start: () => Promise<{ url: string; entry: string | null }>, isFinished: boolean) {
   const [pages, setPages] = useState<ReadonlyMap<string, Live>>(new Map());
   const [latest, setLatest] = useState<string>();
   useEffect(() => {
@@ -41,7 +41,7 @@ export function useLivePages(runId: string, isFinished: boolean) {
     set(id, { step: "starting" });
     // The user may close the block while the app starts. It then stays closed.
     const finish = (live: Live) => setPages((old) => (old.get(id)?.step === "starting" ? new Map(old).set(id, live) : old));
-    startPreview(runId).then(
+    start().then(
       ({ url, entry }) => {
         const to = path.startsWith("/") ? path : `/${path}`;
         finish({ step: "open", visit: 0, url: entry ? `${entry}?${new URLSearchParams({ to })}` : `${url}${to}` });

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { FileDiff, Finding, Location } from "./api";
 import { CHANGE_WORDS } from "./change";
 import { Diff } from "./Diff";
@@ -10,8 +11,8 @@ import { Source } from "./Source";
 /** Where the code of a selection comes from. A run has its own copy of the code, so only its diffs can be shown. */
 export type Code = { type: "repo" } | { type: "run"; files: FileDiff[]; findings: Finding[]; notes: Notes | undefined };
 
-function Proof({ code, title, location }: { code: Code; title: string; location: Location }) {
-  if (code.type === "repo") return <Source title={title} location={location} />;
+function Proof({ code, title, location, end }: { code: Code; title: string; location: Location; end?: number }) {
+  if (code.type === "repo") return <Source title={title} location={location} end={end} />;
   return <p className="place"><strong>{title}</strong><span>{location.file}:{location.line}</span></p>;
 }
 
@@ -29,10 +30,12 @@ const name = (id: string) => id.slice(id.indexOf(":") + 1);
 /** A table can have a long line of migrations. */
 const SHOWN_PARTS = 4;
 
-export function Details({ selection, graph, code, onSelect }: {
+export function Details({ selection, graph, code, picture, onSelect }: {
   selection: Extract<Selection, { type: "node" | "link" }>;
   graph: ShownGraph;
   code: Code;
+  /** What the block looks like in the app. */
+  picture?: ReactNode;
   onSelect: (selection: Selection) => void;
 }) {
   if (selection.type === "node") {
@@ -43,8 +46,9 @@ export function Details({ selection, graph, code, onSelect }: {
       <>
         <p className="kind" data-kind={node.kind}>{node.kind}{node.change && ` · ${CHANGE_WORDS[node.change]}`}</p>
         <h2>{node.label}</h2>
-        <Proof code={code} title="Defined here" location={node.location} />
-        {node.parts?.slice(0, SHOWN_PARTS).map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} />)}
+        {picture}
+        <Proof code={code} title="Defined here" location={node.location} end={node.end} />
+        {node.parts?.slice(0, SHOWN_PARTS).map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} end={part.end} />)}
         {node.parts && node.parts.length > SHOWN_PARTS && <p className="quiet">And {node.parts.length - SHOWN_PARTS} more places.</p>}
         <h3>{links.length === 0 ? "Nothing links to this block" : "Links"}</h3>
         <ul>{links.map((link) => (

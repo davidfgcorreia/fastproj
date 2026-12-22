@@ -7,6 +7,7 @@ pub mod demo;
 pub mod design;
 pub mod findings;
 pub mod front;
+pub mod gallery;
 mod git;
 pub mod github;
 pub mod graph;

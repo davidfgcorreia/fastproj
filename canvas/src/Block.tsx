@@ -5,13 +5,13 @@ import { LivePage } from "./LivePage";
 import type { LiveControls } from "./live";
 import type { Presence } from "./presence";
 
-export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; presence?: Presence }, "block">;
+export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; presence?: Presence; picture?: string }, "block">;
 
 const describe = ({ agent, verb, isNow, edits }: Presence) => (
   isNow ? `${agent} ${agent === "agent" ? `is ${verb}` : verb}` : `${edits} ${edits === 1 ? "edit" : "edits"}`
 );
 
-export function Block({ data: { block, change, controls, isDrawing, remarks = 0, presence } }: NodeProps<BlockNode>) {
+export function Block({ data: { block, change, controls, isDrawing, remarks = 0, presence, picture } }: NodeProps<BlockNode>) {
   return (
     <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing} data-present={presence?.isNow ? "now" : undefined}>
       <Handle type="target" position={Position.Left} />
@@ -21,6 +21,7 @@ export function Block({ data: { block, change, controls, isDrawing, remarks = 0,
           : change && change !== "same" && <b>{CHANGE_WORDS[change]}</b>}
         <strong title={block.label}>{block.label}</strong>
       </div>
+      {picture && !controls?.live && <img className="drawn" src={picture} alt={`${block.label} in the app`} draggable={false} />}
       {controls && <LivePage label={block.label} controls={controls} />}
       <Handle type="source" position={Position.Right} />
     </div>

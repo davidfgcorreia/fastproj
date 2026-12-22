@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { Graph, Run } from "./api";
+import { type Graph, type Run, startPreview } from "./api";
 import { Details } from "./Details";
 import { Diff } from "./Diff";
 import { FocusBar, Start, useFocus } from "./Focus";
@@ -27,7 +27,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   const [selection, setSelection] = useState<Selection>();
   const load = useReview(run);
   const activity = useActivity(run);
-  const live = useLivePages(run.id, !isInProgress(run));
+  const live = useLivePages(() => startPreview(run.id), !isInProgress(run));
   const [results, setResults] = useResults(run);
   const allNotes = useNotes(run.id);
   // Nothing can be sent while the agent works, and the lines still move.

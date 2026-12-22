@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { around } from "./simplify";
 import type { ShownGraph } from "./GraphCanvas";
 
@@ -25,11 +25,8 @@ export function useFocus<G extends ShownGraph>(graph: G, seeds: string[]) {
   return { shown, isLarge, id, focus: (id: string) => setFocus({ id }), showAll: () => setFocus("all"), reset: () => setFocus(undefined) };
 }
 
-export function FocusBar({ graph, view, onFocus }: {
-  graph: ShownGraph;
-  view: ReturnType<typeof useFocus>;
-  onFocus?: (id: string) => void;
-}) {
+/** A search box for blocks. */
+export function Find({ graph, onChoose, children }: { graph: ShownGraph; onChoose: (id: string) => void; children?: ReactNode }) {
   const [text, setText] = useState("");
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   const found = useMemo(() => {
@@ -37,14 +34,10 @@ export function FocusBar({ graph, view, onFocus }: {
     const matches = graph.nodes.filter((node) => words.every((word) => node.id.toLowerCase().includes(word)));
     return matches.sort((a, b) => a.label.length - b.label.length);
   }, [graph, words.join(" ")]);
-  const total = graph.nodes.length;
-  const count = view.shown.nodes.length;
-  const label = graph.nodes.find((node) => node.id === view.id)?.label;
 
   function choose(id: string) {
     setText("");
-    view.focus(id);
-    onFocus?.(id);
+    onChoose(id);
   }
 
   return (
@@ -54,13 +47,7 @@ export function FocusBar({ graph, view, onFocus }: {
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && found[0]) { event.preventDefault(); choose(found[0].id); } }}
       />
-      {(view.isLarge || label) && (
-        <span className="quiet">
-          {label ? `Around ${label}: ` : ""}{count} of {total} blocks{" "}
-          {count < total && <button className="action" onClick={view.showAll}>Show all</button>}{" "}
-          {(label || (view.isLarge && count === total)) && <button className="action" onClick={view.reset}>Reset</button>}
-        </span>
-      )}
+      {children}
       {words.length > 0 && (
         <ul>
           {found.slice(0, RESULTS).map((node) => (
@@ -71,6 +58,27 @@ export function FocusBar({ graph, view, onFocus }: {
         </ul>
       )}
     </div>
+  );
+}
+
+export function FocusBar({ graph, view, onFocus }: {
+  graph: ShownGraph;
+  view: ReturnType<typeof useFocus>;
+  onFocus?: (id: string) => void;
+}) {
+  const total = graph.nodes.length;
+  const count = view.shown.nodes.length;
+  const label = graph.nodes.find((node) => node.id === view.id)?.label;
+  return (
+    <Find graph={graph} onChoose={(id) => { view.focus(id); onFocus?.(id); }}>
+      {(view.isLarge || label) && (
+        <span className="quiet">
+          {label ? `Around ${label}: ` : ""}{count} of {total} blocks{" "}
+          {count < total && <button className="action" onClick={view.showAll}>Show all</button>}{" "}
+          {(label || (view.isLarge && count === total)) && <button className="action" onClick={view.reset}>Reset</button>}
+        </span>
+      )}
+    </Find>
   );
 }
 

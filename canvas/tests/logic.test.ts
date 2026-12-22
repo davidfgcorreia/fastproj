@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import type { Activity, Design, Graph } from "../src/api";
+import type { Activity, Design, Graph, GraphLink, GraphNode, NodeKind } from "../src/api";
 import { type Draft, type DraftBlock, EMPTY, fromDesign, merge, named, toDesign } from "../src/draft";
+import { flows } from "../src/flows";
+import { matrix } from "../src/matrix";
 import { instruction } from "../src/notes";
 import { plan, presence } from "../src/presence";
 import { visualOnly, without, withoutShared } from "../src/simplify";
@@ -121,4 +123,37 @@ test("comments tell the agent which line they are about", () => {
   expect(text).toContain("1. a.ts:4 `const x = 1;`\nRename this\n\n");
   expect(text).toContain("2. a.ts, before line 9, about the removed line `check();`\nWhy is this gone?");
   expect(text).toEndWith("3. b.ts:2\nOne line too many");
+});
+
+test("blocks are sorted by what they are about", () => {
+  const node = (kind: NodeKind, label: string, file = "a.tsx"): GraphNode => ({ id: `${kind}:${label}`, kind, label, language: "ts", location: { file, line: 1 }, end: 2 });
+  const link = (from: string, kind: GraphLink["kind"], to: string): GraphLink => ({ from, kind, to, certainty: "proven", evidence: [] });
+  const nodes = [
+    node("table", "item"), node("table", "user"),
+    node("endpoint", "GET /api/v1/items"), node("endpoint", "GET /api/v1/users"), node("endpoint", "GET /api/v1/users/me"), node("endpoint", "POST /api/v1/login/access-token"),
+    node("page", "/items"), node("page", "/admin"), node("page", "/login"), node("page", "/reset-password"), node("page", "/"), node("page", "/app.shop.com/[team]/items"),
+    node("component", "UsersTable"), node("component", "Rows"), node("component", "Menu"), node("component", "Banner"), node("component", "ItemForm"),
+  ];
+  const found = flows({ nodes, links: [
+    link("page:/admin", "renders", "component:Rows"), link("component:Rows", "http", "endpoint:GET /api/v1/users"), link("component:Rows", "http", "endpoint:GET /api/v1/users/me"),
+    link("page:/items", "renders", "component:Menu"), link("page:/admin", "renders", "component:Menu"), link("page:/items", "renders", "component:Banner"),
+  ] });
+  const of = (flow: string) => nodes.filter((node) => found.get(node.id) === flow).map((node) => node.label);
+  expect(of("Items")).toEqual(["item", "GET /api/v1/items", "/items", "/app.shop.com/[team]/items", "Banner", "ItemForm"]);
+  expect(of("Users")).toEqual(["user", "GET /api/v1/users", "/admin", "UsersTable", "Rows"]);
+  expect(of("Account")).toEqual(["GET /api/v1/users/me", "POST /api/v1/login/access-token", "/login", "/reset-password"]);
+  expect(of("Shared")).toEqual(["Menu"]);
+  expect(of("Home")).toEqual(["/"]);
+});
+
+test("a map has no blocks on top of each other", async () => {
+  const nodes = Array.from({ length: 12 }, (_, index): GraphNode => ({ id: `endpoint:GET /items/${"x".repeat(index)}`, kind: "endpoint", label: `GET /items/${"x".repeat(index)}`, language: "ts", location: { file: "a.ts", line: 1 }, end: 2 }));
+  const { blocks, cells } = await matrix({ nodes, links: [] }, () => ({ width: 100, height: 50 }));
+  const boxes = [...blocks.values()];
+  const cell = cells[0];
+  expect(boxes).toHaveLength(12);
+  for (const a of boxes) {
+    expect(a.x >= cell.x && a.y >= cell.y && a.x + a.width <= cell.x + cell.width && a.y + a.height <= cell.y + cell.height).toBe(true);
+    for (const b of boxes) expect(a === b || a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+  }
 });

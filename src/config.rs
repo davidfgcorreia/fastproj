@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use crate::git::git;
+use crate::{demo, git::git};
 
 pub const FILE: &str = "fastproj.toml";
 
@@ -20,6 +20,8 @@ pub struct Config {
     pub prepare: Vec<Step>,
     /// Tests that need the whole app. They run against a fresh one, after all other checks.
     pub browser_tests: Vec<BrowserTest>,
+    /// What to do in the browser to sign in, for the pictures of components and for live pages.
+    pub sign_in: Vec<demo::Step>,
     /// Variables for the tests, the app and the prepare commands.
     pub env: BTreeMap<String, String>,
 }

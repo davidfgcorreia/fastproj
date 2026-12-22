@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { type Analysis, fetchAnalysis, type Run } from "./api";
+import { ArchitectureView } from "./ArchitectureView";
 import { DesignView } from "./DesignView";
 import { RepoView } from "./RepoView";
 import { go, useRoute } from "./route";
@@ -41,9 +42,8 @@ export function App() {
         <RunList runs={runs} selected={run?.id} />
         {runsError && <span role="alert" title={runsError}>Could not read the runs</span>}
       </header>
-      {route.type === "repo" && (
-        <RepoView key={route.view} graph={analysis[route.view]} showKinds={route.view === "architecture"} />
-      )}
+      {route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={analysis.architecture} />}
+      {route.type === "repo" && route.view === "modules" && <RepoView graph={analysis.modules} />}
       {route.type === "design" && (
         <DesignView
           repo={analysis.repo} graph={analysis.architecture}

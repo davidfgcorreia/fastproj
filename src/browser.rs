@@ -194,6 +194,14 @@ impl Browser {
         Ok(BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?)
     }
 
+    /// A JPEG of a part of the window, twice as sharp because people zoom into it.
+    pub fn part(&mut self, [x, y, width, height]: [f64; 4]) -> Result<Vec<u8>> {
+        let clip = json!({ "x": x, "y": y, "width": width, "height": height, "scale": 2 });
+        let options = json!({ "format": "jpeg", "quality": 80, "clip": clip });
+        let reply = self.call("Page.captureScreenshot", options)?;
+        Ok(BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?)
+    }
+
     /// What the whole page looks like, also the parts that one has to scroll to.
     pub fn appearance(&mut self) -> Result<Appearance> {
         /// A page can be endless. Its text still tells whether the rest changed.

@@ -6,18 +6,20 @@ export const NODE: Size = { width: 230, height: 62 };
 
 const elk = new ELK();
 
-/** Places blocks in columns from left to right, in the direction data is requested. */
+/** Places blocks in columns from left to right, in the direction data is requested. `shape` packs them close, to about this width for each height. */
 export async function layout(
   nodes: (Size & { id: string })[],
   links: { from: string; to: string }[],
+  shape?: number,
 ): Promise<Map<string, Box>> {
   const placed = await elk.layout({
     id: "root",
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": "RIGHT",
-      "elk.spacing.nodeNode": "28",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "120",
+      "elk.spacing.nodeNode": shape ? "18" : "28",
+      "elk.layered.spacing.nodeNodeBetweenLayers": shape ? "60" : "120",
+      ...(shape && { "elk.padding": "[top=0,left=0,bottom=0,right=0]", "elk.aspectRatio": String(shape), "elk.spacing.componentComponent": "18" }),
     },
     children: nodes.map(({ id, width, height }) => ({ id, width, height })),
     edges: links.map((link, index) => ({ id: String(index), sources: [link.from], targets: [link.to] })),

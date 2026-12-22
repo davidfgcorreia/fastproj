@@ -11,6 +11,8 @@ use fastproj::{
     browser::Browser,
     demo::Demo,
     front::{Front, Session},
+    gallery::Tour,
+    graph::{Graph, Location, Node, NodeId, NodeKind},
     report::{App, Loaded, Look, PageSpeed, measure},
 };
 
@@ -288,5 +290,49 @@ fn a_change_that_only_shows_with_data_is_noticed() {
         let paths = [("/stats".to_owned(), false)];
         let pages = measure(&paths, Some(app(page(""))), &mut app(page(extra)), Some(&demo), pictures.path()).unwrap();
         assert_eq!((pages[0].look, pages[0].filled_look), (Look::Same, expected));
+    }
+}
+
+/// What React leaves in a page: a tree that says which component drew which element.
+const REACT_PAGE: &str = r#"<button id=open aria-haspopup=dialog style="width:80px;height:30px">Add</button>
+<ul id=list style="width:300px;height:90px;margin:0;padding:0"><li>One</li></ul><div id=place></div>
+<script>
+const list = document.getElementById("list"), open = document.getElementById("open"), place = document.getElementById("place");
+function Rows() {} function AddRow() {} function Unknown() {}
+const host = (stateNode, sibling) => ({ stateNode, sibling });
+const rows = { type: Rows, child: host(list) };
+const add = { type: { render: AddRow }, child: host(open), sibling: rows };
+document.body.__reactContainer$x = { stateNode: { current: { child: { type: Unknown, child: add } } } };
+open.onclick = () => {
+  place.innerHTML = '<div role=dialog style="width:400px;height:200px">New row</div>';
+  add.child = host(open, host(place.firstChild));
+};
+</script>"#;
+
+#[test]
+fn components_are_photographed_where_the_app_shows_them() {
+    let node = |kind, label: &str| Node {
+        id: NodeId::new(kind, label),
+        kind,
+        label: label.to_owned(),
+        language: "tsx".to_owned(),
+        location: Location { file: "a.tsx".to_owned(), line: 1 },
+        end: 1,
+        parts: Vec::new(),
+    };
+    let components = ["Rows", "AddRow", "Absent"].map(|name| node(NodeKind::Component, name));
+    let graph = Graph { nodes: [vec![node(NodeKind::Page, "/")], components.to_vec()].concat(), ..Graph::default() };
+    let folder = tempfile::tempdir().unwrap();
+    let url = serve("200 OK", REACT_PAGE);
+    let mut tour = Tour::new(Browser::open().unwrap(), &url, &graph, folder.path());
+    tour.run(&graph).unwrap();
+    let size = |id: &str| tour.pictures.get(id).map(|picture| (picture.width, picture.height));
+    assert_eq!(size("page:/"), Some((1280.0, 800.0)));
+    assert_eq!(size("component:Rows"), Some((300.0, 90.0)));
+    // The dialog, and not the small button that opens it.
+    assert_eq!(size("component:AddRow"), Some((400.0, 200.0)));
+    assert_eq!(size("component:Absent"), None);
+    for picture in tour.pictures.values() {
+        assert!(folder.path().join(format!("{}.jpg", picture.file)).metadata().unwrap().len() > 0);
     }
 }

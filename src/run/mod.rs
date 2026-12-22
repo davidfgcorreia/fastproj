@@ -59,6 +59,8 @@ const PULL_REQUEST: &str = "pull-request.json";
 const BUILD: &str = "Build the feature described in your brief.";
 const PROGRESS: &str = "progress.json";
 const REPORT: &str = "report.json";
+/// The steps that get into the app. It lies next to the runs.
+const WAY_IN: &str = "way-in.json";
 /// The conflicts from the last time the user's branch was brought in.
 const CONFLICTS: &str = "conflicts.json";
 const RECORDING: &str = "recording.json";
@@ -322,6 +324,19 @@ impl Runs {
     }
 
     /// Where everything about the repo is kept.
+    /// The demo of the newest finished run. Without one, only the way into the app, as far as a run found it.
+    pub fn demo(&self) -> Option<Demo> {
+        let runs = self.list().unwrap_or_default();
+        let demo = runs.iter().find_map(|dir| {
+            let run = dir.run().ok().filter(|run| run.state == State::Ready)?;
+            dir.demo(&run)
+        });
+        demo.or_else(|| {
+            let start = serde_json::from_slice(&fs::read(self.dir.join(WAY_IN)).ok()?).ok()?;
+            Some(Demo { start, steps: Vec::new() })
+        })
+    }
+
     pub fn folder(&self) -> &Path {
         &self.dir
     }
@@ -768,7 +783,7 @@ impl RunDir {
 
     /// Where the runs of this repo keep the steps that get into the app, such as signing in.
     fn way_in(&self) -> Result<PathBuf> {
-        Ok(self.0.parent().context("a run lies in the folder of its repo")?.join("way-in.json"))
+        Ok(self.0.parent().context("a run lies in the folder of its repo")?.join(WAY_IN))
     }
 
     /// The demo of this run. Without one, only the way in that worked for an earlier run.

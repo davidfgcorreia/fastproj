@@ -180,3 +180,10 @@ export const fixFindings = (id: string, findings: number[], note: string) => pos
 export const markFinding = (id: string, index: number, status: Finding["status"]) =>
   post<Results>(`/api/runs/${id}/findings/${index}`, { status });
 export const checkRun = (id: string) => post<Run>(`/api/runs/${id}/check`);
+
+export type Picture = { file: string; width: number; height: number; /** Where in the app it was taken. */ page: string };
+export type Gallery = { is_running: boolean; problem: string | null; can_run: boolean; pictures: Record<string, Picture> | null };
+export const fetchGallery = () => request<Gallery>("/api/gallery");
+export const makeGallery = () => send("/api/gallery", { method: "POST" });
+export const fetchComponentPicture = async (file: string) => (await send(`/api/gallery/${file}`)).blob();
+export const startRepoPreview = () => post<{ url: string; entry: string | null }>("/api/preview");

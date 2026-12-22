@@ -1,6 +1,6 @@
 //! Helps to write `fastproj.toml`: Claude drafts it, and starting the app proves that it is right.
 
-use std::{fs, path::Path, thread, time::Duration};
+use std::{fs, path::Path, sync::atomic::Ordering, thread, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -10,10 +10,15 @@ use serde_json::{Value, json};
 use crate::{
     assistant::{Answer, Question, ask},
     browser::Browser,
+    checks::{self, Place},
     config::{self, Config},
+    gallery,
     git::git,
     preview::Preview,
+    progress::Progress,
     run::worktree,
+    sandbox::Purpose,
+    surroundings::Surroundings,
 };
 
 const LIMIT_USD: f64 = 2.0;
@@ -61,6 +66,24 @@ pages = true          # on exactly one service: the one that serves the pages
 dir = "frontend"
 command = "pnpm run test:e2e"
 env = { PLAYWRIGHT_BASE_URL = "{web}" }   # whatever variable the tests read their address from
+
+# How to sign in with the first data from above, step by step in the browser. Leave it out when there is no login.
+[[sign_in]]
+do = "visit"
+path = "/login"
+
+[[sign_in]]
+do = "fill"           # a field, found by its label, placeholder or name
+field = "Email"
+value = "admin@example.com"
+
+[[sign_in]]
+do = "click"          # a button or link, found by its text
+text = "Log in"
+
+[[sign_in]]
+do = "see"            # waits for a text that is only there when it worked
+text = "Welcome back"
 ```
 
 `{port}` is the free port of the service itself. `{api}` is the address of the service `api`, such as http://127.0.0.1:41234. `{db}` is the folder on the computer with the socket of the container `db`. `{data}` is an empty folder for each preview, for file databases and uploads.
@@ -102,16 +125,45 @@ pub struct Trial {
 pub fn attempt(root: &Path, data: &Path, toml: &str) -> Result<Trial> {
     let config = config::parse(toml)?;
     ensure!(!config.services.is_empty(), "there are no services, so there is nothing to start");
+    let preview = start_app(root, data, "app", toml)?;
+    look(&preview).with_context(|| logs(&data.join("setup/app/logs")))
+}
+
+/// Starts the app as `toml` says, on a copy of the last commit. `name` keeps what it saves apart from other copies.
+pub fn start_app(root: &Path, data: &Path, name: &str, toml: &str) -> Result<Preview> {
     let commit = git(root, &["rev-parse", "--verify", "HEAD"]).context("the repo needs at least one commit")?;
     let folder = data.join("setup");
     let workspace = worktree::checkout(root, &commit, &folder)?;
     fs::write(workspace.join(config::FILE), toml)?;
-    let app = folder.join("app");
-    if app.exists() {
-        fs::remove_dir_all(&app)?;
+    let app = folder.join(name);
+    let start = || {
+        if app.exists() {
+            fs::remove_dir_all(&app)?;
+        }
+        Preview::start(&workspace, &app.join("data"), &app.join("logs"), config::parse(toml)?.containers)
+    };
+    let mut preview = start();
+    // Some apps need a part of the repo to be built first. What is built stays there. Most need only one.
+    for package in checks::detect(&workspace)? {
+        for build in package.builds() {
+            if preview.is_ok() {
+                return preview;
+            }
+            let config = config::parse(toml)?;
+            let surroundings = Surroundings::start(&config)?;
+            surroundings.prepare(&config, &workspace, Purpose::Check, None)?;
+            let place = Place {
+                root: &workspace,
+                surroundings: &surroundings,
+                is_cancelled: &|| gallery::STOPS.load(Ordering::Relaxed),
+                progress: &Progress::default(),
+            };
+            if package.run(&place, build).result.passed {
+                preview = start();
+            }
+        }
     }
-    let preview = Preview::start(&workspace, &app.join("data"), &app.join("logs"), config.containers)?;
-    look(&preview).with_context(|| logs(&app.join("logs")))
+    preview
 }
 
 fn look(preview: &Preview) -> Result<Trial> {
