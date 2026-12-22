@@ -26,3 +26,10 @@ pub fn commit(run: &Run) -> Result<()> {
     }
     Ok(())
 }
+
+/// Files the agent added, edited or deleted, relative to the workspace.
+pub fn changed_files(run: &Run) -> Result<Vec<String>> {
+    let edited = git(&run.workspace, &["diff", "-z", "--relative", "--name-only", "--no-renames", &run.base])?;
+    let added = git(&run.workspace, &["ls-files", "-z", "--others", "--exclude-standard", "."])?;
+    Ok(edited.split('\0').chain(added.split('\0')).filter(|file| !file.is_empty()).map(str::to_owned).collect())
+}

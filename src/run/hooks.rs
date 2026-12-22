@@ -58,13 +58,23 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
     let workspace = run.workspace.canonicalize().context("find the worktree")?;
     match event {
         Event::SessionStart => Ok(Some(context("SessionStart", &run.design.brief()))),
-        Event::BeforeTool => Ok(refusal(&workspace, input).map(|reason| {
-            json!({ "hookSpecificOutput": {
+        Event::BeforeTool => Ok(match (refusal(&workspace, input), input.tool_input["command"].as_str()) {
+            (Some(reason), _) => Some(json!({ "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason": reason,
-            }})
-        })),
+            }})),
+            (None, Some(command)) => {
+                let mut sandboxed = input.tool_input.clone();
+                sandboxed["command"] = json!(in_sandbox(&workspace, command)?);
+                Some(json!({ "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "allow",
+                    "updatedInput": sandboxed,
+                }}))
+            }
+            (None, None) => None,
+        }),
         Event::AfterEdit => {
             let edited = input.tool_input["file_path"].as_str().unwrap_or_default();
             let Ok(file) = Path::new(edited).strip_prefix(&workspace) else { return Ok(None) };
@@ -89,6 +99,14 @@ pub fn forget_attempts(dir: &RunDir) -> Result<()> {
     dir.write(ATTEMPTS, &0)
 }
 
+/// Installing a package can run its scripts, so the command goes through the sandbox.
+fn in_sandbox(workspace: &Path, command: &str) -> Result<String> {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    let program = env::current_exe()?;
+    let [program, workspace] = [program.as_path(), workspace].map(|path| quote(&path.to_string_lossy()));
+    Ok(format!("{program} sandbox {workspace} {}", quote(command)))
+}
+
 fn context(event: &str, text: &str) -> Value {
     json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": text } })
 }
@@ -96,7 +114,7 @@ fn context(event: &str, text: &str) -> Value {
 fn failures(results: &[CheckResult]) -> Option<String> {
     let failed: Vec<_> = results
         .iter()
-        .filter(|result| !result.passed)
+        .filter(|result| result.is_blocking())
         .map(|result| format!("{} failed:\n{}", result.name, result.output))
         .collect();
     (!failed.is_empty()).then(|| failed.join("\n\n"))
@@ -105,8 +123,11 @@ fn failures(results: &[CheckResult]) -> Option<String> {
 /// Why a tool call is not allowed, if it is not.
 fn refusal(workspace: &Path, input: &Input) -> Option<String> {
     static ADD_DEPENDENCY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:cd [\w./-]+ && )?(?:uv|cargo|pnpm|npm|bun) add(?: [\w@./=^~,:\[\]-]+)+$")
-            .expect("valid pattern")
+        Regex::new(
+            r"(?x)^(?:cd\ [\w-][\w./-]*\ &&\ )?(?:uv|cargo|pnpm|npm|bun|yarn)\ add
+              (?:\ (?:-D|--dev|--save-dev|--features\ [\w,/-]+|@?\w[\w@./=^~,:\[\]-]*))+$",
+        )
+        .expect("valid pattern")
     });
     if input.tool_name == "Bash" {
         let command = input.tool_input["command"].as_str().unwrap_or_default();
@@ -142,7 +163,7 @@ mod tests {
 
     #[test]
     fn the_shell_only_adds_dependencies() {
-        for command in ["uv add httpx", "cd services/api && cargo add serde", "pnpm add @types/node@^22"] {
+        for command in ["uv add httpx", "cd services/api && cargo add serde", "pnpm add -D @types/node@^22"] {
             assert!(!is_refused("Bash", json!({ "command": command })), "{command}");
         }
         for command in [
@@ -152,6 +173,13 @@ mod tests {
             "uv add $(id)",
             "cd ../.. && npm add x",
             "uv add a\nls",
+            "cd /home/me/repo && uv add x",
+            "cargo add x --manifest-path=/a/Cargo.toml",
+            "npm add -g x",
+            "npm add --prefix /a x",
+            "uv add --project /a x",
+            "npm add --script-shell=./evil.sh x",
+            "npm add ./evil",
         ] {
             assert!(is_refused("Bash", json!({ "command": command })), "{command}");
         }

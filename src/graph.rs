@@ -38,7 +38,7 @@ impl LinkKind {
 #[serde(rename_all = "lowercase")]
 pub enum Certainty {
     Proven,
-    /// The target was matched by path, but the host is only known at runtime.
+    /// The target fits, but something about it is only known at runtime.
     Guessed,
 }
 

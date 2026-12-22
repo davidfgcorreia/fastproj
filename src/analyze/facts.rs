@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use tree_sitter::{Node, Parser};
 
-use crate::graph::{LinkKind, Location};
+use crate::graph::{Certainty, LinkKind, Location};
 
 /// Stands for an interpolated value inside a string literal.
 const HOLE: char = '\0';
@@ -29,6 +29,7 @@ pub struct Query {
     pub table: String,
     /// `Reads` or `Writes`.
     pub access: LinkKind,
+    pub certainty: Certainty,
     pub location: Location,
 }
 
@@ -40,7 +41,8 @@ pub struct Route {
 }
 
 pub struct Request {
-    pub method: String,
+    /// `None` when the method is only known at runtime.
+    pub method: Option<String>,
     pub url: Url,
     pub location: Location,
 }
@@ -85,7 +87,7 @@ impl Facts {
     pub fn read(&mut self, file: &str, source: &str, language: Language) -> Result<()> {
         let grammar = match language {
             Language::Sql => {
-                self.read_sql(source, |offset| Location {
+                self.read_sql(source, Certainty::Proven, |offset| Location {
                     file: file.to_owned(),
                     line: 1 + source[..offset].matches('\n').count() as u32,
                 });
@@ -125,13 +127,20 @@ impl Facts {
         static SQL_START: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)^\s*(select|insert|update|delete|with|create\s+table)\s").expect("valid pattern")
         });
+        // A string that stands alone is a Python docstring.
+        if node.parent().is_some_and(|parent| parent.kind() == "expression_statement") {
+            return;
+        }
         let text = code.literal(node);
-        if SQL_START.is_match(&text) {
-            self.read_sql(&text, |_| code.at(node));
+        if let Some(verb) = SQL_START.captures(&text).map(|start| start[1].to_owned()) {
+            // "Select an item from orders" reads like SQL, but people write queries as SELECT or select.
+            let is_sentence = verb.starts_with(char::is_uppercase) && verb.contains(char::is_lowercase);
+            let certainty = if is_sentence { Certainty::Guessed } else { Certainty::Proven };
+            self.read_sql(&text, certainty, |_| code.at(node));
         }
     }
 
-    fn read_sql(&mut self, sql: &str, at: impl Fn(usize) -> Location) {
+    fn read_sql(&mut self, sql: &str, certainty: Certainty, at: impl Fn(usize) -> Location) {
         static IGNORED: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?s)--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'").expect("valid pattern"));
         // `for update` and `do update` are listed so that they are not read as an UPDATE statement.
@@ -139,7 +148,7 @@ impl Facts {
             Regex::new(
                 r#"(?ix)\b(create\s+table(?:\s+if\s+not\s+exists)?|insert\s+(?:or\s+\w+\s+)?into|delete\s+from
                    |for\s+update|do\s+update|update|from|join)
-                   \s+["`\[]?(?:\w+["`\]]?\.["`\[]?)?(\w+)"#,
+                   \s+["`\[]?(?:\w+["`\]]?\.["`\[]?)?(\w+)["`\]]?(\s+(?:(?:as\s+)?\w+\s+)?set\b)?"#,
             )
             .expect("valid pattern")
         });
@@ -153,10 +162,13 @@ impl Facts {
             let verb = clause[1].split_whitespace().next().unwrap_or_default().to_lowercase();
             match verb.as_str() {
                 "create" => self.tables.push(Table { name, location }),
+                "update" if clause.get(3).is_none() => {}
                 "insert" | "delete" | "update" => {
-                    self.queries.push(Query { table: name, access: LinkKind::Writes, location });
+                    self.queries.push(Query { table: name, access: LinkKind::Writes, certainty, location });
                 }
-                "from" | "join" => self.queries.push(Query { table: name, access: LinkKind::Reads, location }),
+                "from" | "join" => {
+                    self.queries.push(Query { table: name, access: LinkKind::Reads, certainty, location })
+                }
                 _ => {}
             }
         }
@@ -209,7 +221,7 @@ impl Facts {
     fn read_request(&mut self, code: &Code, call: Node, name: &str) {
         let arguments = arguments(call);
         if let (Some(method), Some(url)) = (http_method(name), arguments.first().filter(|url| is_string(**url))) {
-            self.requests.push(Request { method, url: code.url(*url), location: code.at(call) });
+            self.requests.push(Request { method: Some(method), url: code.url(*url), location: code.at(call) });
         }
     }
 
@@ -219,13 +231,11 @@ impl Facts {
         }
         let arguments = arguments(node);
         let Some(url) = arguments.first().filter(|url| is_string(**url)) else { return };
-        let method = arguments
-            .get(1)
-            .into_iter()
-            .flat_map(|options| children(*options))
-            .find(|pair| code.field(*pair, "key") == "method")
-            .and_then(|pair| pair.child_by_field_name("value"))
-            .map_or_else(|| "GET".to_owned(), |method| code.literal(method).to_uppercase());
+        let method = match arguments.get(1) {
+            None => Some("GET".to_owned()),
+            Some(options) if options.kind() == "object" => code.method_option(*options),
+            Some(_) => None,
+        };
         self.requests.push(Request { method, url: code.url(*url), location: code.at(node) });
     }
 
@@ -313,6 +323,25 @@ impl<'a> Code<'a> {
             .to_owned()
     }
 
+    /// The `method` of a `fetch` options object, or `None` when a variable or a spread decides it.
+    fn method_option(&self, options: Node) -> Option<String> {
+        let entries = children(options);
+        let is_open = |entry: &Node| {
+            entry.kind() == "spread_element"
+                || (entry.kind() == "shorthand_property_identifier" && self.text(*entry) == "method")
+        };
+        if entries.iter().any(is_open) {
+            return None;
+        }
+        match entries.iter().find(|entry| self.field(**entry, "key").trim_matches(['"', '\'']) == "method") {
+            None => Some("GET".to_owned()),
+            Some(entry) => {
+                let value = entry.child_by_field_name("value").filter(|value| is_string(*value))?;
+                Some(self.literal(value).to_uppercase()).filter(|method| !method.contains(HOLE))
+            }
+        }
+    }
+
     fn url(&self, node: Node) -> Url {
         let text = self.literal(node);
         let host_is_dynamic = text.starts_with(HOLE);
@@ -360,7 +389,7 @@ fn http_method(name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn requests(source: &str) -> Vec<(String, Option<String>, bool)> {
+    fn requests(source: &str) -> Vec<(Option<String>, Option<String>, bool)> {
         let mut facts = Facts::default();
         facts.read("file", source, Language::Tsx).unwrap();
         facts.requests.into_iter().map(|r| (r.method, r.url.path, r.url.host_is_dynamic)).collect()
@@ -368,14 +397,17 @@ mod tests {
 
     #[test]
     fn a_request_to_an_outside_service_has_no_local_path() {
-        assert_eq!(requests(r#"fetch("https://api.stripe.com/quote")"#), [("GET".into(), None, false)]);
-        assert_eq!(requests(r#"fetch("http://localhost:3000/quote")"#), [("GET".into(), Some("/quote".into()), false)]);
+        assert_eq!(requests(r#"fetch("https://api.stripe.com/quote")"#), [(Some("GET".into()), None, false)]);
+        assert_eq!(
+            requests(r#"fetch("http://localhost:3000/quote")"#),
+            [(Some("GET".into()), Some("/quote".into()), false)]
+        );
     }
 
     #[test]
     fn a_request_keeps_its_method_and_notes_a_runtime_host() {
         let source = r#"fetch(`${BASE}/orders?x=1`, { method: "post" })"#;
-        assert_eq!(requests(source), [("POST".into(), Some("/orders".into()), true)]);
+        assert_eq!(requests(source), [(Some("POST".into()), Some("/orders".into()), true)]);
     }
 
     #[test]
@@ -386,5 +418,22 @@ mod tests {
         facts.read("file.sql", sql, Language::Sql).unwrap();
         let found: Vec<_> = facts.queries.iter().map(|q| (q.table.as_str(), q.access)).collect();
         assert_eq!(found, [("a", LinkKind::Writes), ("b", LinkKind::Reads), ("c", LinkKind::Writes)]);
+    }
+    #[test]
+    fn a_method_from_a_variable_is_unknown() {
+        for options in ["{ method }", "{ method: verb }", "{ ...options }", "options"] {
+            let found = requests(&format!(r#"fetch("/orders", {options})"#));
+            assert_eq!(found, [(None, Some("/orders".into()), false)], "{options}");
+        }
+    }
+
+    #[test]
+    fn prose_is_not_a_query() {
+        let mut facts = Facts::default();
+        let source = "def f():\n    \"\"\"SELECT rows FROM orders, nightly.\"\"\"\n    log(\"update orders is done elsewhere\")\n    \
+                      log(\"Select one from orders\")\n    run(\"UPDATE orders SET a = 1\")\n";
+        facts.read("file.py", source, Language::Python).unwrap();
+        let found: Vec<_> = facts.queries.iter().map(|q| (q.location.line, q.access, q.certainty)).collect();
+        assert_eq!(found, [(4, LinkKind::Reads, Certainty::Guessed), (5, LinkKind::Writes, Certainty::Proven)]);
     }
 }

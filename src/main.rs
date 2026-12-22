@@ -1,6 +1,7 @@
 use std::{
     env, io,
     path::{self, PathBuf},
+    process,
 };
 
 use anyhow::{Context, Result};
@@ -11,6 +12,7 @@ use fastproj::{
         RunDir,
         hooks::{self, Event},
     },
+    sandbox,
     server::{Project, serve},
 };
 
@@ -38,6 +40,9 @@ enum Command {
     /// Answer a Claude Code hook. Agents started by fastproj call this.
     #[command(hide = true)]
     Hook { event: Event, run: PathBuf },
+    /// Run a shell command in the sandbox for agent code.
+    #[command(hide = true)]
+    Sandbox { workspace: PathBuf, command: String },
 }
 
 /// Where runs and their worktrees are kept. `FASTPROJ_DATA` moves it.
@@ -55,6 +60,10 @@ async fn main() -> Result<()> {
         Command::Analyze { repo } => {
             println!("{}", serde_json::to_string_pretty(&analyze(&repo)?)?);
             Ok(())
+        }
+        Command::Sandbox { workspace, command } => {
+            let status = sandbox::command("sh", &workspace, &[])?.args(["-c", &command]).status()?;
+            process::exit(status.code().unwrap_or(1));
         }
         Command::Hook { event, run } => {
             let input = serde_json::from_reader(io::stdin())?;

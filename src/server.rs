@@ -36,8 +36,8 @@ struct Canvas;
 pub struct Project {
     root: PathBuf,
     runs: Runs,
-    /// By run id. Starting one holds the lock, so a run never gets two.
-    previews: Mutex<HashMap<String, Preview>>,
+    /// By run id. Starting one holds that run's lock, so a run never gets two.
+    previews: Mutex<HashMap<String, Arc<Mutex<Option<Preview>>>>>,
 }
 
 impl Project {
@@ -61,9 +61,11 @@ pub async fn serve(project: Project, port: u16) -> Result<()> {
 /// Resolves when the server is asked to stop. Dropping the project then ends its previews.
 async fn stop_signal() {
     let mut terminate = signal(SignalKind::terminate()).expect("listen for SIGTERM");
+    let mut hang_up = signal(SignalKind::hangup()).expect("listen for SIGHUP");
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = terminate.recv() => {}
+        _ = hang_up.recv() => {}
     }
 }
 
@@ -193,17 +195,17 @@ async fn preview(
 ) -> Result<Json<PreviewReply>, Failure> {
     let run = project.runs.get(&id)?;
     let url = tokio::task::spawn_blocking(move || -> Result<String> {
-        let mut previews = project.previews.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(preview) = previews.get_mut(&id)
-            && preview.is_running()
-        {
+        let slot = {
+            let mut previews = project.previews.lock().unwrap_or_else(PoisonError::into_inner);
+            previews.entry(id).or_default().clone()
+        };
+        let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(preview) = slot.as_ref().filter(|preview| preview.is_running()) {
             return Ok(preview.url.clone());
         }
-        previews.remove(&id);
-        let preview = run.preview()?;
-        let url = preview.url.clone();
-        previews.insert(id, preview);
-        Ok(url)
+        // Stop what is left of the old one first, because both would use the same data folder.
+        *slot = None;
+        Ok(slot.insert(run.preview()?).url.clone())
     })
     .await??;
     Ok(Json(PreviewReply { url }))
@@ -211,7 +213,8 @@ async fn preview(
 
 async fn cancel_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Run>, Failure> {
     let run = project.runs.get(&id)?;
-    run.cancel()?;
+    let stopping = run.clone();
+    tokio::task::spawn_blocking(move || stopping.cancel()).await??;
     Ok(Json(run.run()?))
 }
 

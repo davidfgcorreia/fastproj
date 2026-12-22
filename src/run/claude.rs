@@ -1,6 +1,13 @@
-use std::{fs, fs::OpenOptions, os::unix::process::CommandExt, process::Stdio};
+use std::{
+    fs,
+    fs::OpenOptions,
+    os::unix::process::CommandExt,
+    process::Stdio,
+    thread,
+    time::{Duration, Instant},
+};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use nix::{
     errno::Errno,
     sys::signal::{Signal, killpg},
@@ -20,7 +27,7 @@ const RULES: &str = "You are building one feature of an existing codebase, unatt
     The shell only accepts commands that add a dependency, such as `uv add`, `cargo add` or `pnpm add`.";
 
 /// A process id can be reused, so the start time is part of the identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Process {
     pid: i32,
     started: u64,
@@ -70,18 +77,41 @@ fn started(pid: i32) -> Option<u64> {
     if fields[0] == "Z" { None } else { fields.get(19)?.parse().ok() }
 }
 
+/// Finds the agent of a session that was started just before the server stopped.
+pub fn find(session: &str) -> Option<Process> {
+    let is_agent = |pid: &i32| {
+        fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| {
+            let mut words = line.split(|byte| *byte == 0);
+            words.any(|word| matches!(word, b"--session-id" | b"--resume")) && words.next() == Some(session.as_bytes())
+        })
+    };
+    let pids = fs::read_dir("/proc").ok()?.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok());
+    let pid = pids.into_iter().find(is_agent)?;
+    Some(Process { pid, started: started(pid)? })
+}
+
 impl Process {
     pub fn is_alive(&self) -> bool {
         started(self.pid) == Some(self.started)
     }
 
+    /// Asks the agent to stop, and forces it when it does not.
     pub fn stop(&self) -> Result<()> {
-        if !self.is_alive() {
-            return Ok(());
+        for (signal, patience) in [(Signal::SIGTERM, Duration::from_secs(5)), (Signal::SIGKILL, Duration::from_secs(2))]
+        {
+            if !self.is_alive() {
+                return Ok(());
+            }
+            match killpg(Pid::from_raw(self.pid), signal) {
+                Ok(()) | Err(Errno::ESRCH) => {}
+                Err(error) => return Err(error).context("stop the agent"),
+            }
+            let deadline = Instant::now() + patience;
+            while self.is_alive() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(50));
+            }
         }
-        match killpg(Pid::from_raw(self.pid), Signal::SIGTERM) {
-            Ok(()) | Err(Errno::ESRCH) => Ok(()),
-            Err(error) => Err(error).context("stop the agent"),
-        }
+        ensure!(!self.is_alive(), "the agent did not stop");
+        Ok(())
     }
 }

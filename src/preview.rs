@@ -6,8 +6,9 @@ use std::{
     net::{Ipv4Addr, TcpListener, TcpStream},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, Command, Stdio},
-    thread,
+    process::{Child, Stdio},
+    sync::mpsc::{self, Sender},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -17,6 +18,8 @@ use nix::{
     unistd::Pid,
 };
 use serde::Deserialize;
+
+use crate::sandbox;
 
 const START_LIMIT: Duration = Duration::from_secs(180);
 
@@ -40,9 +43,18 @@ struct Service {
     pages: bool,
 }
 
+/// A running app. Dropping it stops the app.
 pub struct Preview {
     pub url: String,
-    services: Vec<Running>,
+    /// The sandbox of a service ends with the thread that started it, so one thread lives as long as the preview.
+    /// Closing this channel ends that thread.
+    keeper: Option<Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct Services {
+    url: String,
+    running: Vec<Running>,
 }
 
 struct Running {
@@ -61,6 +73,37 @@ impl Drop for Running {
 }
 
 impl Preview {
+    pub fn start(workspace: &Path, data: &Path) -> Result<Self> {
+        let (workspace, data) = (workspace.to_owned(), data.to_owned());
+        let (keeper, closed) = mpsc::channel::<()>();
+        let (started, result) = mpsc::channel();
+        let thread = thread::spawn(move || {
+            let services = Services::start(&workspace, &data);
+            let url = services.as_ref().map(|services| services.url.clone()).map_err(|error| format!("{error:#}"));
+            if started.send(url).is_ok() && services.is_ok() {
+                // Returns when the preview is dropped.
+                let _ = closed.recv();
+            }
+        });
+        let url = result.recv().context("the preview thread ended")?.map_err(anyhow::Error::msg)?;
+        Ok(Self { url, keeper: Some(keeper), thread: Some(thread) })
+    }
+
+    pub fn is_running(&self) -> bool {
+        TcpStream::connect(self.url.trim_start_matches("http://")).is_ok()
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        drop(self.keeper.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Services {
     /// Starts every service in `fastproj.toml` and waits until all of them accept connections.
     pub fn start(workspace: &Path, data: &Path) -> Result<Self> {
         let path = workspace.join("fastproj.toml");
@@ -69,6 +112,7 @@ impl Preview {
         let pages = config.services.iter().find(|service| service.pages);
         let pages = pages.context("mark the service that shows the pages with `pages = true`")?.name.clone();
         fs::create_dir_all(data)?;
+        let data = &data.canonicalize()?;
 
         // All ports stay taken until every one is chosen, so two services never get the same one.
         let listeners = config
@@ -82,7 +126,7 @@ impl Preview {
             .collect::<Result<HashMap<_, _>>>()?;
         drop(listeners);
 
-        let mut services = Vec::new();
+        let mut running = Vec::new();
         for service in &config.services {
             let port = ports[&service.name];
             let fill = |text: &str| {
@@ -94,26 +138,26 @@ impl Preview {
             let log = File::create(data.join(format!("{}.log", service.name)))?;
             let command = fill(&service.command);
             let mut words = command.split_whitespace();
-            let child = Command::new(words.next().with_context(|| format!("{} has no command", service.name))?)
+            let program = words.next().with_context(|| format!("{} has no command", service.name))?;
+            let child = sandbox::command(program, &workspace.join(&service.dir), &[data])?
                 .args(words)
                 .envs(service.env.iter().map(|(name, value)| (name, fill(value))))
-                .current_dir(workspace.join(&service.dir))
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)
                 .stderr(log)
                 .process_group(0)
                 .spawn()
                 .with_context(|| format!("start {}", service.name))?;
-            services.push(Running { name: service.name.clone(), port, child });
+            running.push(Running { name: service.name.clone(), port, child });
         }
-        let mut preview = Self { url: format!("http://127.0.0.1:{}", ports[&pages]), services };
-        preview.wait(data)?;
-        Ok(preview)
+        let mut services = Self { url: format!("http://127.0.0.1:{}", ports[&pages]), running };
+        services.wait(data)?;
+        Ok(services)
     }
 
     fn wait(&mut self, data: &Path) -> Result<()> {
         let deadline = Instant::now() + START_LIMIT;
-        for service in &mut self.services {
+        for service in &mut self.running {
             while TcpStream::connect((Ipv4Addr::LOCALHOST, service.port)).is_err() {
                 if service.child.try_wait()?.is_some() {
                     let log = fs::read_to_string(data.join(format!("{}.log", service.name)))?;
@@ -124,9 +168,5 @@ impl Preview {
             }
         }
         Ok(())
-    }
-
-    pub fn is_running(&mut self) -> bool {
-        self.services.iter_mut().all(|service| matches!(service.child.try_wait(), Ok(None)))
     }
 }
