@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Activity, Design, Graph } from "../src/api";
 import { type Draft, type DraftBlock, EMPTY, fromDesign, merge, named, toDesign } from "../src/draft";
+import { instruction } from "../src/notes";
 import { plan, presence } from "../src/presence";
 import { visualOnly, without, withoutShared } from "../src/simplify";
 
@@ -109,4 +110,15 @@ test("an agent that only looks does not take over a block", () => {
   const expected = { agent: "frontend", verb: "editing", isNow: true, edits: 1 } as const;
   expect(seen("component:TotalsChart", ...items)).toEqual(expected);
   expect(seen("component:TotalsChart", ...items, used("backend", "Edit", "db.py"))).toEqual(expected);
+});
+
+test("comments tell the agent which line they are about", () => {
+  const text = instruction([
+    { id: "1", file: "a.ts", line: 4, code: "+  const x = 1;", text: "Rename this " },
+    { id: "2", file: "a.ts", line: 9, code: "-check();", text: "Why is this gone?" },
+    { id: "3", file: "b.ts", line: 2, code: "+", text: "One line too many" },
+  ]);
+  expect(text).toContain("1. a.ts:4 `const x = 1;`\nRename this\n\n");
+  expect(text).toContain("2. a.ts, before line 9, about the removed line `check();`\nWhy is this gone?");
+  expect(text).toEndWith("3. b.ts:2\nOne line too many");
 });

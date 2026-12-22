@@ -4,6 +4,8 @@ import { type Activity, type CheckResult, deleteRun, type FileDiff, type Reached
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { Merge } from "./Merge";
+import { NoteList } from "./NoteList";
+import type { Notes } from "./notes";
 import { Numbers } from "./Numbers";
 import { PageLooks } from "./PageLooks";
 import { CommentOnSource, PullRequest } from "./PullRequest";
@@ -46,8 +48,9 @@ function DeleteRun({ run, onDeleted }: { run: Run; onDeleted: (id: string) => vo
   );
 }
 
-export function RunPanel({ run, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
+export function RunPanel({ run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
   run: Run;
+  notes: Notes | undefined;
   files: FileDiff[] | undefined;
   reached: Reached[];
   activity: { items: Activity[]; error: string | undefined };
@@ -66,6 +69,7 @@ export function RunPanel({ run, files, reached, activity, results, onResults, on
       <p className="state" data-state={state.name} role="status">{STATE_WORDS[state.name]}</p>
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}
+      {notes && <NoteList run={run} notes={notes} onChange={onChange} onOpenFile={onOpenFile} />}
       <RunActions run={run} onChange={onChange} />
       <Team items={activity.items} workspace={workspace} isRunning={isInProgress(run)} />
       {results?.recording && <DemoPlayer runId={run.id} recording={results.recording} />}

@@ -5,6 +5,7 @@ import { Diff } from "./Diff";
 import { FocusBar, Start, useFocus } from "./Focus";
 import { GraphCanvas, type ShownGraph } from "./GraphCanvas";
 import { useLivePages } from "./live";
+import { useNotes } from "./notes";
 import { plan, presence } from "./presence";
 import { RunPanel } from "./RunPanel";
 import { isInProgress, useActivity, useResults, useReview } from "./runs";
@@ -28,6 +29,9 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   const activity = useActivity(run);
   const live = useLivePages(run.id, !isInProgress(run));
   const [results, setResults] = useResults(run);
+  const allNotes = useNotes(run.id);
+  // Nothing can be sent while the agent works, and the lines still move.
+  const notes = isInProgress(run) ? undefined : allNotes;
   const findings = useMemo(() => results?.findings?.items.filter(({ status }) => status === "open") ?? [], [results]);
   const review = load.status === "loaded" ? load.review : undefined;
   const planned = useMemo(() => plan(repoGraph, run.design), [repoGraph, run.design]);
@@ -58,7 +62,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}
       <aside hidden={selection !== undefined}>
         <RunPanel
-          run={run} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
+          run={run} notes={notes} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
           onOpenFile={(file) => setSelection({ type: "file", file })}
           onOpenBlock={(id) => { view.focus(id); setSelection({ type: "node", id }); }}
         />
@@ -66,9 +70,9 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
       {selection && (
         <aside key={JSON.stringify(selection)}>
           <button className="action" onClick={() => setSelection(undefined)}>Back to run</button>
-          {diff && <Diff diff={diff} findings={findings} />}
+          {diff && <Diff diff={diff} findings={findings} notes={notes} />}
           {whole && selection.type !== "file" && (
-            <Details selection={selection} graph={whole} code={{ type: "run", files: files ?? [], findings }} onSelect={setSelection} />
+            <Details selection={selection} graph={whole} code={{ type: "run", files: files ?? [], findings, notes }} onSelect={setSelection} />
           )}
         </aside>
       )}

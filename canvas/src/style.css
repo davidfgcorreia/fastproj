@@ -213,3 +213,7 @@ aside li dialog .row > * { flex: none; width: auto; margin: 0; }
 aside li dialog .row > :last-child { margin-left: auto; }
 dialog .action[aria-pressed="true"] { border-color: var(--page); font-weight: 600; }
 aside li button > small { display: block; }
+.diff button.sign { display: inline-block; width: 28px; padding: 0; border: 0; background: none; font: inherit; text-align: center; }
+.diff code:hover button.sign, .diff button.sign:focus-visible { background: var(--page); color: var(--surface); }
+.remark textarea { width: 100%; resize: vertical; }
+.remark .row { margin: 4px 0 0; justify-content: flex-start; }

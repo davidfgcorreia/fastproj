@@ -2,12 +2,13 @@ import type { FileDiff, Finding, Location } from "./api";
 import { CHANGE_WORDS } from "./change";
 import { Diff } from "./Diff";
 import type { ShownGraph } from "./GraphCanvas";
+import type { Notes } from "./notes";
 import { Reach } from "./Reach";
 import { linkId, type Selection } from "./selection";
 import { Source } from "./Source";
 
 /** Where the code of a selection comes from. A run has its own copy of the code, so only its diffs can be shown. */
-export type Code = { type: "repo" } | { type: "run"; files: FileDiff[]; findings: Finding[] };
+export type Code = { type: "repo" } | { type: "run"; files: FileDiff[]; findings: Finding[]; notes: Notes | undefined };
 
 function Proof({ code, title, location }: { code: Code; title: string; location: Location }) {
   if (code.type === "repo") return <Source title={title} location={location} />;
@@ -19,7 +20,7 @@ function Diffs({ code, locations }: { code: Code; locations: Location[] }) {
   const touched = new Set(locations.map((location) => location.file));
   const diffs = code.files.filter((diff) => touched.has(diff.file));
   if (diffs.length === 0) return null;
-  return <><h3>Changes</h3>{diffs.map((diff) => <Diff key={diff.file} diff={diff} findings={code.findings} />)}</>;
+  return <><h3>Changes</h3>{diffs.map((diff) => <Diff key={diff.file} diff={diff} findings={code.findings} notes={code.notes} />)}</>;
 }
 
 const VERB = { renders: "shows", http: "requests", reads: "reads from", writes: "writes to", imports: "uses" };
