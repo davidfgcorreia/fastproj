@@ -30,3 +30,40 @@ export function without<G extends { nodes: Nodes; links: Links }>(graph: G, hidd
     links: graph.links.filter((link) => !hidden.has(link.from) && !hidden.has(link.to)),
   };
 }
+
+/** Leaves out links that a common function makes, such as a login check. Links that changed stay. */
+export function withoutShared<G extends { links: Links }>(graph: G): G {
+  return { ...graph, links: graph.links.filter((link) => !link.shared || (link.change && link.change !== "same")) };
+}
+
+/** What leads to `starts` and what they lead to, nearest first, up to about `limit` blocks. */
+export function around<G extends { nodes: Nodes; links: Links }>(graph: G, starts: string[], limit: number): G {
+  const forward = new Map<string, string[]>();
+  const back = new Map<string, string[]>();
+  for (const { from, to } of graph.links) {
+    forward.set(from, [...(forward.get(from) ?? []), to]);
+    back.set(to, [...(back.get(to) ?? []), from]);
+  }
+  const existing = new Set(graph.nodes.map((node) => node.id));
+  const kept = new Set(starts.filter((id) => existing.has(id)));
+  // Each direction is followed on its own. Turning around at a table would lead to the whole app.
+  let ends = [...kept].flatMap((id) => [{ id, next: forward }, { id, next: back }]);
+  const seen = new Map([[forward, new Set(kept)], [back, new Set(kept)]]);
+  while (ends.length > 0) {
+    const step: typeof ends = [];
+    for (const { id, next } of ends) {
+      for (const other of next.get(id) ?? []) {
+        if (seen.get(next)?.has(other)) continue;
+        seen.get(next)?.add(other);
+        step.push({ id: other, next });
+      }
+    }
+    for (const { id } of step) if (kept.size < limit) kept.add(id);
+    ends = kept.size < limit ? step : [];
+  }
+  return {
+    ...graph,
+    nodes: graph.nodes.filter((node) => kept.has(node.id)),
+    links: graph.links.filter((link) => kept.has(link.from) && kept.has(link.to)),
+  };
+}

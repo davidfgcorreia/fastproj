@@ -1,12 +1,13 @@
 import { type FormEvent, useMemo, useState } from "react";
 import { draw, type Graph, type Run, startRun } from "./api";
+import { FocusBar, useFocus } from "./Focus";
 import { DesignCanvas } from "./DesignCanvas";
 import {
   connect, fromDesign, type Draft, type DraftBlock, EMPTY, linkKinds, NAMES, problems, removeBlock, sameLink, toDesign, useDraft,
 } from "./draft";
 import { Prose } from "./Prose";
 import { linkId, type Selection } from "./selection";
-import { visualOnly, without } from "./simplify";
+import { visualOnly, without, withoutShared } from "./simplify";
 
 const MODELS = ["opus", "sonnet", "haiku"];
 type Change = (change: (draft: Draft) => Draft) => void;
@@ -230,12 +231,20 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
 export function DesignView({ repo, graph: whole, onStarted }: { repo: string; graph: Graph; onStarted: (run: Run) => void }) {
   const [draft, setDraft] = useDraft(repo);
   const [selection, setSelection] = useState<Selection>();
-  const graph = useMemo(() => without(whole, visualOnly(whole)), [whole]);
+  const graph = useMemo(() => withoutShared(without(whole, visualOnly(whole))), [whole]);
+  const existing = useMemo(() => new Set(graph.nodes.map((node) => node.id)), [graph]);
+  const used = [...draft.blocks.map((block) => block.key), ...draft.links.flatMap((link) => [link.from, link.to])].filter((id) => existing.has(id));
+  const [kept, setKept] = useState(used);
+  const view = useFocus(graph, kept);
+  // Blocks only move when something would otherwise be missing.
+  if (used.some((id) => !view.shown.nodes.some((node) => node.id === id)) && used.join() !== kept.join()) setKept(used);
   const close = () => setSelection(undefined);
   return (
     <main>
       <section aria-label="Design">
-        <DesignCanvas graph={graph} draft={draft} onDraft={setDraft} selection={selection} onSelect={setSelection} />
+        <DesignCanvas
+          search={<FocusBar graph={graph} view={view} onFocus={(id) => setSelection({ type: "node", id })} />}
+          graph={view.shown} draft={draft} onDraft={setDraft} selection={selection} onSelect={setSelection} />
       </section>
       <aside>
         {selection ? <>

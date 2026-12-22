@@ -1,7 +1,7 @@
 import {
   Background, ConnectionMode, Controls, type Edge, MarkerType, type OnNodesChange, ReactFlow, ReactFlowProvider, useReactFlow,
 } from "@xyflow/react";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { Graph, GraphNode } from "./api";
 import { Block, type BlockNode } from "./Block";
 import { connect, type Draft, type DrawnKind, KINDS, place } from "./draft";
@@ -10,9 +10,10 @@ import { linkId, type Selection } from "./selection";
 
 const nodeTypes = { block: Block };
 /** The buttons float over the top of the canvas. */
-const ROOM = { top: "90px", right: "40px", bottom: "40px", left: "40px" } as const;
+const ROOM = { top: "130px", right: "40px", bottom: "40px", left: "40px" } as const;
 
 type Props = {
+  search: ReactNode;
   graph: Graph;
   draft: Draft;
   onDraft: (change: (draft: Draft) => Draft) => void;
@@ -20,7 +21,7 @@ type Props = {
   onSelect: (selection: Selection | undefined) => void;
 };
 
-function Canvas({ graph, draft, onDraft, selection, onSelect }: Props) {
+function Canvas({ search, graph, draft, onDraft, selection, onSelect }: Props) {
   const [boxes, setBoxes] = useState<Map<string, Box>>();
   const [error, setError] = useState<string>();
   const { screenToFlowPosition, setCenter, getZoom, fitView } = useReactFlow();
@@ -102,6 +103,7 @@ function Canvas({ graph, draft, onDraft, selection, onSelect }: Props) {
       <div className="float" role="toolbar" aria-label="Add a block">
         Add {KINDS.map((kind) => <button key={kind} className="action" data-kind={kind} onClick={() => add(kind)}>{kind}</button>)}
         <span className="quiet">Drag from the side of a block to connect it</span>
+        {search}
       </div>
       {boxes && (
         <ReactFlow

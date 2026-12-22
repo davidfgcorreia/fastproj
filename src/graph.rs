@@ -58,6 +58,11 @@ impl NodeId {
         };
         Self(format!("{kind}:{label}"))
     }
+
+    /// The word before the colon, such as `endpoint`.
+    pub fn kind(&self) -> &str {
+        self.0.split_once(':').map_or("", |(kind, _)| kind)
+    }
 }
 
 impl fmt::Display for NodeId {
@@ -104,6 +109,9 @@ pub struct Link {
     pub certainty: Certainty,
     /// The code that proves the link, ordered from the source node to the target node.
     pub evidence: Vec<Hop>,
+    /// A function that many blocks go through, such as a login check, makes this link. It says little about `from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
 }
 
 /// A request that matches no endpoint in the repo: its path is only known at runtime, or it goes to an outside service.

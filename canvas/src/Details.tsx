@@ -44,6 +44,7 @@ export function Details({ selection, graph, code, onSelect }: {
           <li key={linkId(link)}>
             <button onClick={() => onSelect({ type: "link", id: linkId(link) })}>
               {name(link.from)} <em>{VERB[link.kind]}</em> {name(link.to)}
+              {link.shared && <em> · through {link.shared}</em>}
               {link.change && link.change !== "same" && <em> · {CHANGE_WORDS[link.change]}</em>}
             </button>
           </li>

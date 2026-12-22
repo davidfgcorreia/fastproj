@@ -2,12 +2,19 @@ import { useMemo, useState } from "react";
 import type { Graph, Run } from "./api";
 import { Details } from "./Details";
 import { Diff } from "./Diff";
+import { FocusBar, Start, useFocus } from "./Focus";
 import { GraphCanvas, type ShownGraph } from "./GraphCanvas";
 import { useLivePages } from "./live";
 import { RunPanel } from "./RunPanel";
 import { isInProgress, useActivity, useResults, useReview } from "./runs";
 import type { Selection } from "./selection";
-import { visualOnly, without } from "./simplify";
+import { visualOnly, without, withoutShared } from "./simplify";
+
+const NOTHING: ShownGraph = { nodes: [], links: [] };
+const hasChanged = ({ change }: { change?: string }) => change !== undefined && change !== "same";
+const touched = ({ nodes, links }: ShownGraph) => [
+  ...new Set([...nodes.filter(hasChanged).map((node) => node.id), ...links.filter(hasChanged).flatMap((link) => [link.from, link.to])]),
+];
 
 export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Graph; onChange: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
@@ -18,7 +25,8 @@ export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Gra
   const findings = useMemo(() => results?.findings?.items.filter(({ status }) => status === "open") ?? [], [results]);
   const review = load.status === "loaded" ? load.review : undefined;
   const whole: ShownGraph | undefined = load.status === "unfinished" ? repoGraph : review;
-  const graph = useMemo(() => whole && without(whole, visualOnly(whole)), [whole]);
+  const graph = useMemo(() => whole && withoutShared(without(whole, visualOnly(whole))), [whole]);
+  const view = useFocus(graph ?? NOTHING, useMemo(() => (graph ? touched(graph) : []), [graph]));
   const files = review?.files;
   const diff = selection?.type === "file" ? files?.find((diff) => diff.file === selection.file) : undefined;
 
@@ -29,9 +37,11 @@ export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Gra
         {load.status === "failed" && (
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
-        {graph && (
+        {graph && <div className="float"><FocusBar graph={graph} view={view} onFocus={(id) => setSelection({ type: "node", id })} /></div>}
+        {graph && view.shown.nodes.length === 0 && <Start graph={graph} onFocus={view.focus} />}
+        {graph && view.shown.nodes.length > 0 && (
           <GraphCanvas
-            key={review ? "review" : "repo"} graph={graph} showKinds selection={selection}
+            key={review ? "review" : "repo"} graph={view.shown} showKinds selection={selection}
             onSelect={setSelection} live={review && live} findings={findings}
           />
         )}

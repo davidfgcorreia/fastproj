@@ -249,7 +249,43 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
     for (id, entry) in &blocks.entries {
         trace(id, entry, symbols, &outgoing, &steps, &mut links);
     }
+    mark_shared(&mut links);
     Graph { nodes: blocks.nodes.into_values().collect(), links: links.into_values().collect(), unresolved }
+}
+
+/// Marks the links that come from a function which a large part of all endpoints, or of all components, go through.
+fn mark_shared(links: &mut BTreeMap<LinkKey, Link>) {
+    const AT_LEAST: usize = 10;
+    const ONE_IN: usize = 5;
+    // A hop names the function it is in, so the first one is the block itself.
+    fn functions(link: &Link) -> impl Iterator<Item = (&str, &str)> {
+        link.evidence.iter().skip(1).map(|hop| (hop.symbol.as_str(), hop.location.file.as_str()))
+    }
+    let mut users = HashMap::<_, HashSet<&NodeId>>::new();
+    let mut all = HashMap::<_, HashSet<&NodeId>>::new();
+    for link in links.values().filter(|link| link.key.kind != LinkKind::Renders) {
+        let group = link.key.from.kind();
+        all.entry(group).or_default().insert(&link.key.from);
+        for function in functions(link) {
+            users.entry((group, function)).or_default().insert(&link.key.from);
+        }
+    }
+    let is_shared = |link: &Link, function| {
+        let group = link.key.from.kind();
+        let count = users.get(&(group, function)).map_or(0, HashSet::len);
+        count >= AT_LEAST && count * ONE_IN >= all[group].len()
+    };
+    let found: Vec<_> = links
+        .iter()
+        .filter(|(key, _)| key.kind != LinkKind::Renders)
+        .filter_map(|(key, link)| {
+            let (name, _) = functions(link).find(|function| is_shared(link, *function))?;
+            Some((key.clone(), name.to_owned()))
+        })
+        .collect();
+    for (key, function) in found {
+        links.get_mut(&key).expect("the key was just read").shared = Some(function);
+    }
 }
 
 /// Follows calls from the entry function of a block, and links the block to everything reached on the way.
@@ -275,6 +311,7 @@ fn trace<'a>(
                 key,
                 certainty: step.certainty,
                 evidence: extended(step.location.clone()),
+                shared: None,
             });
         }
         for edge in outgoing.get(symbol.id.as_str()).into_iter().flatten() {

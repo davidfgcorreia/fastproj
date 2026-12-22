@@ -132,7 +132,7 @@ mod tests {
         let (page, table) = (id(NodeKind::Page, "/stats"), id(NodeKind::Component, "StatsTable"));
         let (rows, stats) = (id(NodeKind::Component, "Rows"), id(NodeKind::Endpoint, "GET /stats"));
         let key = |from: &NodeId, to: &NodeId, kind| LinkKey { from: from.clone(), to: to.clone(), kind };
-        let link = |key| Link { key, certainty: Certainty::Proven, evidence: Vec::new() };
+        let link = |key| Link { key, certainty: Certainty::Proven, evidence: Vec::new(), shared: None };
         // The two components show each other, which must not go on forever.
         let shows = [(&page, &table), (&table, &rows), (&rows, &table)];
         let mut links: Vec<_> = shows.map(|(from, to)| link(key(from, to, LinkKind::Renders))).into();
