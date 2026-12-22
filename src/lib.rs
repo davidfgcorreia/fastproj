@@ -1,10 +1,14 @@
 pub mod analyze;
+pub mod browser;
 pub mod checks;
 pub mod config;
+pub mod demo;
 pub mod design;
 mod git;
 pub mod graph;
 pub mod preview;
+pub mod progress;
+pub mod report;
 pub mod review;
 pub mod run;
 pub mod sandbox;

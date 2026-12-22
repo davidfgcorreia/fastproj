@@ -1,0 +1,192 @@
+//! Drives a headless Chrome over its debugging protocol.
+
+use std::{
+    env, fs,
+    net::TcpStream,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tungstenite::{Message, WebSocket};
+
+const START_LIMIT: Duration = Duration::from_secs(20);
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+pub const WIDTH: u32 = 1280;
+pub const HEIGHT: u32 = 800;
+
+pub struct Browser {
+    process: Child,
+    socket: WebSocket<TcpStream>,
+    session: String,
+    last_id: u64,
+    /// Errors the pages did not catch, since the last call to `take_errors`.
+    errors: Vec<String>,
+    /// Removed after the process has ended.
+    _profile: TempDir,
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+impl Browser {
+    pub fn open() -> Result<Self> {
+        let profile = tempfile::Builder::new().prefix("fastproj-browser-").tempdir()?;
+        let process = Command::new(find()?)
+            .args(["--headless", "--remote-debugging-port=0", "--no-first-run", "--disable-extensions"])
+            .args(["--hide-scrollbars", "--mute-audio", &format!("--window-size={WIDTH},{HEIGHT}")])
+            .arg(format!("--user-data-dir={}", profile.path().display()))
+            .arg("about:blank")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("start the browser")?;
+        // The browser writes the port it chose, and the address of its socket.
+        let file = profile.path().join("DevToolsActivePort");
+        let deadline = Instant::now() + START_LIMIT;
+        let (port, path) = loop {
+            let text = fs::read_to_string(&file).unwrap_or_default();
+            if let Some((port, path)) = text.split_once('\n').filter(|(_, path)| !path.is_empty()) {
+                break (port.parse::<u16>()?, path.trim().to_owned());
+            }
+            ensure!(Instant::now() < deadline, "the browser did not start");
+            thread::sleep(Duration::from_millis(20));
+        };
+        let stream = TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(ANSWER_LIMIT))?;
+        let (socket, _) = tungstenite::client(format!("ws://127.0.0.1:{port}{path}"), stream)
+            .map_err(|error| anyhow::anyhow!("connect to the browser: {error}"))?;
+        let mut browser =
+            Self { process, socket, session: String::new(), last_id: 0, errors: Vec::new(), _profile: profile };
+        let target = browser.call("Target.createTarget", json!({ "url": "about:blank" }))?;
+        let attached =
+            browser.call("Target.attachToTarget", json!({ "targetId": target["targetId"], "flatten": true }))?;
+        browser.session = attached["sessionId"].as_str().context("attach to the page")?.to_owned();
+        browser.call("Page.enable", json!({}))?;
+        browser.call("Runtime.enable", json!({}))?;
+        let size = json!({ "width": WIDTH, "height": HEIGHT, "deviceScaleFactor": 1, "mobile": false });
+        browser.call("Emulation.setDeviceMetricsOverride", size)?;
+        Ok(browser)
+    }
+
+    pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.last_id += 1;
+        let id = self.last_id;
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if !self.session.is_empty() {
+            message["sessionId"] = json!(self.session);
+        }
+        self.socket.send(Message::text(message.to_string())).with_context(|| format!("send {method}"))?;
+        loop {
+            let message = self.socket.read().with_context(|| format!("wait for the browser to answer {method}"))?;
+            let Message::Text(text) = message else { continue };
+            let reply: Value = serde_json::from_str(&text)?;
+            match reply["method"].as_str() {
+                Some("Runtime.exceptionThrown") => {
+                    let details = &reply["params"]["exceptionDetails"];
+                    let text = details["exception"]["description"].as_str().or_else(|| details["text"].as_str());
+                    self.errors.push(text.unwrap_or("unknown error").lines().next().unwrap_or_default().to_owned());
+                }
+                // An open dialog blocks the page, and nobody is there to answer it.
+                Some("Page.javascriptDialogOpening") => {
+                    self.last_id += 1;
+                    let accept = json!({
+                        "id": self.last_id, "sessionId": self.session,
+                        "method": "Page.handleJavaScriptDialog", "params": { "accept": true },
+                    });
+                    self.socket.send(Message::text(accept.to_string()))?;
+                }
+                _ => {}
+            }
+            if reply["id"] == id {
+                if let Some(error) = reply["error"]["message"].as_str() {
+                    bail!("{method}: {error}");
+                }
+                return Ok(reply["result"].clone());
+            }
+        }
+    }
+
+    /// Runs a function in the page with the given arguments, and returns what it returns.
+    pub fn run(&mut self, function: &str, arguments: &[Value]) -> Result<Value> {
+        let arguments: Vec<_> = arguments.iter().map(Value::to_string).collect();
+        let expression = format!("({function})({})", arguments.join(", "));
+        let params = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
+        let reply = self.call("Runtime.evaluate", params)?;
+        if let Some(details) = reply.get("exceptionDetails") {
+            bail!("{}", details["exception"]["description"].as_str().unwrap_or("the script failed"));
+        }
+        Ok(reply["result"]["value"].clone())
+    }
+
+    /// Opens an address and waits until the page has loaded.
+    pub fn visit(&mut self, url: &str) -> Result<()> {
+        let reply = self.call("Page.navigate", json!({ "url": url }))?;
+        if let Some(error) = reply["errorText"].as_str() {
+            bail!("{url} did not open: {error}");
+        }
+        let deadline = Instant::now() + ANSWER_LIMIT;
+        // The page changes while it loads, which can interrupt the question.
+        while !self.run("() => document.readyState === 'complete'", &[]).is_ok_and(|is_loaded| is_loaded == true) {
+            ensure!(Instant::now() < deadline, "{url} did not finish loading");
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    pub fn click(&mut self, x: f64, y: f64) -> Result<()> {
+        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+            let button = if kind == "mouseMoved" { "none" } else { "left" };
+            let event = json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
+            self.call("Input.dispatchMouseEvent", event)?;
+        }
+        Ok(())
+    }
+
+    pub fn write(&mut self, text: &str) -> Result<()> {
+        self.call("Input.insertText", json!({ "text": text })).map(drop)
+    }
+
+    /// A JPEG of what the window shows.
+    pub fn picture(&mut self) -> Result<Vec<u8>> {
+        let reply = self.call("Page.captureScreenshot", json!({ "format": "jpeg", "quality": 80 }))?;
+        Ok(BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?)
+    }
+
+    pub fn take_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.errors)
+    }
+}
+
+/// Chrome from the `PATH`, or the newest one that Playwright downloaded.
+fn find() -> Result<PathBuf> {
+    let names = ["chromium", "google-chrome-stable", "google-chrome", "chromium-browser", "chrome"];
+    let folders: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
+    let installed = names.iter().flat_map(|name| folders.iter().map(move |folder| folder.join(name)));
+    if let Some(path) = installed.into_iter().find(|path| path.is_file()) {
+        return Ok(path);
+    }
+    let downloads = dirs::cache_dir().context("find your cache folder")?.join("ms-playwright");
+    let mut found: Vec<_> = fs::read_dir(downloads)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let folder = entry.ok()?;
+            let version = folder.file_name().to_str()?.strip_prefix("chromium_headless_shell-")?.parse::<u32>().ok()?;
+            let path = folder.path().join("chrome-headless-shell-linux64/chrome-headless-shell");
+            path.is_file().then_some((version, path))
+        })
+        .collect();
+    found.sort();
+    found.pop().map(|(_, path)| path).context("install Chrome or Chromium, or run `npx playwright install chromium`")
+}

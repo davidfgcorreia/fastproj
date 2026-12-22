@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use super::Run;
 use crate::{
     checks::{Package, is_check_setting, is_test, manifest_settings, set_up},
+    demo,
     git::{git, refuse_nested_repositories, worktree_of},
 };
 
@@ -97,7 +98,8 @@ pub fn commit(run: &Run) -> Result<()> {
 /// Changes whenever the agent changes a file.
 pub fn fingerprint(run: &Run) -> Result<String> {
     let mut hash = DefaultHasher::new();
-    for file in changed_files(run)? {
+    // Git leaves the demo out, but it is work of the agent too.
+    for file in changed_files(run)?.into_iter().chain([demo::FILE.to_owned()]) {
         fs::read(run.workspace.join(&file)).ok().hash(&mut hash);
         file.hash(&mut hash);
     }

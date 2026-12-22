@@ -12,11 +12,17 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{RunDir, worktree};
-use crate::checks::{self, CheckResult};
+use super::{Run, RunDir, worktree};
+use crate::{
+    checks::{self, CheckResult},
+    config::Config,
+    demo,
+    graph::NodeKind,
+};
 
 /// How often an agent is sent back to fix failing checks before a person has to look.
 const MAX_ATTEMPTS: u32 = 5;
+pub const SENT_BACK: &str = "The work is not done yet.";
 const ATTEMPTS: &str = "attempts.json";
 const FINISH_TIMEOUT_SECONDS: u32 = 1_800;
 
@@ -64,7 +70,7 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
     let run = dir.run()?;
     let workspace = run.workspace.canonicalize().context("find the worktree")?;
     match event {
-        Event::SessionStart => Ok(Some(context("SessionStart", &run.design.brief()))),
+        Event::SessionStart => Ok(Some(context("SessionStart", &brief(&run)?))),
         Event::BeforeTool => Ok(match (refusal(&workspace, input), input.tool_input["command"].as_str()) {
             (Some(reason), _) => Some(json!({ "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -103,9 +109,29 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
             dir.write(ATTEMPTS, &Attempts { count: attempts, work })?;
             // Letting the agent stop hands the failure to the server, which runs the same checks again.
             Ok((attempts <= MAX_ATTEMPTS)
-                .then(|| json!({ "decision": "block", "reason": format!("The work is not done yet.\n\n{text}") })))
+                .then(|| json!({ "decision": "block", "reason": format!("{SENT_BACK}\n\n{text}") })))
         }
     }
+}
+
+fn brief(run: &Run) -> Result<String> {
+    let mut text = run.design.brief();
+    if needs_demo(run)? {
+        text += &format!(
+            "\n## Demo\n\nWrite {} as well. It is played in a real browser when you finish, and it has to work. \
+             It shows the feature to the user and tells them how to check it, so give each part a `why`.\n\n{}\n",
+            demo::FILE,
+            demo::FORMAT
+        );
+    }
+    Ok(text)
+}
+
+/// A feature that people can see is shown, if the repo says how to run the app.
+pub fn needs_demo(run: &Run) -> Result<bool> {
+    let is_visible = run.design.blocks.iter().any(|block| matches!(block.kind, NodeKind::Page | NodeKind::Component));
+    let runs = Config::read(&run.workspace)?.is_some_and(|config| config.services.iter().any(|service| service.pages));
+    Ok(runs && (is_visible || run.workspace.join(demo::FILE).exists()))
 }
 
 pub fn forget_attempts(dir: &RunDir) -> Result<()> {

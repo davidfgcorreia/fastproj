@@ -25,8 +25,9 @@ use crate::{
     analyze::{Analysis, analyze},
     design::Design,
     preview::Preview,
+    progress::Step,
     review::Review,
-    run::{ActivityPage, Options, Run, RunDir, Runs},
+    run::{ActivityPage, Options, Results, Run, RunDir, Runs},
 };
 
 const LINES_AROUND: usize = 4;
@@ -65,7 +66,7 @@ pub async fn serve(project: Project, port: u16) -> Result<()> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let listener = tokio::net::TcpListener::bind(address).await.with_context(|| format!("listen on {address}"))?;
     for run in project.runs.list()? {
-        drive(project.runs.get(&run.id)?);
+        drive(run);
     }
     let key = project.key()?;
     println!("Open http://{}/#key={key}", listener.local_addr()?);
@@ -93,6 +94,8 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}", get(show_run))
         .route("/api/runs/{id}/activity", get(activity))
         .route("/api/runs/{id}/review", get(review))
+        .route("/api/runs/{id}/report", get(report))
+        .route("/api/runs/{id}/demo/{step}", get(picture))
         .route("/api/runs/{id}/preview", post(preview))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
@@ -167,8 +170,21 @@ fn drive(run: RunDir) {
     });
 }
 
-async fn list_runs(State(project): State<Arc<Project>>) -> Result<Json<Vec<Run>>, Failure> {
-    Ok(Json(project.runs.list()?))
+#[derive(Serialize)]
+struct RunView {
+    #[serde(flatten)]
+    run: Run,
+    progress: Vec<Step>,
+}
+
+impl RunView {
+    fn of(run: &RunDir) -> Result<Self> {
+        Ok(Self { run: run.run()?, progress: run.progress() })
+    }
+}
+
+async fn list_runs(State(project): State<Arc<Project>>) -> Result<Json<Vec<RunView>>, Failure> {
+    Ok(Json(project.runs.list()?.iter().map(RunView::of).collect::<Result<_>>()?))
 }
 
 #[derive(Deserialize)]
@@ -178,14 +194,14 @@ struct StartRun {
     options: Options,
 }
 
-async fn start_run(State(project): State<Arc<Project>>, Json(start): Json<StartRun>) -> Result<Json<Run>, Failure> {
+async fn start_run(State(project): State<Arc<Project>>, Json(start): Json<StartRun>) -> Result<Json<RunView>, Failure> {
     let run = project.runs.create(start.design, start.options)?;
     drive(run.clone());
-    Ok(Json(run.run()?))
+    Ok(Json(RunView::of(&run)?))
 }
 
-async fn show_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Run>, Failure> {
-    Ok(Json(project.runs.get(&id)?.run()?))
+async fn show_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<RunView>, Failure> {
+    Ok(Json(RunView::of(&project.runs.get(&id)?)?))
 }
 
 #[derive(Deserialize)]
@@ -205,6 +221,17 @@ async fn activity(
 async fn review(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Review>, Failure> {
     let run = project.runs.get(&id)?;
     Ok(Json(tokio::task::spawn_blocking(move || run.review()).await??))
+}
+
+async fn report(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Results>, Failure> {
+    Ok(Json(project.runs.get(&id)?.report()?))
+}
+
+async fn picture(
+    State(project): State<Arc<Project>>,
+    UrlPath((id, step)): UrlPath<(String, usize)>,
+) -> Result<Response, Failure> {
+    Ok(([(header::CONTENT_TYPE, "image/jpeg")], project.runs.get(&id)?.picture(step)?).into_response())
 }
 
 #[derive(Serialize)]
@@ -235,11 +262,14 @@ async fn preview(
     Ok(Json(PreviewReply { url }))
 }
 
-async fn cancel_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Run>, Failure> {
+async fn cancel_run(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<RunView>, Failure> {
     let run = project.runs.get(&id)?;
     let stopping = run.clone();
     tokio::task::spawn_blocking(move || stopping.cancel()).await??;
-    Ok(Json(run.run()?))
+    Ok(Json(RunView::of(&run)?))
 }
 
 #[derive(Deserialize)]
@@ -247,25 +277,28 @@ struct Resume {
     message: String,
 }
 
-async fn check_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Run>, Failure> {
+async fn check_run(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<RunView>, Failure> {
     let run = project.runs.get(&id)?;
     run.check_again()?;
     drive(run.clone());
-    Ok(Json(run.run()?))
+    Ok(Json(RunView::of(&run)?))
 }
 
 async fn resume_run(
     State(project): State<Arc<Project>>,
     UrlPath(id): UrlPath<String>,
     Json(resume): Json<Resume>,
-) -> Result<Json<Run>, Failure> {
+) -> Result<Json<RunView>, Failure> {
     let run = project.runs.get(&id)?;
     // The app would keep running the code from before this turn.
     let preview = project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
     tokio::task::spawn_blocking(move || drop(preview)).await?;
     run.resume(&resume.message)?;
     drive(run.clone());
-    Ok(Json(run.run()?))
+    Ok(Json(RunView::of(&run)?))
 }
 
 async fn canvas(uri: Uri) -> Response {

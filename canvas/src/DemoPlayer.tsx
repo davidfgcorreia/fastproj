@@ -1,0 +1,106 @@
+import { useEffect, useRef, useState } from "react";
+import { type DemoStep, fetchPicture, type Recording } from "./api";
+
+const PICTURE = { width: 1280, height: 800 };
+const PACE = 1600;
+
+export function describe(step: DemoStep): string {
+  switch (step.do) {
+    case "visit": return `Open ${step.path}`;
+    case "fill": return `Write “${step.value}” in ${step.field}`;
+    case "click": return `Click “${step.text}”`;
+    case "see": return `See “${step.text}”`;
+  }
+}
+
+/** The pictures of a demo by step. They are loaded once, because every request needs the key. */
+function usePictures(runId: string, recording: Recording) {
+  const [pictures, setPictures] = useState<ReadonlyMap<number, string>>(new Map());
+  useEffect(() => {
+    let isCurrent = true;
+    const made: string[] = [];
+    recording.steps.forEach((_, index) => {
+      fetchPicture(runId, index).then((picture) => {
+        const url = URL.createObjectURL(picture);
+        made.push(url);
+        if (isCurrent) setPictures((old) => new Map(old).set(index, url));
+        else URL.revokeObjectURL(url);
+      }, () => { /* The step list still says what happened. */ });
+    });
+    return () => { isCurrent = false; made.forEach(URL.revokeObjectURL); };
+  }, [runId, recording]);
+  return pictures;
+}
+
+function Stage({ recording, pictures, index, onIndex, isPlaying, onPlaying }: {
+  recording: Recording; pictures: ReadonlyMap<number, string>; index: number; onIndex: (index: number) => void;
+  isPlaying: boolean; onPlaying: (isPlaying: boolean) => void;
+}) {
+  const last = recording.steps.length - 1;
+  const played = recording.steps[index];
+  if (!played) return null;
+  // The picture shows the result of a step, so the pointer belongs on the one before it.
+  const [x, y] = recording.steps[index + 1]?.at ?? [undefined, undefined];
+  return (
+    <figure className="stage">
+      <div className="picture" style={{ aspectRatio: `${PICTURE.width} / ${PICTURE.height}` }}>
+        {pictures.has(index) && <img src={pictures.get(index)} alt={`The app after step ${index + 1}: ${describe(played)}`} />}
+        {x !== undefined && y !== undefined && (
+          <i className="pointer" style={{ left: `${(x / PICTURE.width) * 100}%`, top: `${(y / PICTURE.height) * 100}%` }} />
+        )}
+      </div>
+      <figcaption>
+        <span aria-live="polite"><b>{index + 1}/{last + 1}</b> {played.why || describe(played)}</span>
+        <span className="controls">
+          <button className="action" disabled={index === 0} onClick={() => { onPlaying(false); onIndex(index - 1); }} aria-label="Previous step">←</button>
+          <button className="action" onClick={() => { if (!isPlaying && index === last) onIndex(0); onPlaying(!isPlaying); }}>
+            {isPlaying ? "Pause" : "Play"}
+          </button>
+          <button className="action" disabled={index === last} onClick={() => { onPlaying(false); onIndex(index + 1); }} aria-label="Next step">→</button>
+        </span>
+      </figcaption>
+    </figure>
+  );
+}
+
+export function DemoPlayer({ runId, recording }: { runId: string; recording: Recording }) {
+  const pictures = usePictures(runId, recording);
+  const last = recording.steps.length - 1;
+  const [index, setIndex] = useState(last);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const large = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    if (index >= last) { setIsPlaying(false); return; }
+    const timer = setTimeout(() => setIndex(index + 1), PACE);
+    return () => clearTimeout(timer);
+  }, [isPlaying, index, last]);
+
+  const stage = <Stage {...{ recording, pictures, index, isPlaying }} onIndex={setIndex} onPlaying={setIsPlaying} />;
+  return (
+    <>
+      <h3>Demo</h3>
+      {stage}
+      <button className="action" onClick={() => large.current?.showModal()}>Show large</button>
+      <dialog ref={large} aria-label="Demo">
+        {stage}
+        <button className="action" onClick={() => large.current?.close()}>Close</button>
+      </dialog>
+      {recording.errors.length > 0 && <>
+        <p className="failed">Errors in the pages during the demo:</p>
+        <pre className="reason">{recording.errors.join("\n")}</pre>
+      </>}
+      <h3>How to check it yourself</h3>
+      <p>Press “Show live” on a page in the graph, then:</p>
+      <ol className="howto">{recording.steps.map((played, step) => (
+        <li key={step} aria-current={step === index}>
+          <button onClick={() => { setIsPlaying(false); setIndex(step); }}>
+            {describe(played)}{played.why && <small>{played.why}</small>}
+          </button>
+          {played.problem && <pre className="reason" role="alert">{played.problem}</pre>}
+        </li>
+      ))}</ol>
+    </>
+  );
+}

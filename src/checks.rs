@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::{
     analyze::list_files,
+    progress::Progress,
     sandbox::{Purpose, Sandbox},
     surroundings::Surroundings,
 };
@@ -79,6 +80,7 @@ pub struct Place<'a> {
     pub surroundings: &'a Surroundings,
     /// Ends running checks early.
     pub is_cancelled: &'a (dyn Fn() -> bool + Sync),
+    pub progress: &'a Progress,
 }
 
 /// One round of checks on the work of an agent.
@@ -279,7 +281,8 @@ impl Package {
             process.args(["--kill-after=5", TIME_LIMIT_SECONDS]).args(command);
             process
         });
-        let mut outcome = self.report(command, process, place.is_cancelled);
+        let run = || self.report(command, process, place.is_cancelled);
+        let mut outcome = place.progress.follow(&self.name(command), run, |outcome| outcome.result.passed);
         // The old and the new code are in different folders.
         let root = comparable(&place.root.to_string_lossy());
         outcome.lines = outcome.lines.into_iter().map(|line| line.replace(&root, "")).collect();
@@ -366,7 +369,8 @@ pub fn set_up(root: &Path, packages: &[Package]) -> Vec<CheckResult> {
 }
 
 pub fn after_edit(root: &Path, packages: &[Package], file: &str) -> Vec<CheckResult> {
-    let place = Place { root, surroundings: &Surroundings::default(), is_cancelled: &|| false };
+    let place =
+        Place { root, surroundings: &Surroundings::default(), is_cancelled: &|| false, progress: &Progress::default() };
     packages
         .iter()
         .filter(|package| package.owns(file))
@@ -439,7 +443,10 @@ fn excuse_old_failure(round: &Round, package: &Package, command: &[String], mut 
     if now.result.passed || (round.place.is_cancelled)() {
         return now;
     }
-    let before = match (round.before)(package, command) {
+    let name = format!("{} on the original code", package.name(command));
+    let before = || (round.before)(package, command);
+    let passed = |before: &Result<Outcome>| before.as_ref().is_ok_and(|before| before.result.passed);
+    let before = match round.place.progress.follow(&name, before, passed) {
         Ok(before) => before,
         Err(error) => {
             let output = &now.result.output;

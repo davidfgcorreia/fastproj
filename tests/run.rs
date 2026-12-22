@@ -11,7 +11,10 @@ use std::{
 
 use fastproj::{
     design::Design,
-    run::{Options, Run, RunDir, Runs, State},
+    run::{
+        Options, Run, RunDir, Runs, State,
+        hooks::{self, Event, Input},
+    },
 };
 use tempfile::TempDir;
 
@@ -133,7 +136,7 @@ async fn a_crash_after_a_good_turn_is_not_ready() {
     run.resume("crash").unwrap();
     run.drive().await.unwrap();
     assert!(reason(&run).contains("API down"));
-    assert_eq!(run.run().unwrap().cost_usd, 0.5);
+    assert_eq!(run.run().unwrap().effort.cost_usd, 0.5);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -317,4 +320,29 @@ async fn only_affected_packages_are_checked() {
     names.retain(|name| name.starts_with("npm"));
     names.sort();
     assert_eq!(names, ["npm run test", "npm run test (shop)", "npm run test (web)"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn running_checks_are_visible_and_forgotten_afterwards() {
+    let lab = lab_with("work", "sleep 1");
+    let run = lab.create();
+    let driving = spawn(&run);
+    until(&run, |_| run.progress().iter().any(|step| step.name == "npm run test" && step.done.is_none())).await;
+    driving.await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    assert!(run.progress().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_only_fixes_its_demo_is_checked_again() {
+    let lab = lab("break");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    let is_sent_back = || hooks::handle(Event::Stop, &run, &Input::default()).unwrap().is_some();
+    assert!(is_sent_back());
+    assert!(!is_sent_back(), "nothing changed, so nothing is left to try");
+    let demo = run.run().unwrap().workspace.join(".fastproj/demo.json");
+    fs::create_dir(demo.parent().unwrap()).unwrap();
+    fs::write(demo, "{}").unwrap();
+    assert!(is_sent_back());
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type Activity, fetchActivity, fetchReview, fetchRuns, type Review, type Run, type State } from "./api";
+import { type Activity, fetchActivity, fetchReview, fetchRuns, fetchResults, type Results, type Review, type Run, type State } from "./api";
 import { poll } from "./poll";
 
 export const STATE_WORDS: Record<State["name"], string> = {
@@ -79,4 +79,18 @@ export function useActivity(run: Run) {
     [id, state],
   );
   return { items, error };
+}
+
+/** The report and the demo. Read again whenever the run reaches another state. */
+export function useResults(run: Run) {
+  const [results, setResults] = useState<Results>();
+  const isFinished = !isInProgress(run);
+  const { id } = run;
+  useEffect(() => {
+    if (!isFinished) return;
+    let isCurrent = true;
+    fetchResults(id).then((results) => { if (isCurrent) setResults(results); }, () => { /* The checks still show. */ });
+    return () => { isCurrent = false; };
+  }, [id, isFinished]);
+  return isFinished ? results : undefined;
 }

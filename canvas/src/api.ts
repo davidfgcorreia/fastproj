@@ -45,10 +45,35 @@ export type Run = {
   branch: string;
   base: string;
   session: string;
-  cost_usd: number;
-  turns: number;
+  effort: {
+    cost_usd: number; turns: number; model_seconds: number; sent_back: number; models: string[];
+    input_tokens: number; cached_tokens: number; output_tokens: number;
+  };
+  progress: Step[];
   checks: CheckResult[];
 };
+
+/** One step of the checks that run right now. `started` is in milliseconds since 1970. */
+export type Step = { name: string; started: number; done: { seconds: number; passed: boolean } | null };
+
+export type DemoStep = { why?: string } & (
+  | { do: "visit"; path: string }
+  | { do: "fill"; field: string; value: string }
+  | { do: "click"; text: string }
+  | { do: "see"; text: string }
+);
+export type Recording = {
+  steps: (DemoStep & { is_start: boolean; at: [number, number] | null; problem: string | null })[];
+  errors: string[];
+};
+export type Speed = { shown: number; range: [number, number]; requests: Record<string, number> };
+export type PageSpeed = { path: string; before: Speed | null; after: Speed };
+export type Report = {
+  pages: PageSpeed[];
+  note: string | null;
+  code: { files: number; added: number; removed: number; added_in_tests: number };
+};
+export type Results = { report: Report | null; recording: Recording | null };
 
 export type Activity =
   | { type: "said"; text: string }
@@ -69,11 +94,13 @@ function readKey(): string {
 }
 const key = readKey();
 
-async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+async function send(url: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(url, { ...init, headers: { ...init.headers, "x-fastproj-key": key } });
   if (!response.ok) throw new Error(await response.text());
-  return response.json() as Promise<T>;
+  return response;
 }
+
+const request = async <T>(url: string, init?: RequestInit) => (await send(url, init)).json() as Promise<T>;
 
 const post = <T>(url: string, body?: object) =>
   request<T>(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
@@ -84,6 +111,8 @@ export const fetchExcerpt = ({ file, line }: Location) =>
 export const fetchRuns = () => request<Run[]>("/api/runs");
 export const startRun = (design: Design, options: Run["options"]) => post<Run>("/api/runs", { design, ...options });
 export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/review`);
+export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/report`);
+export const fetchPicture = async (id: string, step: number) => (await send(`/api/runs/${id}/demo/${step}`)).blob();
 export const fetchActivity = (id: string, after: number) =>
   request<ActivityPage>(`/api/runs/${id}/activity?after=${after}`);
 export const startPreview = (id: string) => post<{ url: string }>(`/api/runs/${id}/preview`);

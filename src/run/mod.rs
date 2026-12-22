@@ -20,21 +20,28 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub use self::activity::{Activity, ActivityPage};
+pub use self::activity::{Activity, ActivityPage, Effort};
 use self::claude::Process;
 use crate::{
     analyze::analyze,
+    browser::Browser,
     checks::{self, CheckResult, Outcome, Package, Place, Round},
     config::Config,
+    demo::{self, Demo, Recording},
     design::Design,
     git::IGNORED,
     graph::Graph,
     preview::Preview,
+    progress::{Progress, Step},
+    report::{self, App, PageSpeed, Report},
     review::{self, Review},
     sandbox::Purpose,
     surroundings::Surroundings,
 };
 
+const PROGRESS: &str = "progress.json";
+const REPORT: &str = "report.json";
+const RECORDING: &str = "recording.json";
 const POLL: Duration = Duration::from_millis(300);
 const SAVE_LIMIT: Duration = Duration::from_secs(5);
 
@@ -85,9 +92,16 @@ pub struct Run {
     pub branch: String,
     pub base: String,
     pub session: String,
-    pub cost_usd: f64,
-    pub turns: u64,
+    #[serde(default)]
+    pub effort: Effort,
     pub checks: Vec<CheckResult>,
+}
+
+/// What the user sees of a finished run, next to the review.
+#[derive(Serialize)]
+pub struct Results {
+    report: Option<Report>,
+    recording: Option<Recording>,
 }
 
 /// The folder that holds one run.
@@ -170,16 +184,17 @@ impl Runs {
         Ok(Self { repo: repo.to_owned(), dir, _lock: lock })
     }
 
-    pub fn list(&self) -> Result<Vec<Run>> {
+    /// Every run, the newest first.
+    pub fn list(&self) -> Result<Vec<RunDir>> {
         let mut runs = Vec::new();
         for entry in fs::read_dir(&self.dir)? {
             let run = RunDir(entry?.path());
             if run.file("run.json").exists() {
-                runs.push(run.run()?);
+                runs.push((run.run()?.created_at, run));
             }
         }
-        runs.sort_by_key(|run| std::cmp::Reverse(run.created_at));
-        Ok(runs)
+        runs.sort_by_key(|(created_at, _)| std::cmp::Reverse(*created_at));
+        Ok(runs.into_iter().map(|(_, run)| run).collect())
     }
 
     pub fn get(&self, id: &str) -> Result<RunDir> {
@@ -196,7 +211,7 @@ impl Runs {
         let dir = RunDir(self.dir.join(&id));
         fs::create_dir(&dir.0)?;
         let branch = format!("fastproj/{id}");
-        fs::write(dir.file(IGNORED), worktree::ignored_everywhere(&self.repo))?;
+        fs::write(dir.file(IGNORED), format!("{}\n{}/\n", worktree::ignored_everywhere(&self.repo), demo::FOLDER))?;
         let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch)?;
         dir.save(&Run {
             id,
@@ -208,8 +223,7 @@ impl Runs {
             branch,
             base: worktree.base,
             session: uuid::Uuid::new_v4().to_string(),
-            cost_usd: 0.0,
-            turns: 0,
+            effort: Effort::default(),
             checks: Vec::new(),
         })?;
         Ok(dir)
@@ -282,8 +296,7 @@ impl RunDir {
                     let outcome = activity::outcome(&self.file("events.jsonl"), from)?;
                     self.update(|run| {
                         if let Some(outcome) = &outcome {
-                            run.cost_usd = outcome.cost_usd;
-                            run.turns = outcome.turns;
+                            run.effort = outcome.effort.clone();
                         }
                         // A cancelled run also ends its process, and must stay cancelled.
                         if matches!(run.state, State::Working { .. }) {
@@ -299,7 +312,15 @@ impl RunDir {
                 }
                 State::Checking => {
                     let dir = self.clone();
-                    let checks = tokio::task::spawn_blocking(move || dir.check(&run)).await??;
+                    let checks = tokio::task::spawn_blocking(move || {
+                        let checks = dir.check(&run)?;
+                        let measure = || dir.measure(&run);
+                        let report =
+                            Progress::new(dir.file(PROGRESS)).follow("measure the app", measure, Result::is_ok)?;
+                        dir.write(REPORT, &report)?;
+                        anyhow::Ok(checks)
+                    })
+                    .await??;
                     // The formatter may have changed files.
                     worktree::commit(&self.run()?)?;
                     self.update(|run| {
@@ -335,16 +356,19 @@ impl RunDir {
         let (packages, mut edited) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
         let changed = worktree::changed_files(run)?;
         let config = Config::read_at(&run.workspace, &run.base)?;
-        let surroundings = Surroundings::start(&config)?;
+        let progress = Progress::new(self.file(PROGRESS));
+        let surroundings = progress.follow("start the containers", || Surroundings::start(&config), Result::is_ok)?;
         let round = Round {
             place: Place {
                 root: &run.workspace,
                 surroundings: &surroundings,
                 is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
+                progress: &progress,
             },
             before: &|package, command| self.check_before(run, package, command),
         };
-        let checking = || match surroundings.prepare(&config, &run.workspace, Purpose::Check, None) {
+        let prepare = || surroundings.prepare(&config, &run.workspace, Purpose::Check, None);
+        let checking = || match progress.follow("prepare", prepare, Result::is_ok) {
             Ok(()) => checks::before_finish(&round, &packages, &changed),
             Err(error) => vec![CheckResult {
                 name: "the prepare commands work".to_owned(),
@@ -355,6 +379,7 @@ impl RunDir {
             }],
         };
         let mut results = worktree::without_traces(run, &self.file(IGNORED), checking)?;
+        drop(surroundings);
         let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
         results.push(CheckResult {
@@ -371,7 +396,88 @@ impl RunDir {
             is_for_agent: true,
             output: problems.join("\n"),
         });
+        // An app that does not build has nothing to show yet.
+        let is_broken = results.iter().any(|result| result.is_blocking() && result.is_for_agent);
+        if !is_broken && hooks::needs_demo(run)? {
+            let show = || self.show(run).unwrap_or_else(|error| Some(format!("{error:#}")));
+            let problem = progress.follow("play the demo", show, Option::is_none);
+            results.push(CheckResult {
+                name: "the demo works".to_owned(),
+                passed: problem.is_none(),
+                failed_before: false,
+                is_for_agent: true,
+                output: problem.unwrap_or_default(),
+            });
+        }
         Ok(results)
+    }
+
+    /// Plays the demo on a fresh copy of the app, and returns what went wrong.
+    fn show(&self, run: &Run) -> Result<Option<String>> {
+        let demo = Demo::read(&run.workspace)?;
+        let app = self.fresh_app(&run.workspace, run, "demo-app")?;
+        let recording = demo.play(&mut Browser::open()?, &app.url, &self.file("demo"))?;
+        self.write(RECORDING, &recording)?;
+        Ok(recording.problem())
+    }
+
+    /// Starts an app that nobody has used yet. `folder` holds its data.
+    fn fresh_app(&self, workspace: &Path, run: &Run, folder: &str) -> Result<Preview> {
+        let folder = self.file(folder);
+        if folder.exists() {
+            fs::remove_dir_all(&folder)?;
+        }
+        let containers = Config::read_at(workspace, &run.base)?.containers;
+        Preview::start(workspace, &folder.join("data"), &folder.join("logs"), containers)
+    }
+
+    /// Compares the app from before the run with the one the agent made.
+    fn measure(&self, run: &Run) -> Result<Report> {
+        let code = report::code_size(&run.workspace, &run.base)?;
+        let speed = self.measure_speed(run);
+        let (pages, note) = speed.unwrap_or_else(|error| (Vec::new(), Some(format!("{error:#}"))));
+        Ok(Report { pages, note, code })
+    }
+
+    fn measure_speed(&self, run: &Run) -> Result<(Vec<PageSpeed>, Option<String>)> {
+        let runs = Config::read(&run.workspace)?.is_some_and(|config| !config.services.is_empty());
+        ensure!(runs, "Add a fastproj.toml that says how to run the app, to measure its speed.");
+        let paths = report::choose_pages(&self.review()?);
+        ensure!(!paths.is_empty(), "There is no page that opens without a value in its address.");
+        let demo = Demo::read(&run.workspace).ok();
+        let new = self.fresh_app(&run.workspace, run, "new-app")?;
+        let mut new_app = App::enter(&new.url, demo.as_ref())?;
+        let old = || -> Result<(Preview, App)> {
+            let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
+            let workspace = worktree::base(run, &bases, &self.read::<Vec<Package>>("packages.json")?)?;
+            let preview = self.fresh_app(&workspace, run, "old-app")?;
+            let app = App::enter(&preview.url, demo.as_ref())?;
+            Ok((preview, app))
+        };
+        // The preview has to stay until the measuring is over.
+        let (_old, old_app, note) = match old() {
+            Ok((preview, app)) => (Some(preview), Some(app), None),
+            Err(error) => (None, None, Some(format!("The app from before could not be measured: {error:#}"))),
+        };
+        Ok((report::measure(&paths, old_app, &mut new_app)?, note))
+    }
+
+    pub fn report(&self) -> Result<Results> {
+        let read = |name| self.file(name).exists().then_some(name);
+        Ok(Results {
+            report: read(REPORT).map(|name| self.read(name)).transpose()?,
+            recording: read(RECORDING).map(|name| self.read(name)).transpose()?,
+        })
+    }
+
+    /// The picture of one step of the demo.
+    pub fn picture(&self, step: usize) -> Result<Vec<u8>> {
+        Ok(fs::read(self.file("demo").join(format!("{step}.jpg")))?)
+    }
+
+    /// The steps of the checks that run right now.
+    pub fn progress(&self) -> Vec<Step> {
+        self.read(PROGRESS).unwrap_or_default()
     }
 
     /// Runs a check on the code from before the run. The answer is kept for every run from the same commit.
@@ -389,8 +495,15 @@ impl RunDir {
         let config = Config::read_at(&workspace, &run.base)?;
         let surroundings = Surroundings::start(&config)?;
         surroundings.prepare(&config, &workspace, Purpose::Check, None)?;
-        let outcome =
-            package.run(&Place { root: &workspace, surroundings: &surroundings, is_cancelled: &|| false }, command);
+        let outcome = package.run(
+            &Place {
+                root: &workspace,
+                surroundings: &surroundings,
+                is_cancelled: &|| false,
+                progress: &Progress::default(),
+            },
+            command,
+        );
         answer.write(&file, &outcome)?;
         Ok(outcome)
     }

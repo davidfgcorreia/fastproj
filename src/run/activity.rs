@@ -1,14 +1,18 @@
 //! Reads the event stream that `claude --output-format stream-json` writes.
 
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{ErrorKind, Read, Seek, SeekFrom},
     path::Path,
 };
 
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
 use serde_json::Value;
+
+use super::hooks::SENT_BACK;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -28,8 +32,24 @@ pub struct ActivityPage {
 pub struct Outcome {
     pub succeeded: bool,
     pub message: String,
+    pub effort: Effort,
+}
+
+/// What a run took, over all its turns.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effort {
     pub cost_usd: f64,
     pub turns: u64,
+    /// How long the model worked. Waiting for checks is not part of it.
+    pub model_seconds: f64,
+    pub input_tokens: u64,
+    /// The part of the input that was cheap, because the model had just read it.
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    /// How often checks sent the agent back to work.
+    pub sent_back: usize,
+    pub models: BTreeSet<String>,
 }
 
 fn events(path: &Path, after: u64) -> Result<(Vec<Value>, u64)> {
@@ -61,9 +81,29 @@ pub fn outcome(path: &Path, from: u64) -> Result<Option<Outcome>> {
     Ok(Some(Outcome {
         succeeded: result["is_error"] == false && result["subtype"] == "success",
         message: message(result),
-        cost_usd: all.iter().filter(is_result).filter_map(|event| event["total_cost_usd"].as_f64()).sum(),
-        turns: all.iter().filter(is_result).filter_map(|event| event["num_turns"].as_u64()).sum(),
+        effort: effort(&all),
     }))
+}
+
+fn effort(events: &[Value]) -> Effort {
+    let results: Vec<_> = events.iter().filter(|event| event["type"] == "result").collect();
+    let sum = |read: &dyn Fn(&Value) -> Option<u64>| results.iter().filter_map(|event| read(event)).sum::<u64>();
+    let usage = |name: &'static str| sum(&move |event| event["usage"][name].as_u64());
+    let cached_tokens = usage("cache_read_input_tokens");
+    Effort {
+        cost_usd: results.iter().filter_map(|event| event["total_cost_usd"].as_f64()).sum(),
+        turns: sum(&|event| event["num_turns"].as_u64()),
+        model_seconds: sum(&|event| event["duration_api_ms"].as_u64()) as f64 / 1000.0,
+        input_tokens: usage("input_tokens") + usage("cache_creation_input_tokens") + cached_tokens,
+        cached_tokens,
+        output_tokens: usage("output_tokens"),
+        sent_back: events.iter().filter(|event| event.to_string().contains(SENT_BACK)).count(),
+        models: results
+            .iter()
+            .filter_map(|event| event["modelUsage"].as_object())
+            .flat_map(|used| used.keys().cloned())
+            .collect(),
+    }
 }
 
 fn message(result: &Value) -> String {

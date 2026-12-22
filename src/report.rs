@@ -1,0 +1,185 @@
+//! The numbers of a run: how fast the app is before and after, and what the change consists of.
+
+use std::{collections::BTreeMap, path::Path, thread, time::Duration};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    browser::Browser,
+    checks::is_test,
+    demo::{Demo, perform},
+    git::git,
+    graph::NodeKind,
+    review::{Change, Review},
+};
+
+/// Loads per page and version. The first one only fills caches and is not counted.
+const LOADS: usize = 6;
+/// A page has settled when it made no request for this long.
+const QUIET_MS: u32 = 300;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Report {
+    pub pages: Vec<PageSpeed>,
+    /// Why there are no numbers from before, or none at all.
+    pub note: Option<String>,
+    pub code: CodeSize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageSpeed {
+    pub path: String,
+    /// Absent for a page that is new.
+    pub before: Option<Speed>,
+    pub after: Speed,
+}
+
+/// Medians of several loads, in milliseconds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Speed {
+    /// Until the largest part of the page was visible.
+    pub shown: f64,
+    /// The fastest and the slowest of those loads.
+    pub range: (f64, f64),
+    /// By method and path.
+    pub requests: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CodeSize {
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+    /// How many of the added lines are in tests.
+    pub added_in_tests: usize,
+}
+
+pub fn code_size(workspace: &Path, base: &str) -> Result<CodeSize> {
+    let list =
+        git(workspace, &["diff", "--numstat", "-z", "--relative", "--no-renames", "--ignore-submodules=all", base])?;
+    let mut size = CodeSize::default();
+    for line in list.split('\0').filter(|line| !line.is_empty()) {
+        let mut parts = line.splitn(3, '\t');
+        // Files that are not text have a dash instead of a number.
+        let mut count = || parts.next().and_then(|count| count.parse::<usize>().ok()).unwrap_or(0);
+        let (added, removed) = (count(), count());
+        size.files += 1;
+        size.added += added;
+        size.removed += removed;
+        if parts.next().is_some_and(is_test) {
+            size.added_in_tests += added;
+        }
+    }
+    Ok(size)
+}
+
+/// One version of the app, with the demo's start already played, so that its pages can be opened.
+pub struct App {
+    browser: Browser,
+    url: String,
+}
+
+impl App {
+    pub fn enter(url: &str, demo: Option<&Demo>) -> Result<Self> {
+        let mut browser = Browser::open()?;
+        for step in demo.iter().flat_map(|demo| &demo.start) {
+            perform(&mut browser, url, &step.action)?;
+        }
+        thread::sleep(Duration::from_millis(QUIET_MS.into()));
+        Ok(Self { browser, url: url.to_owned() })
+    }
+
+    fn load(&mut self, path: &str) -> Result<Load> {
+        self.browser.visit(&format!("{}{path}", self.url))?;
+        let load = self.browser.run(MEASURE, &[json!(QUIET_MS)])?;
+        let requests = load["requests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|request| Some((request["path"].as_str()?.to_owned(), request["ms"].as_f64()?)));
+        Ok(Load { shown: load["shown"].as_f64().unwrap_or_default(), requests: requests.collect() })
+    }
+}
+
+struct Load {
+    shown: f64,
+    requests: Vec<(String, f64)>,
+}
+
+/// Loads each page several times. The two versions take turns, so that a busy moment of the computer hits both.
+pub fn measure(paths: &[(String, bool)], mut before: Option<App>, after: &mut App) -> Result<Vec<PageSpeed>> {
+    let mut pages = Vec::new();
+    for (path, is_new) in paths {
+        let mut old = before.as_mut().filter(|_| !is_new);
+        let (mut old_loads, mut new_loads) = (Vec::new(), Vec::new());
+        for _ in 0..LOADS {
+            if let Some(app) = &mut old {
+                old_loads.push(app.load(path)?);
+            }
+            new_loads.push(after.load(path)?);
+        }
+        pages.push(PageSpeed {
+            path: path.clone(),
+            before: old.map(|_| summary(&old_loads[1..])),
+            after: summary(&new_loads[1..]),
+        });
+    }
+    Ok(pages)
+}
+
+fn summary(loads: &[Load]) -> Speed {
+    let mut requests = BTreeMap::<String, Vec<f64>>::new();
+    for (path, ms) in loads.iter().flat_map(|load| &load.requests) {
+        requests.entry(path.clone()).or_default().push(*ms);
+    }
+    let shown: Vec<_> = loads.iter().map(|load| load.shown).collect();
+    let fastest = shown.iter().copied().fold(f64::INFINITY, f64::min);
+    let slowest = shown.iter().copied().fold(0.0, f64::max);
+    Speed {
+        shown: median(shown),
+        range: (fastest, slowest),
+        requests: requests.into_iter().map(|(path, times)| (path, median(times))).collect(),
+    }
+}
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied().unwrap_or_default()
+}
+
+/// Waits until the page is quiet, but not forever, and then reads what the browser measured.
+const MEASURE: &str = r#"async (quiet) => {
+  let shown = 0;
+  new PerformanceObserver((list) => { for (const entry of list.getEntries()) shown = entry.startTime; })
+    .observe({ type: "largest-contentful-paint", buffered: true });
+  const requests = () => performance.getEntriesByType("resource").filter((entry) => ["fetch", "xmlhttprequest"].includes(entry.initiatorType));
+  const start = performance.now();
+  for (let last = start, count = requests().length; performance.now() - last < quiet && performance.now() - start < 5000;) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (requests().length !== count) { count = requests().length; last = performance.now(); }
+  }
+  return { shown, requests: requests().map((entry) => ({ path: new URL(entry.name).pathname, ms: entry.duration })) };
+}"#;
+
+/// The pages worth measuring: new and changed ones first, and none that need a value in their address.
+pub fn choose_pages(review: &Review) -> Vec<(String, bool)> {
+    const MOST: usize = 4;
+    let mut pages: Vec<_> = review
+        .nodes
+        .iter()
+        .filter(|node| node.item.kind == NodeKind::Page && !node.item.label.contains([':', '{', '$', '*', '[']))
+        .filter_map(|node| {
+            let rank = match node.change {
+                Change::Added => 0,
+                Change::Changed => 1,
+                Change::Same => 2,
+                Change::Removed => return None,
+            };
+            Some((rank, node.item.label.clone()))
+        })
+        .collect();
+    pages.sort();
+    pages.into_iter().take(MOST).map(|(rank, path)| (path, rank == 0)).collect()
+}
