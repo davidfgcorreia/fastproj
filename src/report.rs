@@ -31,13 +31,26 @@ pub struct Report {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageSpeed {
     pub path: String,
-    /// Absent for a page that is new.
-    pub before: Option<Speed>,
-    pub after: Speed,
+    pub before: Loaded,
+    pub after: Loaded,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "kebab-case")]
+pub enum Loaded {
+    Shown(Speed),
+    /// It did not show what it should, so its time means nothing.
+    Failed {
+        problem: String,
+    },
+    /// The page did not exist yet.
+    Absent,
+    /// The app could not be started or entered.
+    Unknown,
 }
 
 /// Medians of several loads, in milliseconds.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Speed {
     /// Until the largest part of the page was visible.
     pub shown: f64,
@@ -91,15 +104,28 @@ impl App {
         Ok(Self { browser, url: url.to_owned() })
     }
 
-    fn load(&mut self, path: &str) -> Result<Load> {
+    /// Loads a page once. The inner error says that the page did not show what it should.
+    fn load(&mut self, path: &str) -> Result<Result<Load, String>> {
+        self.browser.take_errors();
         self.browser.visit(&format!("{}{path}", self.url))?;
         let load = self.browser.run(MEASURE, &[json!(QUIET_MS)])?;
-        let requests = load["requests"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|request| Some((request["path"].as_str()?.to_owned(), request["ms"].as_f64()?)));
-        Ok(Load { shown: load["shown"].as_f64().unwrap_or_default(), requests: requests.collect() })
+        let at = load["path"].as_str().unwrap_or_default();
+        let status = load["status"].as_u64().unwrap_or_default();
+        if at.trim_end_matches('/') != path.trim_end_matches('/') {
+            return Ok(Err(format!("It leads to {at} instead.")));
+        }
+        if status >= 400 {
+            return Ok(Err(format!("The server answered with error {status}.")));
+        }
+        let shown = load["shown"].as_f64().unwrap_or_default();
+        if shown == 0.0 {
+            let error = self.browser.take_errors().into_iter().next().unwrap_or_default();
+            return Ok(Err(format!("It stayed empty. {error}").trim().to_owned()));
+        }
+        let requests = load["requests"].as_array().into_iter().flatten();
+        let requests =
+            requests.filter_map(|request| Some((request["path"].as_str()?.to_owned(), request["ms"].as_f64()?)));
+        Ok(Ok(Load { shown, requests: requests.collect() }))
     }
 }
 
@@ -119,14 +145,28 @@ pub fn measure(paths: &[(String, bool)], mut before: Option<App>, after: &mut Ap
                 old_loads.push(app.load(path)?);
             }
             new_loads.push(after.load(path)?);
+            // One failure decides it, so more loads would only take time.
+            if old_loads.last().is_some_and(Result::is_err) || new_loads.last().is_some_and(Result::is_err) {
+                break;
+            }
         }
-        pages.push(PageSpeed {
-            path: path.clone(),
-            before: old.map(|_| summary(&old_loads[1..])),
-            after: summary(&new_loads[1..]),
-        });
+        let before = match old {
+            Some(_) => loaded(old_loads),
+            None if *is_new => Loaded::Absent,
+            None => Loaded::Unknown,
+        };
+        pages.push(PageSpeed { path: path.clone(), before, after: loaded(new_loads) });
     }
     Ok(pages)
+}
+
+/// One failed load is enough to distrust the page.
+fn loaded(loads: Vec<Result<Load, String>>) -> Loaded {
+    match loads.into_iter().collect::<Result<Vec<_>, _>>() {
+        // The other version failed at once, so there is only the load that fills caches.
+        Ok(loads) => Loaded::Shown(summary(if loads.len() > 1 { &loads[1..] } else { &loads })),
+        Err(problem) => Loaded::Failed { problem },
+    }
 }
 
 fn summary(loads: &[Load]) -> Speed {
@@ -160,7 +200,10 @@ const MEASURE: &str = r#"async (quiet) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     if (requests().length !== count) { count = requests().length; last = performance.now(); }
   }
-  return { shown, requests: requests().map((entry) => ({ path: new URL(entry.name).pathname, ms: entry.duration })) };
+  // A busy browser reports late what it drew. A page that stays empty never does.
+  while (shown === 0 && performance.now() - start < 3000) await new Promise((resolve) => setTimeout(resolve, 50));
+  const status = performance.getEntriesByType("navigation")[0]?.responseStatus;
+  return { shown, status, path: location.pathname, requests: requests().map((entry) => ({ path: new URL(entry.name).pathname, ms: entry.duration })) };
 }"#;
 
 /// The pages worth measuring: new and changed ones first, and none that need a value in their address.

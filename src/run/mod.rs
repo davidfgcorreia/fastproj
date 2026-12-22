@@ -11,6 +11,8 @@ mod worktree;
 use std::{
     collections::BTreeSet,
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     thread,
@@ -39,6 +41,8 @@ use crate::{
     surroundings::Surroundings,
 };
 
+/// The files the agent wrote itself, one per line.
+const WRITTEN: &str = "written.txt";
 const PROGRESS: &str = "progress.json";
 const REPORT: &str = "report.json";
 const RECORDING: &str = "recording.json";
@@ -294,10 +298,9 @@ impl RunDir {
                     // Also when the agent was cut short, so that the review shows everything it did.
                     worktree::commit(&run)?;
                     let outcome = activity::outcome(&self.file("events.jsonl"), from)?;
+                    let effort = activity::effort(&self.file("events.jsonl"))?;
                     self.update(|run| {
-                        if let Some(outcome) = &outcome {
-                            run.effort = outcome.effort.clone();
-                        }
+                        run.effort = effort;
                         // A cancelled run also ends its process, and must stay cancelled.
                         if matches!(run.state, State::Working { .. }) {
                             run.state = match &outcome {
@@ -317,6 +320,8 @@ impl RunDir {
                             Some(checks) => checks,
                             None => dir.check(&run)?,
                         };
+                        // The formatter may have changed files, and the numbers count what is saved.
+                        worktree::commit(&run)?;
                         let measure = || dir.measure(&run);
                         let report =
                             Progress::new(dir.file(PROGRESS)).follow("measure the app", measure, Result::is_ok)?;
@@ -324,8 +329,6 @@ impl RunDir {
                         anyhow::Ok(checks)
                     })
                     .await??;
-                    // The formatter may have changed files.
-                    worktree::commit(&self.run()?)?;
                     self.update(|run| {
                         run.checks = checks.clone();
                         if run.state != State::Checking {
@@ -383,22 +386,29 @@ impl RunDir {
         };
         let mut results = worktree::without_traces(run, &self.file(IGNORED), checking)?;
         drop(surroundings);
+        let mut result = |name: &str, is_for_agent, output: String| {
+            results.push(CheckResult {
+                name: name.to_owned(),
+                passed: output.is_empty(),
+                failed_before: false,
+                is_for_agent,
+                output,
+            })
+        };
+        let nothing = if changed.is_empty() { "No file was changed, so the feature is not built." } else { "" };
+        result("something was built", true, nothing.to_owned());
+        let left_out = worktree::left_out(run, &self.file(WRITTEN));
+        if !left_out.is_empty() {
+            let files = left_out.join("\n");
+            let text = format!(
+                "Git ignores these files, so they would be missing from the branch. Put them elsewhere:\n{files}"
+            );
+            result("everything is on the branch", true, text);
+        }
         let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
-        results.push(CheckResult {
-            name: "nothing weakened the checks".to_owned(),
-            passed: edited.is_empty(),
-            failed_before: false,
-            is_for_agent: false,
-            output: edited.join("\n"),
-        });
-        results.push(CheckResult {
-            name: "code matches the design".to_owned(),
-            passed: problems.is_empty(),
-            failed_before: false,
-            is_for_agent: true,
-            output: problems.join("\n"),
-        });
+        result("nothing weakened the checks", false, edited.join("\n"));
+        result("code matches the design", true, problems.join("\n"));
         // An app that does not build has nothing to show yet.
         let is_broken = results.iter().any(|result| result.is_blocking() && result.is_for_agent);
         if !is_broken && hooks::needs_demo(run)? {
@@ -417,6 +427,8 @@ impl RunDir {
 
     /// Plays the demo on a fresh copy of the app, and returns what went wrong.
     fn show(&self, run: &Run) -> Result<Option<String>> {
+        // What an earlier round recorded says nothing about the work as it is now.
+        let _ = fs::remove_file(self.file(RECORDING));
         let demo = Demo::read(&run.workspace)?;
         let app = self.fresh_app(&run.workspace, run, "demo-app")?;
         let recording = demo.play(&mut Browser::open()?, &app.url, &self.file("demo"))?;
@@ -465,6 +477,16 @@ impl RunDir {
         Ok((report::measure(&paths, old_app, &mut new_app)?, note))
     }
 
+    fn forget_results(&self) -> Result<()> {
+        for name in [REPORT, RECORDING, PROGRESS] {
+            match fs::remove_file(self.file(name)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn report(&self) -> Result<Results> {
         let read = |name| self.file(name).exists().then_some(name);
         Ok(Results {
@@ -489,7 +511,10 @@ impl RunDir {
         let name: String =
             package.name(command).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let answer = RunDir(bases.join(&run.base));
-        let file = format!("{name}.json");
+        // Different names can become the same after replacing characters.
+        let mut hash = DefaultHasher::new();
+        package.name(command).hash(&mut hash);
+        let file = format!("{name}-{:x}.json", hash.finish());
         if let Ok(known) = answer.read(&file) {
             return Ok(known);
         }
@@ -537,6 +562,8 @@ impl RunDir {
             ensure!(is_waiting(&run.state), "this run is still in progress");
             ensure!(self.file("packages.json").exists(), "this run has not started yet");
             hooks::forget_checked(self)?;
+            self.forget_results()?;
+            run.checks.clear();
             run.state = State::Checking;
             self.save(run)
         })
@@ -565,6 +592,9 @@ impl RunDir {
             }
             hooks::forget_attempts(self)?;
             hooks::forget_checked(self)?;
+            // They are about the code from before this turn.
+            self.forget_results()?;
+            run.checks.clear();
             let from = fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len());
             // Saved before the agent exists, so a server that stops here looks for it when it returns.
             run.state = State::Working { process: None, from };

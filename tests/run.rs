@@ -10,6 +10,7 @@ use std::{
 };
 
 use fastproj::{
+    checks::CheckResult,
     design::Design,
     run::{
         Options, Run, RunDir, Runs, State,
@@ -364,4 +365,138 @@ async fn work_is_only_checked_again_if_it_changed_since_the_finish_hook() {
         run.drive().await.unwrap();
         assert_eq!(run.run().unwrap().state == State::Ready, expected);
     }
+}
+
+fn check<'a>(run: &'a Run, name: &str) -> &'a CheckResult {
+    run.checks.iter().find(|check| check.name == name).unwrap_or_else(|| panic!("no check {name}"))
+}
+
+/// Runs one agent and returns how it ended.
+async fn ended(lab: &Lab) -> (RunDir, Run) {
+    let run = lab.create();
+    run.drive().await.unwrap();
+    let state = run.run().unwrap();
+    (run, state)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_same_failure_counts_as_old() {
+    let fails = |lines: &str| format!("{lines}; exit 1");
+    let new_test = "echo 'FAILED cart.py::case_1'; test -f ok.txt || echo 'FAILED cart.py::case_2'";
+    let more = "test -f ok.txt && echo '1 failed, 3 passed' || echo '5 failed, 3 passed'";
+    let twice = "echo 'app.ts:3:1 - error: no x'; test -f ok.txt || echo 'app.ts:9:1 - error: no x'";
+    for script in [new_test, more, twice] {
+        let (_, run) = ended(&lab_with("break", &fails(script))).await;
+        assert!(!check(&run, "npm run test").failed_before, "{script}");
+    }
+    let address = "echo \"<Cart at 0x$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')> is None\"";
+    let grown = "test -f made.txt && echo '1 failed, 4 passed in 0.31s' || echo '1 failed, 3 passed in 0.2s'";
+    let moved = "test -f made.txt && echo 'app.ts:9:1 - error: no x' || echo 'app.ts:3:1 - error: no x'";
+    for script in [address, grown, moved] {
+        let (_, run) = ended(&lab_with("work", &fails(script))).await;
+        assert!(check(&run, "npm run test").failed_before, "{script}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn packages_with_similar_names_do_not_share_answers() {
+    let lab = lab_with("sh:echo 1 > web/ui/a.txt; rm web-ui/ok.txt", "true");
+    for (dir, script) in [("web/ui", "echo FAILED; exit 1"), ("web-ui", "test -f ok.txt || { echo FAILED; exit 1; }")] {
+        let dir = lab.repo.join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ok.txt"), "").unwrap();
+        fs::write(dir.join("t.sh"), script).unwrap();
+        fs::write(dir.join("package.json"), r#"{"scripts":{"test":"sh t.sh"}}"#).unwrap();
+    }
+    sh(&lab.repo, "git add -A; git commit -qm m");
+    let (_, run) = ended(&lab).await;
+    assert!(check(&run, "npm run test (web/ui)").failed_before);
+    assert!(!check(&run, "npm run test (web-ui)").failed_before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_outside_every_package_is_checked_by_all() {
+    let lab = lab_with("sh:echo broken > shared/schema.txt", "true");
+    sh(
+        &lab.repo,
+        "mkdir shared web; echo good > shared/schema.txt; git mv package.json package-lock.json test.sh web/
+         echo 'grep good ../shared/schema.txt' > web/test.sh; git add -A; git commit -qm m",
+    );
+    let (_, run) = ended(&lab).await;
+    assert!(check(&run, "npm run test (web)").is_blocking());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn doing_nothing_is_not_ready() {
+    let (_, run) = ended(&lab_with("sh:true", "true")).await;
+    assert!(check(&run, "something was built").is_blocking());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_package_the_agent_added_is_the_agents_to_fix() {
+    let act = r#"sh:mkdir new; echo '{"scripts":{"test":"exit 1"}}' > new/package.json"#;
+    let (_, run) = ended(&lab_with(act, "true")).await;
+    let check = check(&run, "npm run test (new)");
+    assert!(check.is_blocking() && check.is_for_agent);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_settings_in_any_file_need_a_person() {
+    for act in [
+        r#"sh:echo '{"scripts":{"test":"sh test.sh"},"jest":{"testPathIgnorePatterns":["x"]}}' > package.json"#,
+        r#"sh:echo '{"linter":{"enabled":false}}' > biome.json"#,
+        "sh:echo > fastproj.toml",
+    ] {
+        let (_, run) = ended(&lab_with(act, "true")).await;
+        assert!(check(&run, "nothing weakened the checks").is_blocking(), "{act}");
+    }
+    let harmless = r#"sh:echo '{"scripts":{"test":"sh test.sh"},"dependencies":{}}' > package.json"#;
+    let (_, run) = ended(&lab_with(harmless, "true")).await;
+    assert_eq!(run.state, State::Ready);
+}
+
+fn wrote(run: &RunDir, file: &str) {
+    let path = run.run().unwrap().workspace.join(file);
+    let input = serde_json::json!({ "tool_name": "Write", "tool_input": { "file_path": path } });
+    hooks::handle(Event::AfterEdit, run, &serde_json::from_value(input).unwrap()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_the_agent_wrote_reach_the_branch_or_hold_the_run_back() {
+    let lab = lab_with(
+        "sh:echo a > made.txt; mkdir lib; echo x > lib/new.txt",
+        "test -f config.txt || echo default > config.txt",
+    );
+    sh(&lab.repo, "echo lib/ > .gitignore; git add -A; git commit -qm ignore");
+    let run = lab.create();
+    let driving = spawn(&run);
+    until(&run, |run| run.workspace.join("lib/new.txt").exists()).await;
+    wrote(&run, "lib/new.txt");
+    driving.await.unwrap();
+    assert!(check(&run.run().unwrap(), "everything is on the branch").output.contains("lib/new.txt"));
+
+    // A check made this file in the first turn. Now the agent writes it on purpose.
+    let config = run.run().unwrap().workspace.join("config.txt");
+    assert!(config.exists());
+    fs::write(config, "mine").unwrap();
+    wrote(&run, "config.txt");
+    run.check_again().unwrap();
+    run.drive().await.unwrap();
+    let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
+    assert_eq!(files, ["config.txt", "made.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn results_are_about_the_code_as_it_is_now() {
+    let lab = lab("work");
+    let (run, _) = ended(&lab).await;
+    fs::write(run.run().unwrap().workspace.join("by_hand.txt"), "1\n2\n3\n").unwrap();
+    run.check_again().unwrap();
+    run.drive().await.unwrap();
+    let report = serde_json::to_value(run.report().unwrap()).unwrap();
+    assert_eq!((&report["report"]["code"]["files"], &report["report"]["code"]["added"]), (&2.into(), &4.into()));
+    run.resume("crash").unwrap();
+    run.drive().await.unwrap();
+    assert!(run.run().unwrap().checks.is_empty());
+    assert!(serde_json::to_value(run.report().unwrap()).unwrap()["report"].is_null());
 }

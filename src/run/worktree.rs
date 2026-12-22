@@ -7,10 +7,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use serde_json::Value;
 
 use super::Run;
 use crate::{
-    checks::{Package, is_check_setting, is_test, manifest_settings, set_up},
+    checks::{Package, is_check_setting, is_test, manifest_settings, package_settings, set_up},
     demo,
     git::{git, refuse_nested_repositories, worktree_of},
 };
@@ -51,16 +52,41 @@ pub fn without_traces<T>(run: &Run, ignored: &Path, work: impl FnOnce() -> T) ->
         git(&run.workspace, &[&["checkout", "--quiet", &run.base, "--"], edited.as_slice()].concat())?;
     }
     if !made.is_empty() {
-        let prefix = git(&run.workspace, &["rev-parse", "--show-prefix"])?;
         let mut list = OpenOptions::new().append(true).create(true).open(ignored)?;
         for file in made {
-            // Characters with a meaning in the list are taken as they are.
-            let plain: String =
-                file.chars().flat_map(|c| ["\\*?[ ".contains(c).then_some('\\'), Some(c)]).flatten().collect();
-            writeln!(list, "\n/{prefix}{plain}")?;
+            writeln!(list, "\n{}", ignore_entry(run, file)?)?;
         }
     }
     Ok(result)
+}
+
+/// Remembers a file the agent wrote, and takes it off the list of things that checks made.
+pub fn agent_wrote(run: &Run, file: &str, written: &Path, ignored: &Path) -> Result<()> {
+    writeln!(OpenOptions::new().append(true).create(true).open(written)?, "{file}")?;
+    let list = fs::read_to_string(ignored).unwrap_or_default();
+    let entry = ignore_entry(run, file)?;
+    if list.lines().any(|line| line == entry) {
+        fs::write(ignored, list.lines().filter(|line| *line != entry).collect::<Vec<_>>().join("\n") + "\n")?;
+    }
+    Ok(())
+}
+
+/// Files the agent wrote that git leaves out, so they would be missing from the branch.
+pub fn left_out(run: &Run, written: &Path) -> Vec<String> {
+    let files: BTreeSet<String> = fs::read_to_string(written).unwrap_or_default().lines().map(str::to_owned).collect();
+    let is_left_out = |file: &String| {
+        *file != demo::FILE
+            && run.workspace.join(file).exists()
+            && git(&run.workspace, &["check-ignore", "--quiet", "--", file]).is_ok()
+    };
+    files.into_iter().filter(is_left_out).collect()
+}
+
+/// Characters with a meaning in a list of ignored files are taken as they are.
+fn ignore_entry(run: &Run, file: &str) -> Result<String> {
+    let prefix = git(&run.workspace, &["rev-parse", "--show-prefix"])?;
+    let plain: String = file.chars().flat_map(|c| ["\\*?[ ".contains(c).then_some('\\'), Some(c)]).flatten().collect();
+    Ok(format!("/{prefix}{plain}"))
 }
 
 /// The repo as it was before the run, with its dependencies installed. All runs from one commit share it.
@@ -125,15 +151,19 @@ pub fn check_setting_changes(run: &Run, changed: &[String]) -> Vec<String> {
     for file in changed {
         let now = fs::read_to_string(run.workspace.join(file)).ok();
         let before = git(&run.workspace, &["show", &format!("{}:./{file}", run.base)]).ok();
-        let settings = |text: &Option<String>| text.as_deref().and_then(manifest_settings);
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let settings = |text: &Option<String>| -> Option<Value> {
+            match name {
+                "package.json" => package_settings(text.as_deref()?),
+                "pyproject.toml" | "Cargo.toml" => serde_json::to_value(manifest_settings(text.as_deref()?)?).ok(),
+                _ => None,
+            }
+        };
         if is_check_setting(file) {
             notes.push(format!("{file} was changed."));
         } else if is_test(file) && before.is_some() && now.is_none() {
             notes.push(format!("{file} was deleted."));
-        } else if (file.ends_with("pyproject.toml") || file.ends_with("Cargo.toml"))
-            && before.is_some()
-            && settings(&now) != settings(&before)
-        {
+        } else if before.is_some() && settings(&now) != settings(&before) {
             notes.push(format!("The tool settings in {file} were changed."));
         }
     }

@@ -46,6 +46,8 @@ export type Run = {
   base: string;
   session: string;
   effort: {
+    /** The last turn was cut short, so its cost and time are not known. */
+    is_partial: boolean;
     cost_usd: number; turns: number; model_seconds: number; sent_back: number; models: string[];
     input_tokens: number; cached_tokens: number; output_tokens: number;
   };
@@ -67,7 +69,12 @@ export type Recording = {
   errors: string[];
 };
 export type Speed = { shown: number; range: [number, number]; requests: Record<string, number> };
-export type PageSpeed = { path: string; before: Speed | null; after: Speed };
+export type Loaded =
+  | ({ result: "shown" } & Speed)
+  | { result: "failed"; problem: string }
+  | { result: "absent" }
+  | { result: "unknown" };
+export type PageSpeed = { path: string; before: Loaded; after: Loaded };
 export type Report = {
   pages: PageSpeed[];
   note: string | null;

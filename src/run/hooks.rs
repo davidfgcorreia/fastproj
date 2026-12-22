@@ -13,7 +13,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Run, RunDir, worktree};
+use super::{IGNORED, Run, RunDir, WRITTEN, worktree};
 use crate::{
     checks::{self, CheckResult},
     config::Config,
@@ -114,6 +114,7 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
         Event::AfterEdit => {
             let edited = input.tool_input["file_path"].as_str().unwrap_or_default();
             let Ok(file) = Path::new(edited).strip_prefix(&workspace) else { return Ok(None) };
+            worktree::agent_wrote(&run, &file.to_string_lossy(), &dir.file(WRITTEN), &dir.file(IGNORED))?;
             let results = checks::after_edit(&workspace, &checks::detect(&workspace)?, &file.to_string_lossy());
             Ok(failures(&results).map(|text| {
                 let note = "These may be expected until the rest of your change is in place.";
@@ -152,10 +153,10 @@ fn brief(run: &Run) -> Result<String> {
     Ok(text)
 }
 
-/// A feature that people can see is shown, if the repo says how to run the app.
+/// A feature that people can see is shown, if the repo said how to run the app before the agent could change that.
 pub fn needs_demo(run: &Run) -> Result<bool> {
     let is_visible = run.design.blocks.iter().any(|block| matches!(block.kind, NodeKind::Page | NodeKind::Component));
-    let runs = Config::read(&run.workspace)?.is_some_and(|config| config.services.iter().any(|service| service.pages));
+    let runs = Config::read_at(&run.workspace, &run.base)?.services.iter().any(|service| service.pages);
     Ok(runs && (is_visible || run.workspace.join(demo::FILE).exists()))
 }
 

@@ -6,7 +6,11 @@ use std::{
     thread,
 };
 
-use fastproj::{browser::Browser, demo::Demo};
+use fastproj::{
+    browser::Browser,
+    demo::Demo,
+    report::{App, Loaded, measure},
+};
 
 const PAGE: &str = r#"<!doctype html><title>Shop</title>
 <label>Name <input id="name"></label>
@@ -15,7 +19,7 @@ const PAGE: &str = r#"<!doctype html><title>Shop</title>
 <p id="out"></p>"#;
 
 /// Serves the same page at every path.
-fn serve() -> String {
+fn serve(status: &'static str, page: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     thread::spawn(move || {
@@ -23,8 +27,8 @@ fn serve() -> String {
             let mut stream = stream.unwrap();
             thread::spawn(move || {
                 let _ = stream.read(&mut [0; 4096]);
-                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\ncontent-length:";
-                let _ = write!(stream, "{head} {}\r\n\r\n{PAGE}", PAGE.len());
+                let head = "content-type: text/html\r\nconnection: close\r\ncontent-length:";
+                let _ = write!(stream, "HTTP/1.1 {status}\r\n{head} {}\r\n\r\n{page}", page.len());
             });
         }
     });
@@ -48,7 +52,7 @@ fn demo(size: &str, expected: &str) -> Demo {
 fn a_demo_uses_the_page_like_a_person_and_keeps_pictures() {
     let pictures = tempfile::tempdir().unwrap();
     let mut browser = Browser::open().unwrap();
-    let recording = demo("Large", "Grace wants l").play(&mut browser, &serve(), pictures.path()).unwrap();
+    let recording = demo("Large", "Grace wants l").play(&mut browser, &serve("200 OK", PAGE), pictures.path()).unwrap();
     assert_eq!(recording.problem(), None);
     assert_eq!((recording.steps.len(), recording.errors.len()), (6, 0));
     assert!(recording.steps[4].at.is_some());
@@ -59,9 +63,119 @@ fn a_demo_uses_the_page_like_a_person_and_keeps_pictures() {
 fn a_demo_that_fails_says_what_the_page_shows() {
     let pictures = tempfile::tempdir().unwrap();
     let mut browser = Browser::open().unwrap();
-    let recording = demo("Small", "Thank you").play(&mut browser, &serve(), pictures.path()).unwrap();
+    let recording = demo("Small", "Thank you").play(&mut browser, &serve("200 OK", PAGE), pictures.path()).unwrap();
     let problem = recording.problem().unwrap();
     for part in ["Step 6 failed", "Thank you", "Order now", "Grace wants s", "out of stock"] {
         assert!(problem.contains(part), "{part} is missing from: {problem}");
     }
+}
+
+/// Plays one page and says whether the demo passed.
+fn passes(page: &'static str, steps: &str) -> bool {
+    let steps = format!(r#"{{ "start": [{{ "do": "visit", "path": "/" }}], "steps": [{steps}] }}"#);
+    let demo: Demo = serde_json::from_str(&steps).unwrap();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut browser = Browser::open().unwrap();
+    let url = serve("200 OK", page);
+    demo.play(&mut browser, &url, pictures.path()).unwrap().problem().is_none()
+}
+
+fn wrong(cases: &[(&'static str, &str)], expected: bool) -> Vec<String> {
+    thread::scope(|scope| {
+        let playing: Vec<_> = cases.iter().map(|(page, steps)| (page, scope.spawn(|| passes(page, steps)))).collect();
+        let results = playing.into_iter().map(|(page, passed)| (page, passed.join().unwrap()));
+        results.filter(|(_, passed)| *passed != expected).map(|(page, _)| (*page).to_owned()).collect()
+    })
+}
+
+#[test]
+fn a_demo_only_passes_on_what_a_person_can_see_and_do() {
+    let see = r#"{ "do": "see", "text": "Saved" }"#;
+    let pay = r#"{ "do": "click", "text": "Pay" }"#;
+    let name = r#"{ "do": "fill", "field": "Name", "value": "Ada" }"#;
+    let cases = [
+        ("<p style='opacity:0'>Saved</p>", see),
+        ("<div style='opacity:0'><p>Saved</p></div>", see),
+        ("<p style='position:absolute;left:-9999px'>Saved</p>", see),
+        ("<div style='height:0;overflow:hidden'><p>Saved</p></div>", see),
+        ("<p>Saved</p><div style='position:fixed;inset:0;background:white'>Error</div>", see),
+        ("<div>x<p style='visibility:hidden'>Saved</p></div>", see),
+        ("<select><option>Small<option>Saved</select>", see),
+        ("<div>a <select><option>Small<option>Saved</select></div>", see),
+        ("<p>x</p>", r#"{ "do": "see", "text": " " }"#),
+        ("<input name=q>", r#"{ "do": "fill", "field": "q", "value": "Saved" }, { "do": "see", "text": "Saved" }"#),
+        ("<button>Pay</button><div style='position:fixed;inset:0;background:#fff8'></div>", pay),
+        ("<button style='opacity:0'>Pay</button>", pay),
+        ("<button style='pointer-events:none'>Pay</button>", pay),
+        ("<fieldset disabled><button>Pay</button></fieldset>", pay),
+        ("<div role=status>Pay now closed</div>", pay),
+        ("<button>Repay all debts</button>", pay),
+        ("<label>Name <input disabled></label>", name),
+        ("<label>Name <input readonly value=Bob></label>", name),
+        ("<label>Name <select><option>S<option>M</select></label>", name),
+        ("<label>Name <input></label><div style='position:fixed;inset:0;background:#fff8'></div>", name),
+    ];
+    assert_eq!(wrong(&cases, false), [""; 0], "these passed");
+}
+
+#[test]
+fn a_demo_finds_what_is_there() {
+    let see = r#"{ "do": "see", "text": "Saved" }"#;
+    let cases = [
+        ("Saved", see),
+        ("<p><b>All</b> sa<i>ved</i></p>", see),
+        ("<p style='pointer-events:none'>Saved</p>", see),
+        ("<p>Saved</p><div style='position:fixed;inset:0;background:#0003'></div>", see),
+        ("<div style='height:3000px'></div><p>Saved</p>", see),
+        ("<input value=Saved>", see),
+        ("<select><option>Small<option selected>Saved</select>", see),
+        (
+            "<x-a></x-a><script>document.querySelector('x-a').attachShadow({mode:'open'}).innerHTML='<p>Saved</p>'</script>",
+            see,
+        ),
+        (
+            "<a target=_blank href='/two'>Docs</a><script>if(location.pathname=='/two')document.body.innerHTML='<p>Saved</p>'</script>",
+            r#"{ "do": "click", "text": "Docs" }, { "do": "see", "text": "Saved" }"#,
+        ),
+        // The right button comes later, next to a wrong one that contains the word.
+        (
+            "<button onclick='document.body.innerHTML=`Wrong`'>Save nothing</button><script>setTimeout(()=>{let b=document.createElement('button');b.textContent='Save';b.onclick=()=>document.body.append('Saved');document.body.append(b)},800)</script>",
+            r#"{ "do": "click", "text": "Save" }, { "do": "see", "text": "Saved" }"#,
+        ),
+        (
+            "<div contenteditable aria-label=Note style='width:200px' oninput='out.textContent=innerText==`new`?`Saved`:innerText'>old</div><p id=out></p>",
+            r#"{ "do": "fill", "field": "Note", "value": "new" }, { "do": "see", "text": "Saved" }"#,
+        ),
+        (
+            "<label>Name * <input oninput='out.textContent=value==`Ada`?`Saved`:value'></label><p id=out></p>",
+            r#"{ "do": "fill", "field": "Name", "value": "Ada" }, { "do": "see", "text": "Saved" }"#,
+        ),
+    ];
+    assert_eq!(wrong(&cases, true), [""; 0], "these failed");
+}
+
+#[test]
+fn a_page_that_does_not_work_has_no_speed() {
+    let works = "<h1>Stats</h1>";
+    let app = |status, page| App::enter(&serve(status, page), None).unwrap();
+    let after = |status, page| {
+        let pages =
+            measure(&[("/stats".to_owned(), false)], Some(app("200 OK", works)), &mut app(status, page)).unwrap();
+        assert!(matches!(pages[0].before, Loaded::Shown(_)));
+        pages.into_iter().next().unwrap().after
+    };
+    let bounce = "<script>if(location.pathname=='/stats')location.replace('/login')</script><h1>Log in</h1>";
+    assert!(matches!(after("200 OK", works), Loaded::Shown(_)));
+    for (status, page, expected) in [
+        ("200 OK", "<script>throw Error('boom')</script>", "boom"),
+        ("500 Oops", "<h1>Error</h1>", "500"),
+        ("200 OK", bounce, "/login"),
+    ] {
+        match after(status, page) {
+            Loaded::Failed { problem } => assert!(problem.contains(expected), "{problem}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let unknown = measure(&[("/stats".to_owned(), false)], None, &mut app("200 OK", works)).unwrap();
+    assert_eq!(unknown[0].before, Loaded::Unknown);
 }

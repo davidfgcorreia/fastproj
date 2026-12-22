@@ -1,32 +1,43 @@
 import { duration } from "./duration";
-import type { PageSpeed, Report, Run, Speed } from "./api";
+import type { Loaded, PageSpeed, Report, Run, Speed } from "./api";
 
 const ms = (value: number) => `${Math.round(value)} ms`;
 const count = (value: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 
 /** Loads differ by chance. A change only counts when the two ranges do not overlap. */
-function verdict(before: Speed, after: Speed) {
-  if (after.range[0] > before.range[1]) return { tone: "failed", text: "slower" };
-  if (after.range[1] < before.range[0]) return { tone: "passed", text: "faster" };
-  return { tone: "quiet", text: "no clear change" };
+function verdict(before: Loaded, after: Loaded) {
+  if (after.result === "failed") return { tone: "failed", text: after.problem };
+  if (after.result !== "shown") return undefined;
+  switch (before.result) {
+    case "absent": return { tone: "quiet", text: "new page" };
+    case "unknown": return { tone: "quiet", text: "not measured before" };
+    case "failed": return { tone: "quiet", text: `Before: ${before.problem}` };
+    case "shown":
+      if (after.range[0] > before.range[1]) return { tone: "failed", text: "slower" };
+      if (after.range[1] < before.range[0]) return { tone: "passed", text: "faster" };
+      return { tone: "quiet", text: "no clear change" };
+  }
 }
 
+const speedOf = (loaded: Loaded): Speed | undefined => (loaded.result === "shown" ? loaded : undefined);
+
 function Page({ page }: { page: PageSpeed }) {
-  const { before, after } = page;
-  const result = before && verdict(before, after);
-  const requests = [...new Set([...Object.keys(before?.requests ?? {}), ...Object.keys(after.requests)])];
+  const [before, after] = [speedOf(page.before), speedOf(page.after)];
+  const result = verdict(page.before, page.after);
+  const paths = [...new Set([...Object.keys(before?.requests ?? {}), ...Object.keys(after?.requests ?? {})])];
+  const time = (value: number | undefined) => (value === undefined ? "–" : ms(value));
   return (
     <tbody>
       <tr>
-        <th scope="row">{page.path}{result ? <small className={result.tone}>{result.text}</small> : <small>new page</small>}</th>
-        <td>{before ? ms(before.shown) : "–"}</td>
-        <td>{ms(after.shown)}</td>
+        <th scope="row">{page.path}{result && <small className={result.tone}>{result.text}</small>}</th>
+        <td>{time(before?.shown)}</td>
+        <td>{time(after?.shown)}</td>
       </tr>
-      {requests.map((path) => (
+      {paths.map((path) => (
         <tr key={path} className="request">
           <th scope="row">{path}</th>
-          <td>{before?.requests[path] === undefined ? "–" : ms(before.requests[path])}</td>
-          <td>{after.requests[path] === undefined ? "–" : ms(after.requests[path])}</td>
+          <td>{time(before?.requests[path])}</td>
+          <td>{time(after?.requests[path])}</td>
         </tr>
       ))}
     </tbody>
@@ -57,9 +68,10 @@ export function Numbers({ run, report }: { run: Run; report: Report | null }) {
       </>}
       <h3>Work of the agent</h3>
       <dl>
-        <dt>Cost</dt><dd>${effort.cost_usd.toFixed(2)} of ${run.options.budget_usd}</dd>
+        <dt>Cost</dt><dd>${effort.cost_usd.toFixed(2)}{effort.is_partial && " and what the stopped turn cost"}</dd>
+        <dt>Limit for each instruction</dt><dd>${run.options.budget_usd}</dd>
         <dt>Model</dt><dd>{effort.models.join(", ") || "–"}</dd>
-        <dt>Time thinking and writing</dt><dd>{duration(effort.model_seconds)}</dd>
+        <dt>Time thinking and writing</dt><dd>{duration(effort.model_seconds)}{effort.is_partial && " and the stopped turn"}</dd>
         <dt>Turns</dt><dd>{effort.turns}</dd>
         <dt>Sent back by checks</dt><dd>{effort.sent_back === 1 ? "once" : `${effort.sent_back} times`}</dd>
         <dt>Tokens read</dt><dd>{count(effort.input_tokens)}, of which {count(effort.cached_tokens)} from the cache</dd>

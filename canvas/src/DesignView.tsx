@@ -161,7 +161,7 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
           {MODELS.map((model) => <option key={model}>{model}</option>)}
         </select>
       </label>
-      <Field label="Spending limit in dollars" value={budget} onChange={setBudget} />
+      <Field label="Spending limit in dollars" hint="For each instruction you give" value={budget} onChange={setBudget} />
       {missing.length > 0 && <><h3>Before agents can start</h3><ul className="todo">{missing.map((text) => <li key={text}>{text}</li>)}</ul></>}
       {error && <p role="alert">{error}</p>}
       <p className="row">

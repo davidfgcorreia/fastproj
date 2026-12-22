@@ -36,6 +36,9 @@ const POLL: Duration = Duration::from_millis(50);
 pub struct Package {
     /// Relative to the repo. Empty for the repo itself.
     dir: String,
+    /// The agent added it, so nothing in it can have failed before.
+    #[serde(default)]
+    is_new: bool,
     /// The folders of other packages in the repo that this one uses.
     uses: Vec<String>,
     extensions: Vec<String>,
@@ -70,7 +73,7 @@ pub struct CheckResult {
 #[derive(Serialize, Deserialize)]
 pub struct Outcome {
     pub result: CheckResult,
-    lines: BTreeSet<String>,
+    lines: BTreeMap<String, usize>,
 }
 
 /// Where checks run.
@@ -193,6 +196,7 @@ fn words(command: &str) -> Vec<String> {
 fn rust(dir: &str) -> Package {
     Package {
         dir: dir.to_owned(),
+        is_new: false,
         uses: Vec::new(),
         extensions: words("rs toml"),
         setup: Some(words("cargo fetch --quiet")),
@@ -206,6 +210,7 @@ fn rust(dir: &str) -> Package {
 fn python(dir: &str, manifest: &str) -> Package {
     let mut package = Package {
         dir: dir.to_owned(),
+        is_new: false,
         uses: Vec::new(),
         extensions: words("py"),
         setup: Some(words("uv sync --quiet")),
@@ -244,6 +249,7 @@ fn javascript(dir: &str, manifest: &Value, manager: &str, owns_lockfile: bool) -
     let setup = if manager == "npm" { "npm ci".to_owned() } else { format!("{manager} install --frozen-lockfile") };
     Package {
         dir: dir.to_owned(),
+        is_new: false,
         uses: Vec::new(),
         extensions: words("ts tsx js jsx mjs css"),
         setup: owns_lockfile.then(|| words(&setup)),
@@ -285,7 +291,7 @@ impl Package {
         let mut outcome = place.progress.follow(&self.name(command), run, |outcome| outcome.result.passed);
         // The old and the new code are in different folders.
         let root = comparable(&place.root.to_string_lossy());
-        outcome.lines = outcome.lines.into_iter().map(|line| line.replace(&root, "")).collect();
+        outcome.lines = outcome.lines.into_iter().map(|(line, count)| (line.replace(&root, ""), count)).collect();
         outcome
     }
 
@@ -313,7 +319,7 @@ impl Package {
                     lines: comparable_lines(&text),
                 }
             }
-            Err(error) => Outcome { result: failed(format!("could not start: {error:#}")), lines: BTreeSet::new() },
+            Err(error) => Outcome { result: failed(format!("could not start: {error:#}")), lines: BTreeMap::new() },
         }
     }
 }
@@ -338,13 +344,35 @@ fn finish(mut process: Command, is_cancelled: &dyn Fn() -> bool) -> Result<(Exit
     Ok((status, String::from_utf8_lossy(&text).into_owned()))
 }
 
-/// The lines of a report without what differs between two runs of the same code: numbers, and progress marks.
-fn comparable_lines(text: &str) -> BTreeSet<String> {
-    text.lines().map(comparable).filter(|line| line.chars().any(char::is_alphabetic)).collect()
+/// How often a report says each line, without what differs between two runs of the same code.
+fn comparable_lines(text: &str) -> BTreeMap<String, usize> {
+    let mut lines = BTreeMap::new();
+    for line in text.lines().map(comparable).filter(|line| line.chars().any(char::is_alphabetic)) {
+        *lines.entry(line).or_default() += 1;
+    }
+    lines
 }
 
+/// Other numbers stay, because they can tell one test from another, or one failure from five.
 fn comparable(line: &str) -> String {
-    line.trim().split(|c: char| c.is_ascii_digit()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("#")
+    static CHANGING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?xi) 0x[0-9a-f]+
+              | \b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b
+              | \b\d{4}-\d\d-\d\d([T\ ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?
+              | \b\d\d:\d\d:\d\d(\.\d+)?
+              | \b\d+(\.\d+)?\s*(ms|s|m|secs?|seconds?|minutes?|[km]i?b|bytes|%)\b | \d+%
+              | \b\d+\s+(passed|passing|skipped|ignored|filtered|deselected|pending|total|tests?|items?|files?|suites?|modules)\b
+              | (?-x::\d+)(:\d+)?\b | \(\d+,\s?\d+\) | \bline\s\d+
+              | '\s\(\d+\)\spanicked
+              | /tmp/[^\s:'\x22)]+",
+        )
+        .expect("valid pattern")
+    });
+    // Progress marks grow with every test that is added.
+    static MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[.sxFE\s\[\]%\d]+$").expect("valid pattern"));
+    let line = line.trim();
+    if MARKS.is_match(line) { String::new() } else { CHANGING.replace_all(line, "#").into_owned() }
 }
 
 /// Works through each package in order, and through different packages at the same time.
@@ -394,12 +422,19 @@ pub fn combine(original: Vec<Package>, current: Vec<Package>) -> (Vec<Package>, 
         }
     }
     let is_new = |package: &Package| !original.iter().any(|known| known.dir == package.dir);
-    let added: Vec<_> = current.into_iter().filter(is_new).collect();
+    let added: Vec<_> = current.into_iter().filter(is_new).map(|package| Package { is_new: true, ..package }).collect();
     (original.into_iter().chain(added).collect(), edited)
 }
 
 /// The packages with changed files, and those that use them.
+///
+/// A file outside every package can be read by any of them.
 fn affected<'a>(packages: &'a [Package], changed: &[String]) -> Vec<&'a Package> {
+    let is_text = |file: &str| file.ends_with(".md") || file.starts_with("LICENSE");
+    let has_owner = |file: &str| packages.iter().any(|package| is_inside(file, &package.dir));
+    if changed.iter().any(|file| !has_owner(file) && !is_text(file)) {
+        return packages.iter().collect();
+    }
     let mut dirs: BTreeSet<&str> = packages
         .iter()
         .map(|package| package.dir.as_str())
@@ -440,7 +475,7 @@ pub fn before_finish(round: &Round, packages: &[Package], changed: &[String]) ->
 
 /// Marks a failure that the untouched code has as well, so that it does not hold the work back.
 fn excuse_old_failure(round: &Round, package: &Package, command: &[String], mut now: Outcome) -> Outcome {
-    if now.result.passed || (round.place.is_cancelled)() {
+    if now.result.passed || (round.place.is_cancelled)() || package.is_new {
         return now;
     }
     let name = format!("{} on the original code", package.name(command));
@@ -455,7 +490,8 @@ fn excuse_old_failure(round: &Round, package: &Package, command: &[String], mut 
         }
     };
     if !before.result.passed {
-        let new: Vec<_> = now.lines.difference(&before.lines).map(String::as_str).collect();
+        let is_new = |(line, count): &(&String, &usize)| **count > before.lines.get(*line).copied().unwrap_or(0);
+        let new: Vec<_> = now.lines.iter().filter(is_new).map(|(line, _)| line.as_str()).collect();
         now.result.failed_before = new.is_empty();
         // The old failure is not the agent's to fix, and it hides whether the new lines matter.
         now.result.is_for_agent = false;
@@ -473,7 +509,8 @@ pub fn is_check_setting(file: &str) -> bool {
         Regex::new(
             r"(?x)(^|/)(\.npmrc|\.yarnrc.*|\.pnpmfile\.c?js|bunfig\.toml|pytest\.ini|tox\.ini|setup\.cfg|conftest\.py
               |\.?ruff\.toml|\.?clippy\.toml|\.?rustfmt\.toml|rust-toolchain.*|build\.rs|\.cargo/config.*
-              |tsconfig.*\.json|\.eslintrc.*|\.mocharc.*|(vite|vitest|jest|eslint|playwright|babel)\.config\..*)$",
+              |biome\.jsonc?|\.flake8|\.?mypy\.ini|\.prettierrc.*|\.oxlintrc.*|deno\.jsonc?|nx\.json|turbo\.json|fastproj\.toml
+              |tsconfig.*\.json|\.eslintrc.*|\.mocharc.*|(vite|vitest|jest|eslint|playwright|babel|prettier|cypress)\.config\..*|vitest\.workspace\..*)$",
         )
         .expect("valid pattern")
     });
@@ -485,6 +522,32 @@ pub fn is_test(file: &str) -> bool {
         Regex::new(r"(^|/)(tests?|__tests__)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]*\.py$").expect("valid pattern")
     });
     NAME.is_match(file)
+}
+
+/// The parts of a `package.json` that set up tools. The scripts of checks are compared on their own.
+pub fn package_settings(text: &str) -> Option<Value> {
+    const PLAIN: [&str; 17] = [
+        "name",
+        "version",
+        "description",
+        "keywords",
+        "author",
+        "license",
+        "private",
+        "repository",
+        "homepage",
+        "bugs",
+        "scripts",
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+        "packageManager",
+        "trustedDependencies",
+    ];
+    let mut manifest: Value = serde_json::from_str(text).ok()?;
+    manifest.as_object_mut()?.retain(|name, _| !PLAIN.contains(&name.as_str()));
+    Some(manifest)
 }
 
 /// The parts of a `Cargo.toml` or `pyproject.toml` that set up checks. Dependencies are not among them.

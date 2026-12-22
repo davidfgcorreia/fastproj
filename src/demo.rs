@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -20,6 +20,7 @@ pub const FOLDER: &str = ".fastproj";
 pub const FILE: &str = ".fastproj/demo.json";
 
 const STEP_LIMIT: Duration = Duration::from_secs(10);
+const LOOSE_AFTER: Duration = Duration::from_secs(2);
 /// Lets the page finish what a step set off, so that the picture shows the result.
 const SETTLE: Duration = Duration::from_millis(400);
 
@@ -149,10 +150,15 @@ pub fn perform(browser: &mut Browser, url: &str, action: &Action) -> Result<Opti
         Action::Fill { field, value } => {
             let (x, y) = locate(browser, "fill", field)?;
             browser.click(x, y)?;
-            // Selects what is there, so that the new text replaces it. A list or a date takes the value itself.
-            if browser.run(TAKE_VALUE, &[json!(value)])? != true {
+            let is_done = browser.run("(value) => __fastproj.startFilling(value)", &[json!(value)])?;
+            if let Some(problem) = is_done["problem"].as_str() {
+                bail!("{problem}");
+            }
+            if is_done != true {
                 browser.write(value)?;
             }
+            let is_filled = browser.run("(value) => __fastproj.isFilled(value)", &[json!(value)])?;
+            ensure!(is_filled == true, "the field did not take the value");
             Ok(Some((x, y)))
         }
         Action::See { text } => {
@@ -164,65 +170,29 @@ pub fn perform(browser: &mut Browser, url: &str, action: &Action) -> Result<Opti
 
 /// Waits until the page shows something that fits, scrolls to it, and returns its middle.
 fn locate(browser: &mut Browser, purpose: &str, text: &str) -> Result<(f64, f64)> {
-    let deadline = Instant::now() + STEP_LIMIT;
+    ensure!(!text.trim().is_empty(), "the step does not say what to look for");
+    let started = Instant::now();
+    let mut last = None;
     loop {
+        // The exact name may still be on its way, so a name that only contains the words has to wait.
+        let is_loose = started.elapsed() > LOOSE_AFTER;
+        let arguments = [json!(purpose), json!(text), json!(is_loose)];
         // A page that is just being replaced cannot answer.
-        let found = browser.run(LOCATE, &[json!(purpose), json!(text)]).unwrap_or(Value::Null);
-        if let (Some(x), Some(y)) = (found["x"].as_f64(), found["y"].as_f64()) {
-            return Ok((x, y));
+        let found = browser.run(LOCATE, &arguments).unwrap_or(Value::Null);
+        let place = found["x"].as_f64().zip(found["y"].as_f64());
+        // Something that still moves would not be there any more when the click arrives.
+        if place.is_some() && (place == last || purpose == "see") {
+            return Ok(place.unwrap_or_default());
         }
-        if Instant::now() > deadline {
-            let page = browser.run(DESCRIBE, &[]).context("read the page")?;
-            let page = page.as_str().unwrap_or_default();
-            return Err(anyhow!("Nothing on the page fits after 10 seconds. {page}"));
+        last = place;
+        if started.elapsed() > STEP_LIMIT {
+            let page = browser.run("() => __fastproj.summary()", &[]).context("read the page")?;
+            let problem = found["problem"].as_str().unwrap_or("Nothing on the page fits.");
+            bail!("{problem} The demo waited 10 seconds. {}", page.as_str().unwrap_or_default());
         }
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(60));
     }
 }
 
-const LOCATE: &str = r#"(purpose, wanted) => {
-  const clean = (text) => (text ?? "").replace(/\s+/g, " ").trim().toLowerCase();
-  const target = clean(wanted);
-  const isShown = (element) => {
-    const { width, height } = element.getBoundingClientRect();
-    return width > 0 && height > 0 && getComputedStyle(element).visibility !== "hidden";
-  };
-  const names = {
-    click: (e) => [e.getAttribute("aria-label"), e.innerText, e.title, e.dataset.testid, e.type === "submit" ? e.value : ""],
-    fill: (e) => [...[...(e.labels ?? [])].map((l) => l.innerText), e.getAttribute("aria-label"), e.placeholder, e.name, e.id, e.dataset.testid],
-    see: (e) => [e.innerText, e.value],
-  }[purpose];
-  const selector = {
-    click: "button, a, summary, label, option, input, [role], [data-testid], [onclick]",
-    fill: "input, textarea, select, [contenteditable=true]",
-    see: "body *",
-  }[purpose];
-  const all = [...document.querySelectorAll(selector)].filter(isShown);
-  const fits = (test) => all.filter((element) => names(element).some((name) => name && test(clean(name))));
-  const exact = fits((name) => name === target);
-  // Of nested elements that all contain the text, the last one is the innermost.
-  const found = purpose === "see" ? fits((name) => name.includes(target)).pop() : exact[0] ?? fits((name) => name.includes(target)).pop();
-  if (!found || (purpose === "click" && found.disabled)) return null;
-  found.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-  const box = found.getBoundingClientRect();
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}"#;
-
-const TAKE_VALUE: &str = r#"(value) => {
-  const field = document.activeElement;
-  const isChosen = field.tagName === "SELECT" || ["date", "time", "datetime-local", "month", "week", "color", "range"].includes(field.type);
-  if (!isChosen) { field.select?.(); return false; }
-  const option = [...(field.options ?? [])].find((option) => option.text.trim() === value);
-  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value").set;
-  set.call(field, option?.value ?? value);
-  field.dispatchEvent(new Event("input", { bubbles: true }));
-  field.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
-}"#;
-
-const DESCRIBE: &str = r#"() => {
-  const shown = (selector, name) => [...document.querySelectorAll(selector)].filter((e) => e.getClientRects().length).map(name).filter(Boolean).slice(0, 40);
-  const buttons = shown("button, a, [role=button]", (e) => (e.getAttribute("aria-label") || e.innerText).trim().replace(/\s+/g, " ").slice(0, 60));
-  const fields = shown("input, textarea, select", (e) => e.labels?.[0]?.innerText || e.placeholder || e.name || e.id);
-  return `The page is ${location.pathname}.\nButtons and links: ${buttons.join(" | ")}\nFields: ${fields.join(" | ")}\nText:\n${document.body.innerText.slice(0, 1200)}`;
-}"#;
+const LOCATE: &str = "(purpose, text, isLoose) => \
+    purpose === 'see' ? __fastproj.see(text) : __fastproj.reach(purpose, text, isLoose)";

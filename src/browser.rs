@@ -17,6 +17,8 @@ use tungstenite::{Message, WebSocket};
 
 const START_LIMIT: Duration = Duration::from_secs(20);
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+/// Defines `__fastproj` in every page.
+const PAGE_SCRIPT: &str = include_str!("page.js");
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 800;
 
@@ -75,6 +77,7 @@ impl Browser {
         browser.call("Page.enable", json!({}))?;
         browser.call("Runtime.enable", json!({}))?;
         let size = json!({ "width": WIDTH, "height": HEIGHT, "deviceScaleFactor": 1, "mobile": false });
+        browser.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": PAGE_SCRIPT }))?;
         browser.call("Emulation.setDeviceMetricsOverride", size)?;
         Ok(browser)
     }
