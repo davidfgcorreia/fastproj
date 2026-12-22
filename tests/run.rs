@@ -865,3 +865,16 @@ fn comments_name_files_from_the_top_of_the_git_repository() {
     // The stand-in for GitHub writes next to the folder it runs in.
     assert!(sh(&lab.repo, "cat github.log").contains(r#""path":"app/made.txt""#));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_analyzer_does_not_show_its_own_changes_as_the_agents() {
+    let lab = lab("work");
+    sh(&lab.repo, &format!("echo 'create table notes (id int);' > schema.sql; {COMMIT_ALL} schema"));
+    let (run, state) = ended(&lab).await;
+    let folder = state.workspace.parent().unwrap();
+    // An older version did not know this table yet.
+    fs::write(folder.join("base-graph.json"), r#"{"nodes":[],"links":[],"unresolved":[]}"#).unwrap();
+    fs::write(folder.join("analyzer.json"), "\"older\"").unwrap();
+    let review = serde_json::to_value(run.review().unwrap()).unwrap();
+    assert_eq!((&review["nodes"][0]["label"], &review["nodes"][0]["change"]), (&"notes".into(), &"same".into()));
+}

@@ -48,6 +48,9 @@ use crate::{
 /// The files the agent wrote itself, one per line.
 const WRITTEN: &str = "written.txt";
 const FINDINGS: &str = "findings.json";
+const BASE_GRAPH: &str = "base-graph.json";
+/// The version of fastproj that made the base graph.
+const ANALYZER: &str = "analyzer.json";
 /// What the review of an earlier turn said.
 const EARLIER_FINDINGS: &str = "earlier-findings.json";
 const PULL_REQUEST: &str = "pull-request.json";
@@ -194,15 +197,31 @@ impl RunDir {
         self.write("run.json", run)
     }
 
-    fn base_graph(&self) -> Result<Graph> {
-        self.read("base-graph.json")
+    /// The graph of the code from before the run.
+    ///
+    /// It is only comparable with a graph from the same version of fastproj, so another version makes it again.
+    fn base_graph(&self, run: &Run) -> Result<Graph> {
+        if self.read::<String>(ANALYZER).ok() != Some(analyzer()?) {
+            self.save_base_graph(&worktree::base_code(run, &self.bases()?)?)?;
+        }
+        self.read(BASE_GRAPH)
+    }
+
+    fn save_base_graph(&self, code: &Path) -> Result<()> {
+        self.write(BASE_GRAPH, &analyze(code)?.architecture)?;
+        self.write(ANALYZER, &analyzer()?)
+    }
+
+    /// Where the code from before the runs of this repo is.
+    fn bases(&self) -> Result<PathBuf> {
+        Ok(self.0.parent().context("a run lies in the folder of its repo")?.join("bases"))
     }
 
     pub fn review(&self) -> Result<Review> {
         let run = self.run()?;
-        ensure!(self.file("base-graph.json").exists(), "the run is still being set up");
+        ensure!(self.file(BASE_GRAPH).exists(), "the run is still being set up");
         let after = analyze(&run.workspace)?.architecture;
-        Ok(review::compare(self.base_graph()?, after, review::diff(&run.workspace, &run.base)?))
+        Ok(review::compare(self.base_graph(&run)?, after, review::diff(&run.workspace, &run.base)?))
     }
 
     pub fn preview(&self) -> Result<Preview> {
@@ -226,6 +245,13 @@ impl RunDir {
     pub fn activity(&self, after: u64) -> Result<ActivityPage> {
         activity::read(&self.file("events.jsonl"), after)
     }
+}
+
+/// Tells one build of fastproj from another.
+fn analyzer() -> Result<String> {
+    let program = fs::metadata(std::env::current_exe()?)?;
+    let changed = program.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
+    Ok(format!("{}-{changed}", program.len()))
 }
 
 /// All runs of one repo.
@@ -458,7 +484,7 @@ impl RunDir {
         if run.source.is_some() {
             return self.prepare_untrusted(run);
         }
-        self.write("base-graph.json", &analyze(&run.workspace)?.architecture)?;
+        self.save_base_graph(&run.workspace)?;
         let packages = checks::detect(&run.workspace)?;
         for step in checks::set_up(&run.workspace, &packages) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
@@ -468,9 +494,9 @@ impl RunDir {
 
     /// The code is already changed, so what it was before comes from a checkout of its own.
     fn prepare_untrusted(&self, run: &Run) -> Result<()> {
-        let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
+        let bases = self.bases()?;
         let before = worktree::base_code(run, &bases)?;
-        self.write("base-graph.json", &analyze(&before)?.architecture)?;
+        self.save_base_graph(&before)?;
         self.write("packages.json", &checks::detect(&before)?)?;
         let place = Place {
             root: &run.workspace,
@@ -537,7 +563,7 @@ impl RunDir {
             );
             result("everything is on the branch", true, text);
         }
-        let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
+        let problems = run.design.problems(&self.base_graph(run)?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
         result("nothing weakened the checks", false, edited.join("\n"));
         // A pull request has no design, and may take things away on purpose. The graph shows them.
@@ -662,7 +688,7 @@ impl RunDir {
         let new = self.fresh_app(&run.workspace, run, "new-app")?;
         let mut new_app = App::enter(&new.url, demo.as_ref())?;
         let old = || -> Result<(Preview, App)> {
-            let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
+            let bases = self.bases()?;
             let workspace = worktree::base(run, &bases)?;
             let preview = self.fresh_app(&workspace, run, "old-app")?;
             let app = App::enter(&preview.url, demo.as_ref())?;
@@ -801,7 +827,7 @@ impl RunDir {
 
     /// What a check says about the code from before the run. The answer is kept for every run from the same commit.
     fn answer_before(&self, run: &Run, check: &str, work: impl FnOnce(&Path) -> Result<Outcome>) -> Result<Outcome> {
-        let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
+        let bases = self.bases()?;
         let name: String = check.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let answer = RunDir(bases.join(&run.base));
         // Different names can become the same after replacing characters.
