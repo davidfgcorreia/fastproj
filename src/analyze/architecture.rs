@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
-    bundles::Bundles,
+    bundles::{Bundles, Unused},
     facts::{Definition, Facts, HOLE, Helper},
     symbols::{Edge, Symbol, SymbolGraph},
 };
@@ -345,8 +345,8 @@ fn trace<'a>(
 ) -> BTreeMap<LinkKey, Link> {
     let mut links = BTreeMap::new();
     // A function counts again when another caller uses another part of it.
-    let mut seen = HashSet::from([(entry.id.as_str(), BTreeSet::new())]);
-    let mut queue = VecDeque::from([(entry, BTreeSet::new(), Vec::<Hop>::new())]);
+    let mut seen = HashSet::from([(entry.id.as_str(), Unused::default())]);
+    let mut queue = VecDeque::from([(entry, Unused::default(), Vec::<Hop>::new())]);
     while let Some((symbol, unused, trail)) = queue.pop_front() {
         let extended = |location: Location| {
             let mut trail = trail.clone();
@@ -354,7 +354,7 @@ fn trace<'a>(
             trail
         };
         for step in steps.get(symbol.id.as_str()).into_iter().flatten().filter(|step| step.to != *from) {
-            if unused.contains(&step.location.line) && step.location.file == symbol.file {
+            if unused.lines.contains(&step.location.line) && step.location.file == symbol.file {
                 continue;
             }
             let key = LinkKey { from: from.clone(), to: step.to.clone(), kind: step.kind };
@@ -377,8 +377,10 @@ fn trace<'a>(
                 continue;
             }
             let call = Location { file: symbol.file.clone(), line: edge.line.unwrap_or(symbol.start) };
-            let unused_there: BTreeSet<u32> = bundles.unused(next, &call).into_iter().collect();
-            if !unused.contains(&call.line) && seen.insert((&next.id, unused_there.clone())) {
+            let is_unused =
+                unused.lines.contains(&call.line) || (next.file == symbol.file && unused.names.contains(&next.name));
+            let unused_there = bundles.unused(next, &call);
+            if !is_unused && seen.insert((&next.id, unused_there.clone())) {
                 queue.push_back((next, unused_there, extended(call)));
             }
         }

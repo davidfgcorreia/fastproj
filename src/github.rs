@@ -129,13 +129,19 @@ fn remote_of(repo: &Path, request: &str) -> Result<String> {
     let project = address.rsplitn(3, '/').take(2).collect::<Vec<_>>();
     let [name, owner] = project.as_slice() else { bail!("{request} is not the address of a pull request") };
     let end = format!("{owner}/{name}").to_lowercase();
+    let host = address.split("://").last().and_then(|address| address.split('/').next()).unwrap_or_default();
     let remotes = git(repo, &["remote"])?;
+    let mut found = Vec::new();
     for remote in remotes.lines() {
         let url = git(repo, &["remote", "get-url", remote])?.to_lowercase();
         let url = url.trim_end_matches('/').trim_end_matches(".git");
         if url.strip_suffix(&end).is_some_and(|rest| rest.ends_with(['/', ':'])) {
-            return Ok(remote.to_owned());
+            // The address can use another name for the host, but a copy on another server can lag behind.
+            found.push((!url.contains(host), remote != "origin", remote));
         }
+    }
+    if let Some((_, _, remote)) = found.into_iter().min() {
+        return Ok(remote.to_owned());
     }
     // The only remote can have an old name of the project, which GitHub still accepts.
     Ok(if remotes.lines().count() == 1 { remotes } else { address.to_owned() })

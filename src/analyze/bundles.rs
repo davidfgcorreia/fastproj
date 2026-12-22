@@ -2,7 +2,7 @@
 //!
 //! Who takes only `user` can never start the login that the same function hands out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -14,6 +14,14 @@ use crate::graph::Location;
 
 /// Calls whose functions run when somebody uses the result, not when the call is made.
 const DEFERS: [&str; 4] = ["useCallback", "useMutation", "useSWRMutation", "useLazyQuery"];
+
+/// The parts of a function that can never run because of a call.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct Unused {
+    pub lines: BTreeSet<u32>,
+    /// Functions inside of it. The line that hands several of them out does not tell which one is taken.
+    pub names: BTreeSet<String>,
+}
 
 #[derive(Default)]
 pub struct Bundles {
@@ -88,12 +96,16 @@ impl Bundles {
             .collect();
         if let Some(properties) = properties {
             let function = code.field(value, "function").to_owned();
+            // Links only know the line of a call, so another call on it could take something else.
+            let line = code.source.lines().nth(value.start_position().row).unwrap_or_default();
+            if line.matches(&function).count() > 1 {
+                return;
+            }
             self.picks.insert(code.at(value), Pick { function, properties });
         }
     }
 
-    /// The lines of `function` that can never run because of the call at `call`.
-    pub fn unused(&self, function: &Symbol, call: &Location) -> HashSet<u32> {
+    pub fn unused(&self, function: &Symbol, call: &Location) -> Unused {
         let bundle = self.functions.get(&(function.file.clone(), function.name.clone())).and_then(Option::as_ref);
         let pick = self.picks.get(call).filter(|pick| pick.function == function.name);
         bundle.zip(pick).map(|(bundle, pick)| bundle.unused(&pick.properties)).unwrap_or_default()
@@ -155,10 +167,10 @@ impl Bundle {
         self.names.extend(names(code, node));
     }
 
-    fn unused(&self, picked: &[String]) -> HashSet<u32> {
+    fn unused(&self, picked: &[String]) -> Unused {
         // A property that is not known can stand for anything.
         if picked.iter().any(|property| !self.properties.contains_key(property)) {
-            return HashSet::new();
+            return Unused::default();
         }
         let mut names: HashSet<&str> = self.names.iter().map(String::as_str).collect();
         names.extend(picked.iter().flat_map(|property| &self.properties[property]).map(String::as_str));
@@ -169,7 +181,10 @@ impl Bundle {
             names.extend(part.names.iter().map(String::as_str));
             lines.extend(&part.lines);
         }
-        unused.iter().flat_map(|part| &part.lines).filter(|line| !lines.contains(line)).copied().collect()
+        Unused {
+            lines: unused.iter().flat_map(|part| &part.lines).filter(|line| !lines.contains(line)).copied().collect(),
+            names: unused.iter().map(|part| part.name.clone()).collect(),
+        }
     }
 }
 

@@ -145,22 +145,56 @@ export function named(draft: Draft): Draft {
 const contents = ({ x: _x, y: _y, needsPlace: _needsPlace, ...block }: DraftBlock) => JSON.stringify(block);
 
 /** Puts `answer`, which was made from `sent`, into the draft as it is `now`. What the user did in the meantime wins. */
-export function merge(answer: Draft, sent: Draft, now: Draft): Draft {
+export function merge(reply: Draft, sent: Draft, now: Draft): Draft {
+  const { answer, now: mine } = share(reply, sent, now);
+  return combine(answer, sent, mine);
+}
+
+/** When both drew a new block with the same name, it is one block. What the user left empty comes from the answer. */
+function share(answer: Draft, sent: Draft, now: Draft): { answer: Draft; now: Draft } {
+  const wasSent = new Set(sent.blocks.map((block) => block.key));
+  const theirs = new Map(answer.blocks.filter((block) => block.isNew && !wasSent.has(block.key)).map((block) => [idOf(block), block]));
+  const keys = new Map<string, string>();
+  const blocks = now.blocks.map((block) => {
+    const same = block.isNew && !wasSent.has(block.key) ? theirs.get(idOf(block)) : undefined;
+    if (!same) return block;
+    theirs.delete(idOf(block));
+    keys.set(same.key, block.key);
+    return {
+      ...block,
+      purpose: block.purpose || same.purpose, inputs: block.inputs || same.inputs, outputs: block.outputs || same.outputs,
+      rules: block.rules || same.rules, acceptance: block.acceptance || same.acceptance,
+    };
+  });
+  const key = (old: string) => keys.get(old) ?? old;
+  return {
+    now: { ...now, blocks },
+    answer: {
+      ...answer,
+      blocks: answer.blocks.map((block) => ({ ...block, key: key(block.key) })),
+      links: answer.links.map((link) => ({ ...link, from: key(link.from), to: key(link.to) })),
+    },
+  };
+}
+
+function combine(answer: Draft, sent: Draft, now: Draft): Draft {
   const before = new Map(sent.blocks.map((block) => [block.key, block]));
   const current = new Map(now.blocks.map((block) => [block.key, block]));
   const isEdited = (block: DraftBlock) => {
     const old = before.get(block.key);
     return !old || contents(old) !== contents(block);
   };
+  const has = (links: DraftLink[], link: DraftLink) => links.some((other) => sameLink(other, link));
+  // Connecting a block is a reason to keep it, too.
+  const connected = new Set(now.links.filter((link) => !has(sent.links, link)).flatMap(({ from, to }) => [from, to]));
   const answered = new Set(answer.blocks.map((block) => block.key));
   const blocks = [
     ...answer.blocks.filter(({ key }) => current.has(key) || !before.has(key)).map((block) => {
       const mine = current.get(block.key);
       return !mine ? block : isEdited(mine) ? mine : { ...block, x: mine.x, y: mine.y };
     }),
-    ...now.blocks.filter((block) => !answered.has(block.key) && isEdited(block)),
+    ...now.blocks.filter((block) => !answered.has(block.key) && (isEdited(block) || connected.has(block.key))),
   ];
-  const has = (links: DraftLink[], link: DraftLink) => links.some((other) => sameLink(other, link));
   const kept = new Set(blocks.map((block) => block.key));
   // Only the key of a block that is gone leads nowhere. Other ends are blocks in the code.
   const isGone = (id: string) => (before.has(id) || current.has(id)) && !kept.has(id) && id.startsWith("new-");

@@ -312,7 +312,8 @@ impl Facts {
                 if LOG.is_match(function) {
                     return;
                 }
-                helper = function.rsplit('.').next().map(str::to_owned);
+                // `partner.send` is not the function `send` of this app, so it stays a guess.
+                helper = Some(function.to_owned());
                 Some(method.to_uppercase())
             }
         };
@@ -350,14 +351,14 @@ impl Facts {
             {
                 let text = code.text(*url);
                 let kind = if text == code.text(first) {
-                    Helper::ThisApp
+                    (!is_changed(code, function, text)).then_some(Helper::ThisApp)
                 } else if text.contains("://") {
-                    Helper::Elsewhere
+                    where_to(text)
                 } else {
                     continue;
                 };
-                let known = self.helpers.entry(code.field(node, "name").to_owned()).or_insert(Some(kind));
-                if *known != Some(kind) {
+                let known = self.helpers.entry(code.field(node, "name").to_owned()).or_insert(kind);
+                if *known != kind {
                     *known = None;
                 }
             }
@@ -442,7 +443,7 @@ impl Facts {
 
 pub struct Code<'a> {
     pub file: &'a str,
-    source: &'a str,
+    pub source: &'a str,
 }
 
 impl<'a> Code<'a> {
@@ -528,6 +529,34 @@ impl<'a> Code<'a> {
             path: (!is_outside && is_known).then(|| path.to_owned()),
             is_partial: is_partial || has_open_end,
         }
+    }
+}
+
+/// Whether the function puts something else in this variable.
+fn is_changed(code: &Code, function: Node, name: &str) -> bool {
+    let mut pending = vec![function];
+    while let Some(node) = pending.pop() {
+        let is_assignment = matches!(node.kind(), "assignment_expression" | "augmented_assignment_expression");
+        if is_assignment && code.field(node, "left") == name {
+            return true;
+        }
+        pending.extend(children(node));
+    }
+    false
+}
+
+/// Which service an address with a host belongs to. `None` when only the running app knows.
+fn where_to(address: &str) -> Option<Helper> {
+    static HOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"://([\w.-]*)").expect("valid pattern"));
+    // The other choice is often this app itself, for example during development.
+    if ["??", "||", " ? "].iter().any(|choice| address.contains(choice)) {
+        return None;
+    }
+    let host = HOST.captures(address)?.get(1)?.as_str();
+    match host {
+        "" => None,
+        "localhost" | "127.0.0.1" | "0.0.0.0" => Some(Helper::ThisApp),
+        _ => Some(Helper::Elsewhere),
     }
 }
 

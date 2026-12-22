@@ -26,7 +26,8 @@ pub fn git_with_index(directory: &Path, index: &Path, arguments: &[&str]) -> Res
 fn run(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<String> {
     let output = output(directory, index, arguments)?;
     let errors = String::from_utf8_lossy(&output.stderr);
-    ensure!(output.status.success(), "git {}: {}", arguments.first().unwrap_or(&""), errors.trim());
+    let settings = arguments.iter().take_while(|argument| **argument == "-c" || argument.contains('=')).count();
+    ensure!(output.status.success(), "git {}: {}", arguments.get(settings).unwrap_or(&""), errors.trim());
     Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
 }
 

@@ -330,3 +330,61 @@ fn what_a_block_does_itself_is_not_hidden_as_shared() {
     assert_eq!(shared("endpoint:GET /api/t1"), Some("requireUser"));
     assert_eq!(shared("endpoint:GET /api/notes"), None);
 }
+
+/// The links of a page that uses `useAuth` like this.
+fn links_through_hook(hook: &str, uses: &str) -> Vec<String> {
+    let page = format!(
+        "import {{ useAuth }} from '../../lib/useAuth';\nexport default function Page() {{\n  {uses}\n  return <p>x</p>;\n}}\n"
+    );
+    let graph = graph_of(&[
+        ("app/api/me/route.ts", "export async function GET() { return Response.json({}); }\n"),
+        ("app/api/login/route.ts", "export async function POST() { return Response.json({}); }\n"),
+        ("lib/useAuth.ts", hook),
+        ("app/a/page.tsx", &page),
+    ]);
+    targets(&graph, "page:/a")
+}
+
+#[test]
+fn a_hook_can_hand_out_its_functions_on_one_line() {
+    let start = "export function useAuth() {\n  const user = useSWR('/api/me');\n  const login = async () => {\n    await \
+                 fetch('/api/login', { method: 'POST' });\n  };\n";
+    let (me, login) = ("endpoint:GET /api/me Proven", "endpoint:POST /api/login Proven");
+    for result in ["  return { user, login };\n}\n", "  return {\n    user,\n    login,\n  };\n}\n"] {
+        let hook = format!("{start}{result}");
+        assert_eq!(links_through_hook(&hook, "const { user } = useAuth();"), [me]);
+        for uses in [
+            "const { user, login } = useAuth();",
+            "const { login } = useAuth(), { user } = useAuth();",
+            "const { user } = useAuth(); const all = useAuth();",
+        ] {
+            assert_eq!(links_through_hook(&hook, uses), [me, login], "{uses}");
+        }
+    }
+}
+
+#[test]
+fn a_helper_with_a_host_in_front_is_judged_by_that_host() {
+    for (body, call, expected) in [
+        ("return fetch('http://localhost:3000' + path, init);", "send", Some("Proven")),
+        ("return fetch(`http://localhost:3000${path}`, init);", "send", Some("Proven")),
+        ("return fetch((process.env.URL ?? 'http://localhost:3000') + path, init);", "send", Some("Guessed")),
+        ("return fetch(`${proto}://${window.location.host}${path}`, init);", "send", Some("Guessed")),
+        ("path = 'https://api.stripe.com' + path;\n  return fetch(path, init);", "send", Some("Guessed")),
+        ("return fetch('https://api.stripe.com' + path, init);", "send", None),
+        ("return fetch(path, init);", "partner.send", Some("Guessed")),
+    ] {
+        let helper = format!("export async function send(path: string, init: RequestInit) {{\n  {body}\n}}\n");
+        let page = format!(
+            "export default function Page() {{\n  {call}('/api/login', {{ method: 'POST' }});\n  return <p>x</p>;\n}}\n"
+        );
+        let graph = graph_of(&[
+            ("app/api/login/route.ts", "export async function POST() { return Response.json({}); }\n"),
+            ("lib/send.ts", &helper),
+            ("app/a/page.tsx", &page),
+        ]);
+        let expected: Vec<_> =
+            expected.iter().map(|certainty| format!("endpoint:POST /api/login {certainty}")).collect();
+        assert_eq!(targets(&graph, "page:/a"), expected, "{body}");
+    }
+}

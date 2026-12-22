@@ -403,7 +403,16 @@ fn failed_browser_tests(text: &str) -> BTreeSet<String> {
     });
     let name =
         |found: regex::Captures| format!("{}{} › {}", found.get(1).map_or("", |it| it.as_str()), &found[2], &found[3]);
-    FAILED.captures_iter(text).map(name).collect()
+    let mut found: BTreeSet<_> = FAILED.captures_iter(text).map(name).collect();
+    // The numbered list also has tests that passed when they ran again. The end of the report names those.
+    static ENTRY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^    (\[[^\]]+\] › )?(\S+):\d+:\d+ › (.+?)[\s─]*$").expect("valid pattern"));
+    static FLAKY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^  \d+ flaky\s*$").expect("valid pattern"));
+    let after_heading = text.lines().skip_while(|line| !FLAKY.is_match(line)).skip(1);
+    for entry in after_heading.map_while(|line| ENTRY.captures(line)) {
+        found.remove(&name(entry));
+    }
+    found
 }
 
 /// How often a report says each line, without what differs between two runs of the same code.

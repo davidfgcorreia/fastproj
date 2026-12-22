@@ -34,6 +34,24 @@ test("Claude can change and remove what the user left alone", () => {
   expect(labels(answered({ ...design, blocks: [] }, sent))).toEqual([]);
 });
 
+test("a block that the user connected stays when Claude replaces it", () => {
+  const orders = block("new-3", "table", "orders");
+  const link = { from: "new-1", to: "new-3", kind: "reads" as const };
+  const design = { ...toDesign(sent), blocks: toDesign({ ...sent, blocks: [{ ...totals, label: "GET /api/sums" }] }).blocks };
+  const after = answered(design, { ...sent, blocks: [totals, orders], links: [link] });
+  expect(labels(after)).toEqual(["GET /api/sums: first", "GET /api/totals: first", "orders: "]);
+  expect(after.links).toEqual([link]);
+});
+
+test("a block that both drew is one block", () => {
+  const page = block("new-2", "page", "/totals");
+  const design = toDesign({ ...sent, blocks: [totals, { ...page, purpose: "by Claude" }], links: [{ from: "new-2", to: "new-1", kind: "http" }] });
+  const after = answered(design, { ...sent, blocks: [totals, { ...page, key: "new-mine", rules: "mine" }] });
+  expect(labels(after)).toEqual(["GET /api/totals: first", "/totals: by Claude"]);
+  expect(after.blocks[1]?.rules).toBe("mine");
+  expect(after.links).toEqual([{ from: "new-mine", to: "new-1", kind: "http" }]);
+});
+
 test("blocks without a name stay two blocks", () => {
   const draft = { ...EMPTY, blocks: [block("new-1", "endpoint", ""), block("new-2", "endpoint", "")] };
   expect(named(draft).blocks).toEqual([]);

@@ -775,8 +775,10 @@ fn a_clone_of_a_fork_fetches_the_pull_request_of_the_project() {
     let lab = lab("x");
     let script = format!(
         "git branch -M main; mkdir ../me; git init -q --bare ../me/shop.git; git init -q --bare ../fork.git
-         git remote add origin ../fork.git; git remote add upstream ../me/shop.git
-         for r in origin upstream; do git push -q $r main; git checkout -q -B p main; echo $r > $r.txt; {COMMIT_ALL} $r
+         mkdir -p ../github.com/me; git init -q --bare ../github.com/me/shop.git
+         git remote add origin ../fork.git; git remote add upstream ../github.com/me/shop.git
+         git remote add copy ../me/shop.git
+         for r in origin upstream copy; do git push -q $r main; git checkout -q -B p main; echo $r > $r.txt; {COMMIT_ALL} $r
          git push -q $r HEAD:refs/pull/7/head; done"
     );
     sh(&lab.repo, &script);
@@ -976,4 +978,172 @@ async fn browser_tests_are_compared_by_name_and_not_by_what_they_print() {
         let new = "These tests passed before:\na.spec.ts › Page\n\nThe other 1 failed before as well.";
         assert_eq!(check.output.starts_with(new), !is_old, "{}", check.output);
     }
+}
+
+/// Tries to merge, which has to be refused for this reason and change nothing.
+fn refuses_to_merge(lab: &Lab, run: &Run, reason: &str) {
+    let state = "git status --porcelain=v2 --ignored; git diff; git diff --cached; git stash list; git rev-parse HEAD";
+    let before = sh(&lab.repo, state);
+    let error = lab.runs.merge(&run.id).unwrap_err().to_string();
+    assert!(error.contains(reason), "{error}");
+    assert_eq!(sh(&lab.repo, state), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_does_not_overwrite_files_that_git_ignores() {
+    let lab = lab("sh:echo made > made.txt; mkdir -p data; echo made > data/a.txt");
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "printf 'made.txt\\ndata\\n' > .git/info/exclude; echo secret > made.txt");
+    refuses_to_merge(&lab, &run, "made.txt");
+    assert_eq!(fs::read_to_string(lab.repo.join("made.txt")).unwrap(), "secret\n");
+    sh(&lab.repo, "rm made.txt; echo secret > data");
+    refuses_to_merge(&lab, &run, "overwrite data in");
+    sh(&lab.repo, "rm data");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_git_settings_do_not_change_a_merge() {
+    let lab = lab("sh:echo agent > ok.txt; echo a > made.txt");
+    sh(&lab.repo, &format!("git branch -M main; echo 1 > s.txt; {COMMIT_ALL} s; git config merge.autoStash true"));
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "echo staged > s.txt; git add s.txt; echo unstaged >> s.txt; echo mine > ok.txt");
+    refuses_to_merge(&lab, &run, "git merge: error: Your local changes");
+    // Git merges next to what is not staged, but not next to what is.
+    sh(&lab.repo, "git checkout ok.txt");
+    refuses_to_merge(&lab, &run, "s.txt");
+    sh(&lab.repo, "git reset -q; git config branch.main.mergeOptions '--no-commit --autostash'");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+    assert_eq!(sh(&lab.repo, "git status --short; git stash list"), " M s.txt\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_waits_for_a_cherry_pick_of_the_user() {
+    let lab = lab("work");
+    let (_, run) = ended(&lab).await;
+    let script = format!(
+        "git branch -M main; git checkout -qb side; echo a > ok.txt; {COMMIT_ALL} a; echo q > q.txt; {COMMIT_ALL} q
+         git checkout -q main; echo b > ok.txt; {COMMIT_ALL} b; ! git cherry-pick main..side 2> /dev/null
+         echo c > ok.txt; git add ok.txt; git commit -qm c"
+    );
+    sh(&lab.repo, &script);
+    refuses_to_merge(&lab, &run, "in the middle of");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_only_brings_the_work_of_the_run() {
+    let lab = lab("work");
+    sh(
+        &lab.repo,
+        &format!("git branch -M main; git branch release; echo wip > unreleased.txt; {COMMIT_ALL} unreleased"),
+    );
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "git checkout -q release");
+    refuses_to_merge(&lab, &run, "\"unreleased\", which is not on release");
+    assert!(lab.runs.resolve(&run.id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsettled_conflicts_are_never_merged() {
+    let lab = lab("sh:printf 'agent \\351\\n' > both.txt; printf 'A\\0gent' > pic.bin");
+    sh(
+        &lab.repo,
+        &format!("git branch -M main; printf 'x\\351\\n' > both.txt; printf 'O\\0ld' > pic.bin; {COMMIT_ALL} s"),
+    );
+    let (run, state) = ended(&lab).await;
+    sh(&lab.repo, &format!("printf 'user \\351\\n' > both.txt; printf 'U\\0ser' > pic.bin; {COMMIT_ALL} mine"));
+    lab.runs.resolve(&state.id).unwrap();
+    run.drive().await.unwrap();
+    refuses_to_merge(&lab, &state, "not settled yet in both.txt");
+    run.resume("sh:echo both > both.txt").unwrap();
+    run.drive().await.unwrap();
+    // Nobody can see whether the agent looked at the picture, so the user has to.
+    assert!(reason(&run).contains("nothing of your branch is lost"), "{}", reason(&run));
+    assert_eq!(lab.runs.plan_merge(&state.id).unwrap().undecided, ["pic.bin"]);
+    run.resume("sh:printf 'B\\0oth' > pic.bin").unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    assert!(lab.runs.plan_merge(&state.id).unwrap().undecided.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conflict_outside_of_the_project_leaves_the_run_as_it_was() {
+    let lab = lab("x");
+    let script = format!(
+        "mkdir app lib; cp ok.txt package.json package-lock.json test.sh app; echo 1 > lib/l.txt; {COMMIT_ALL} s
+         git branch -M main; git checkout -qb mine; echo m > lib/l.txt; echo m > app/m.txt; {COMMIT_ALL} mine
+         git checkout -q main; echo u > lib/l.txt; {COMMIT_ALL} user"
+    );
+    sh(&lab.repo, &script);
+    let app = lab.repo.join("app");
+    let runs = Runs::open(&app, &lab.repo.join("../other")).unwrap();
+    let (run, _) = reviewed(&runs, &app, Some("mine")).await;
+    let before = run.run().unwrap();
+    let error = runs.resolve(&before.id).unwrap_err().to_string();
+    assert!(error.contains("lib/l.txt has a conflict, and is outside"), "{error}");
+    assert!(matches!(runs.plan_merge(&before.id).unwrap().outcome, Outcome::Conflicts { .. }));
+    run.check_again().unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, before.state);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_cannot_delete_the_work_of_the_agent() {
+    let lab = lab_with("work", "rm -f made.txt; test -f ok.txt");
+    let (run, state) = ended(&lab).await;
+    assert!(state.workspace.join("made.txt").exists());
+    assert_eq!(run.review().unwrap().files[0].file, "made.txt");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_that_was_only_flaky_before_counts_as_new() {
+    let report = r#"echo "  1) a.spec.ts:3:1 › Mail ──"; echo "  2) a.spec.ts:9:1 › Page ──"
+        echo "  1 failed"; echo "    a.spec.ts:3:1 › Mail ──"
+        if curl -sf "$SITE/page.html" | grep good; then echo "  1 flaky"; fi; echo "    a.spec.ts:9:1 › Page ──"; exit 1"#;
+    let lab = lab_with_browser_test("sh:echo bad > page.html");
+    fs::write(lab.repo.join("test.sh"), report).unwrap();
+    sh(&lab.repo, "git commit -qam report");
+    let (_, run) = ended(&lab).await;
+    let check = run.checks.iter().find(|check| check.name == "npm run test").unwrap();
+    assert!(
+        !check.failed_before && check.output.starts_with("These tests passed before:\na.spec.ts › Page"),
+        "{check:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tests_with_other_variables_are_other_tests() {
+    let report = r#"[ "$MODE" = new ] && curl -sf "$SITE/page.html" | grep good && exit 0
+        echo "  1) a.spec.ts:3:1 › Opens ──"; exit 1"#;
+    let lab = lab_with_browser_test("sh:echo bad > page.html");
+    fs::write(lab.repo.join("test.sh"), report).unwrap();
+    let config = fs::read_to_string(lab.repo.join("fastproj.toml")).unwrap();
+    let env = "env = { SITE = '{web}'";
+    let second = format!("{env}, MODE = 'old' }}\n[[browser_tests]]\ncommand = 'npm run test'\n{env}, MODE = 'new' }}");
+    assert!(config.contains(&format!("{env} }}")));
+    fs::write(lab.repo.join("fastproj.toml"), config.replace(&format!("{env} }}"), &second)).unwrap();
+    sh(&lab.repo, "git commit -qam report");
+    let (_, run) = ended(&lab).await;
+    let checks = run.checks.iter().filter(|check| check.name == "npm run test");
+    assert_eq!(checks.map(|check| check.failed_before).collect::<Vec<_>>(), [true, false]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_checks_leave_in_the_old_code_is_not_in_the_graph() {
+    let lab = lab_with("x", "echo 'create table made_by_test (id int);' > gen.sql; test -f nothere");
+    for text in ["one", "two"] {
+        fs::write(lab.repo.join("new.txt"), text).unwrap();
+        let (run, _) = reviewed(&lab.runs, &lab.repo, None).await;
+        assert!(run.review().unwrap().nodes.is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_git_was_told_not_to_look_at_stay_out_of_a_review() {
+    let lab = lab("x");
+    let script = "echo 1 > local.cfg; echo 1 > a.txt; git add -A; git commit -qm s
+        git update-index --skip-worktree local.cfg; echo password > local.cfg; echo 2 > a.txt";
+    sh(&lab.repo, script);
+    let (_, files) = reviewed(&lab.runs, &lab.repo, None).await;
+    assert_eq!(files, ["a.txt"]);
 }

@@ -30,6 +30,10 @@ export function Merge({ run, onChange }: { run: Run; onChange: (run: Run) => voi
       {plan?.outcome.name === "merged" && <p>This is on <code>{plan.into}</code>.</p>}
       {plan?.outcome.name === "clean" && <>
         <p className="quiet">Adds one merge commit in your folder. What you have not committed stays as it is.</p>
+        {plan.undecided.length > 0 && <>
+          <p><code>{plan.into}</code> changed these files too, and only the version of this run is left. Look at them first:</p>
+          <ul>{plan.undecided.map((file) => <li key={file}>{file}</li>)}</ul>
+        </>}
         <button className="action" disabled={isBusy} onClick={() => attempt(mergeRun(id), setPlan)}>{isBusy ? "Merging…" : `Merge into ${plan.into}`}</button>
       </>}
       {plan?.outcome.name === "conflicts" && <>

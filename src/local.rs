@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use crate::{
-    git::{git, git_with_index, output},
+    git::{git, git_with_index, output, worktree_of},
     run::{Source, TakenIn},
 };
 
@@ -96,6 +96,13 @@ fn snapshot(repo: &Path, parent: &str) -> Result<String> {
     for file in staged.split('\0').filter(|file| repo.join(file).is_file()) {
         run(&["--literal-pathspecs", "add", "--force", "--", file])?;
     }
+    // Git was told not to look at what the user did to these, for example to a file with passwords.
+    let flagged = git(repo, &["ls-files", "-v", "-z", "."])?;
+    let flagged = flagged.split('\0').filter_map(|line| line.split_once(' '));
+    let is_hidden = |tag: &str| tag == "S" || tag.starts_with(char::is_lowercase);
+    for (_, file) in flagged.filter(|(tag, file)| is_hidden(tag) && repo.join(file).exists()) {
+        run(&["--literal-pathspecs", "reset", "--quiet", parent, "--", file])?;
+    }
     let tree = run(&["write-tree"])?;
     ensure!(tree != git(repo, &["rev-parse", &format!("{parent}^{{tree}}")])?, "there are no uncommitted changes");
     run(&["commit-tree", &tree, "-p", parent, "-m", "Uncommitted changes"])
@@ -154,6 +161,8 @@ pub struct MergePlan {
     /// The branch the user is on.
     pub into: String,
     pub outcome: Outcome,
+    /// Files that both sides changed and that cannot show a conflict. Only the version of the run is left of them.
+    pub undecided: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -168,13 +177,18 @@ pub enum Outcome {
     },
 }
 
-/// Changes nothing.
-pub fn plan_merge(repo: &Path, branch: &str) -> Result<MergePlan> {
+/// Changes nothing. `base` is the commit that the work on `branch` began from.
+pub fn plan_merge(repo: &Path, branch: &str, base: &str) -> Result<MergePlan> {
     let into = git(repo, &["branch", "--show-current"])?;
     ensure!(!into.is_empty(), "your folder is not on a branch, so there is nothing to merge into");
     let branch = format!("refs/heads/{branch}");
     if git(repo, &["merge-base", "--is-ancestor", &branch, "HEAD"]).is_ok() {
-        return Ok(MergePlan { into, outcome: Outcome::Merged });
+        return Ok(MergePlan { into, outcome: Outcome::Merged, undecided: Vec::new() });
+    }
+    // Merging would bring along commits that nobody saw in the review.
+    if git(repo, &["merge-base", "--is-ancestor", base, "HEAD"]).is_err() {
+        let start = git(repo, &["log", "-1", "--format=%h \"%s\"", base])?;
+        bail!("This work began from {start}, which is not on {into}. Switch to a branch that has it.");
     }
     let options = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", &branch];
     let merged = output(repo, None, &options)?;
@@ -187,14 +201,14 @@ pub fn plan_merge(repo: &Path, branch: &str) -> Result<MergePlan> {
         },
         _ => bail!("git merge-tree: {}", String::from_utf8_lossy(&merged.stderr).trim()),
     };
-    Ok(MergePlan { into, outcome })
+    Ok(MergePlan { into, outcome, undecided: Vec::new() })
 }
 
 /// Merges a run into the branch the user is on, as one commit that can be undone.
 ///
-/// Git refuses when that would overwrite something that is not committed.
-pub fn merge(repo: &Path, branch: &str, title: &str) -> Result<MergePlan> {
-    let plan = plan_merge(repo, branch)?;
+/// Refuses when that would overwrite something that is not committed.
+pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<MergePlan> {
+    let plan = plan_merge(repo, branch, base)?;
     match &plan.outcome {
         Outcome::Merged => return Ok(plan),
         Outcome::Conflicts { files } => {
@@ -202,18 +216,64 @@ pub fn merge(repo: &Path, branch: &str, title: &str) -> Result<MergePlan> {
         }
         Outcome::Clean => {}
     }
-    // Cleaning up after a failure must never end a merge that the user began.
-    let is_busy = git(repo, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
-    ensure!(!is_busy, "finish the merge you are in the middle of first");
+    refuse_half_done_work(repo)?;
     let branch_name = format!("refs/heads/{branch}");
-    let merged = git(
-        repo,
-        &["-c", "commit.gpgSign=false", "merge", "--quiet", "--no-ff", "--no-edit", "-m", title, &branch_name],
-    );
-    if let Err(error) = merged {
+    refuse_to_overwrite(repo, &branch_name)?;
+    // The user's own options for merges could stash their work, or stop before the commit.
+    let no_options = format!("branch.{}.mergeOptions=", plan.into);
+    let settings = ["-c", "commit.gpgSign=false", "-c", &no_options, "merge", "--quiet", "--no-edit", "-m", title];
+    let options = ["--no-ff", "--commit", "--no-squash", "--no-autostash", &branch_name];
+    if let Err(error) = git(repo, &[settings.as_slice(), &options].concat()) {
         // Does nothing when git refused before it began.
         let _ = git(repo, &["merge", "--abort"]);
         return Err(error);
     }
-    plan_merge(repo, branch)
+    let plan = plan_merge(repo, branch, base)?;
+    ensure!(plan.outcome == Outcome::Merged, "git did not finish the merge. Look at `git status` in your folder.");
+    Ok(plan)
+}
+
+/// Cleaning up after a failed merge must never end what the user began, and moving their branch breaks `--abort`.
+fn refuse_half_done_work(repo: &Path) -> Result<()> {
+    for (name, work) in [
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        ("sequencer", "cherry-pick or revert"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase or `git am`"),
+    ] {
+        let path = git(repo, &["rev-parse", "--path-format=absolute", "--git-path", name])?;
+        ensure!(!Path::new(&path).exists(), "Finish the {work} you are in the middle of first.");
+    }
+    Ok(())
+}
+
+/// Git asks nobody before it overwrites a file that it was told to ignore.
+fn refuse_to_overwrite(repo: &Path, branch: &str) -> Result<()> {
+    let top = worktree_of(repo)?;
+    let list = |filter| -> Result<Vec<String>> {
+        let options = ["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all", filter];
+        let files = git(repo, &[options.as_slice(), &[&format!("HEAD...{branch}")]].concat())?;
+        Ok(files.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
+    };
+    let is_tracked = |file: &Path| {
+        let file = format!(":(top,literal){}", file.display());
+        git(repo, &["ls-files", "--error-unmatch", "--", &file]).is_ok()
+    };
+    for file in list("--diff-filter=A")? {
+        let file = Path::new(&file);
+        // A file can also be in the way of a folder.
+        let in_the_way = file.ancestors().filter(|part| !part.as_os_str().is_empty()).find(|part| {
+            let Ok(found) = top.join(part).symlink_metadata() else { return false };
+            (*part == file || !found.is_dir()) && !is_tracked(part)
+        });
+        if let Some(part) = in_the_way {
+            bail!(
+                "Merging would overwrite {} in your folder, which is not committed. Move it away first.",
+                part.display()
+            );
+        }
+    }
+    Ok(())
 }

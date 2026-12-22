@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub use self::activity::{Activity, ActivityPage, Effort};
 use self::claude::Process;
+use self::worktree::{Conflict, Unsettled};
 use crate::{
     analyze::analyze,
     browser::Browser,
@@ -58,6 +59,8 @@ const PULL_REQUEST: &str = "pull-request.json";
 const BUILD: &str = "Build the feature described in your brief.";
 const PROGRESS: &str = "progress.json";
 const REPORT: &str = "report.json";
+/// The conflicts from the last time the user's branch was brought in.
+const CONFLICTS: &str = "conflicts.json";
 const RECORDING: &str = "recording.json";
 const POLL: Duration = Duration::from_millis(300);
 const SAVE_LIMIT: Duration = Duration::from_secs(5);
@@ -209,14 +212,19 @@ impl RunDir {
     }
 
     /// Merges `commit` into the worktree, which becomes what the work is compared with. Returns files with conflicts.
-    fn bring_in(&self, commit: &str) -> Result<Vec<String>> {
+    fn bring_in(&self, commit: &str) -> Result<Vec<Conflict>> {
         let _driver = Driver::take(&self.0).context("the last turn is still stopping, try again in a moment")?;
-        let conflicts = worktree::bring_in(&self.run()?, commit)?;
-        self.update(|run| run.base = commit.to_owned())?;
-        let run = self.run()?;
+        // Everything that can fail comes first, because the run has to stay usable.
+        let run = Run { base: commit.to_owned(), ..self.run()? };
         let before = worktree::base_code(&run, &self.bases()?)?;
-        self.save_base_graph(&before)?;
-        self.write("packages.json", &checks::detect(&before)?)?;
+        let graph = analyze(&before)?.architecture;
+        let packages = checks::detect(&before)?;
+        let conflicts = worktree::bring_in(&run, commit)?;
+        self.write(CONFLICTS, &conflicts)?;
+        self.update(|run| run.base = commit.to_owned())?;
+        self.write(BASE_GRAPH, &graph)?;
+        self.write(ANALYZER, &analyzer()?)?;
+        self.write("packages.json", &packages)?;
         let place = Place {
             root: &run.workspace,
             surroundings: &Surroundings::default(),
@@ -229,6 +237,11 @@ impl RunDir {
             checks::set_up_untrusted(&place, &packages);
         }
         Ok(conflicts)
+    }
+
+    fn unsettled(&self, run: &Run) -> Result<Unsettled> {
+        let conflicts: Vec<Conflict> = if self.file(CONFLICTS).exists() { self.read(CONFLICTS)? } else { Vec::new() };
+        worktree::unsettled(run, &conflicts)
     }
 
     fn save_base_graph(&self, code: &Path) -> Result<()> {
@@ -340,31 +353,46 @@ impl Runs {
 
     /// What merging a run into the branch the user is on would do.
     pub fn plan_merge(&self, id: &str) -> Result<MergePlan> {
-        local::plan_merge(&self.repo, &self.mergeable(id)?.branch)
+        let run = self.mergeable(id)?;
+        let undecided = self.get(id)?.unsettled(&run)?.undecided;
+        Ok(MergePlan { undecided, ..local::plan_merge(&self.repo, &run.branch, &run.base)? })
     }
 
     pub fn merge(&self, id: &str) -> Result<MergePlan> {
         let run = self.mergeable(id)?;
-        local::merge(&self.repo, &run.branch, &run.design.title)
+        local::merge(&self.repo, &run.branch, &run.base, &run.design.title)
     }
 
     /// Brings what changed on the user's branch into a run. Its agent settles the conflicts, and the checks run again.
     pub fn resolve(&self, id: &str) -> Result<()> {
         let run = self.mergeable(id)?;
-        let into = local::plan_merge(&self.repo, &run.branch)?.into;
+        let into = local::plan_merge(&self.repo, &run.branch, &run.base)?.into;
         let commit = git(&self.repo, &["rev-parse", "--verify", "HEAD"])?;
         let dir = self.get(id)?;
         let conflicts = dir.bring_in(&commit)?;
         if conflicts.is_empty() {
             return dir.check_again();
         }
-        dir.resume(&format!(
-            "The branch {into} has moved on, and its changes are now merged into your worktree. Both sides changed the \
-             same places in these files:\n\n- {}\n\nEach place is marked with <<<<<<<, ======= and >>>>>>>. The first \
-             part is your work and the second is from {into}. Settle every one so that both changes keep doing what they \
-             were made for, and remove the marks. Then look for code elsewhere that {into} changed and your work relies on.",
-            conflicts.join("\n- ")
-        ))
+        let list = |is_marked| {
+            let files = conflicts.iter().filter(|conflict| conflict.is_marked == is_marked);
+            files.map(|conflict| format!("\n- {}", conflict.file)).collect::<String>()
+        };
+        let mut text = format!("The branch {into} has moved on, and its changes are now merged into your worktree.");
+        let (marked, unmarked) = (list(true), list(false));
+        if !marked.is_empty() {
+            text += &format!(
+                " Both sides changed the same places in these files:\n{marked}\n\nEach place is marked with <<<<<<<, \
+                 ======= and >>>>>>>. The first part is your work and the second is from {into}. Settle every one so that \
+                 both changes keep doing what they were made for, and remove the marks."
+            );
+        }
+        if !unmarked.is_empty() {
+            text += &format!(
+                "\n\nThese files have no marks, because one side deleted them or they are not text:\n{unmarked}\n\n`git \
+                 show {commit}:./<file>` prints the version of {into}. Decide what each file should be."
+            );
+        }
+        dir.resume(&format!("{text}\n\nThen look for code elsewhere that {into} changed and your work relies on."))
     }
 
     /// A run that stands still, with all of its work on its branch.
@@ -374,6 +402,8 @@ impl Runs {
         ensure!(is_waiting(&run.state) && !Driver::is_active(&dir.0), "wait until the run has stopped");
         let is_whole = !matches!(run.source, Some(Source::PullRequest(_) | Source::Local { branch: None }));
         ensure!(is_whole, "this run is a copy of work that lives elsewhere");
+        let marked = dir.unsettled(&run)?.marked.join(", ");
+        ensure!(marked.is_empty(), "Conflicts are not settled yet in {marked}. Tell the agent to continue.");
         worktree::commit(&run)?;
         Ok(run)
     }
@@ -606,7 +636,7 @@ impl RunDir {
                 output: format!("{error:#}"),
             }],
         };
-        let mut results = worktree::without_traces(run, &self.file(IGNORED), checking)?;
+        let mut results = worktree::without_traces(run, &self.file(IGNORED), true, checking)?;
         drop(surroundings);
         let mut result = |name: &str, is_for_agent, output: String| {
             results.push(CheckResult {
@@ -627,9 +657,14 @@ impl RunDir {
             );
             result("everything is on the branch", true, text);
         }
-        let unresolved = worktree::unresolved(run, &changed);
-        if !unresolved.is_empty() {
-            result("every conflict is settled", true, unresolved.join("\n"));
+        let unsettled = self.unsettled(run)?;
+        if !unsettled.marked.is_empty() {
+            result("every conflict is settled", true, unsettled.marked.join("\n"));
+        }
+        if !unsettled.undecided.is_empty() {
+            let files = unsettled.undecided.join("\n");
+            let text = format!("Your branch changed these files too. Only the version of this run is left:\n{files}");
+            result("nothing of your branch is lost", false, text);
         }
         let problems = run.design.problems(&self.base_graph(run)?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
@@ -643,7 +678,7 @@ impl RunDir {
         if !is_broken && !changed.is_empty() {
             for test in &config.browser_tests {
                 let work = || self.browser_test(run, test, &progress);
-                results.extend(worktree::without_traces(run, &self.file(IGNORED), work)?);
+                results.extend(worktree::without_traces(run, &self.file(IGNORED), false, work)?);
             }
         }
         if !is_broken && hooks::needs_demo(run)? {
@@ -686,7 +721,9 @@ impl RunDir {
             purpose: Purpose::Serve,
             formats: false,
             before: &|package, command| {
-                self.answer_before(run, &format!("{} with the app", package.name(command)), |workspace| {
+                // Two tests can have the same command with other variables.
+                let name = format!("{} with the app {:?}", package.name(command), test.env);
+                self.answer_before(run, &name, |workspace| {
                     let app = self.old_app(run, "old-test-app")?;
                     let place = Place {
                         root: workspace,
@@ -919,7 +956,7 @@ impl RunDir {
     /// What a check says about the code from before the run. The answer is kept for every run from the same commit.
     fn answer_before(&self, run: &Run, check: &str, work: impl FnOnce(&Path) -> Result<Outcome>) -> Result<Outcome> {
         let bases = self.bases()?;
-        let name: String = check.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let name: String = check.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(80).collect();
         let answer = RunDir(bases.join(&run.base));
         // Different names can become the same after replacing characters.
         let mut hash = DefaultHasher::new();
