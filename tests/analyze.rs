@@ -124,3 +124,17 @@ fn a_link_disappears_when_its_code_is_removed() {
     expected.retain(|link| link.to.to_string() != "endpoint:POST /quote");
     assert_eq!(links(&analyze(copy.path()).unwrap()), expected);
 }
+
+#[test]
+fn a_table_covers_all_lines_of_its_definition() {
+    let lines = |repo: &str, label: &str| {
+        let nodes = analyze(Path::new(repo)).unwrap().architecture.nodes;
+        let node = nodes.into_iter().find(|node| node.id.to_string() == format!("table:{label}")).unwrap();
+        let text = fs::read_to_string(Path::new(repo).join(&node.location.file)).unwrap();
+        text.lines().nth(node.end as usize - 1).unwrap().trim().to_owned()
+    };
+    // A new column has to mark its table as changed.
+    assert_eq!(lines(NOTES, "note_tags"), "}");
+    assert_eq!(lines(NOTES, "audit_log"), "});");
+    assert_eq!(lines(NOTES, "uploads"), ");");
+}

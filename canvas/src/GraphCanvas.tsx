@@ -13,6 +13,8 @@ export type ShownGraph = {
 };
 
 const nodeTypes = { block: Block };
+/** The search box floats over the top of the canvas. */
+const ROOM = { top: "110px", right: "30px", bottom: "30px", left: "60px" } as const;
 const MARKS: Partial<Record<Change, string>> = { added: "var(--added)", removed: "var(--removed)" };
 
 /** Brings a block that has just grown fully into view. */
@@ -83,7 +85,7 @@ export function GraphCanvas({ graph, showKinds, selection, onSelect, live, findi
   return (
     <ReactFlowProvider>
       <ReactFlow
-        nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView minZoom={0.05} nodesConnectable={false}
+        nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: ROOM }} minZoom={0.05} nodesConnectable={false}
         nodesDraggable={false}
         // A block that is out of view must keep its live page loaded.
         onlyRenderVisibleElements={!live?.pages.size}

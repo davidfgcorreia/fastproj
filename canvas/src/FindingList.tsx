@@ -56,7 +56,7 @@ export function FindingList({ run, findings, onResults, onChange, onOpenFile }: 
         <form onSubmit={(event) => { event.preventDefault(); attempt(fixFindings(run.id, selected, note), onChange); }}>
           <label className="field">Anything to add?<textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} /></label>
           <button className="action primary" disabled={isBusy || selected.length === 0}>
-            Let the agent fix {selected.length === 1 ? "this one" : `these ${selected.length}`}
+            {selected.length === 0 ? "Choose what to fix" : `Let the agent fix ${selected.length === 1 ? "this one" : `these ${selected.length}`}`}
           </button>
         </form>
       )}
