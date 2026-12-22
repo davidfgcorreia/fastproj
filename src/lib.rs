@@ -10,6 +10,7 @@ pub mod front;
 mod git;
 pub mod github;
 pub mod graph;
+pub mod local;
 pub mod preview;
 pub mod progress;
 pub mod report;

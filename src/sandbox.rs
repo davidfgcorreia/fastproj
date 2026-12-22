@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::LazyLock,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -43,6 +44,9 @@ pub enum Purpose {
     /// Shares the network, because the browser has to reach it.
     Serve,
 }
+
+/// The folder of a layer that holds what was written.
+const ADDED: &str = "added";
 
 pub struct Sandbox<'a> {
     pub purpose: Purpose,
@@ -117,22 +121,29 @@ impl Sandbox<'_> {
         Ok(command)
     }
 
-    /// Checks have no network, so crates the agent added are kept in a layer that belongs to the run.
+    /// Checks have no network, so crates the agent added are kept in layers that belong to the run.
+    ///
+    /// Each install writes to a layer of its own. A sandbox lets go of its layer some time after its command has ended,
+    /// and until then no other sandbox can write there.
     fn mount_cargo(&self, command: &mut Command, cargo: &Path, worktree: &Path) -> Result<()> {
-        let layer = git::run_folder(worktree).map(|run| run.join("cargo"));
         command.arg("--overlay-src").arg(cargo);
-        match &layer {
-            Some(layer) if self.purpose == Purpose::AddDependency => {
-                let [added, scratch] = ["added", "scratch"].map(|name| layer.join(name));
+        let layers = git::run_folder(worktree).map(|run| run.join("cargo"));
+        for layer in layers.iter().flat_map(|layers| added(layers)) {
+            command.arg("--overlay-src").arg(layer);
+        }
+        match layers.filter(|_| self.purpose == Purpose::AddDependency) {
+            Some(layers) => {
+                std::fs::create_dir_all(&layers)?;
+                let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+                // The time comes first, so that the names are in order.
+                let layer = tempfile::Builder::new().prefix(&format!("{time}-")).tempdir_in(layers)?.keep();
+                let [added, scratch] = [ADDED, "scratch"].map(|name| layer.join(name));
                 for folder in [&added, &scratch] {
-                    std::fs::create_dir_all(folder)?;
+                    std::fs::create_dir(folder)?;
                 }
                 command.arg("--overlay").arg(added).arg(scratch).arg(cargo);
             }
-            Some(layer) if layer.join("added").is_dir() => {
-                command.arg("--overlay-src").arg(layer.join("added")).arg("--tmp-overlay").arg(cargo);
-            }
-            _ => {
+            None => {
                 command.arg("--tmp-overlay").arg(cargo);
             }
         }
@@ -142,4 +153,13 @@ impl Sandbox<'_> {
         }
         Ok(())
     }
+}
+
+/// What installs have added so far, the oldest first. Most of them add nothing here.
+fn added(layers: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(layers).into_iter().flatten().flatten().map(|entry| entry.path().join(ADDED));
+    let mut found: Vec<_> =
+        entries.filter(|layer| std::fs::read_dir(layer).is_ok_and(|mut files| files.next().is_some())).collect();
+    found.sort();
+    found
 }

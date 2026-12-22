@@ -121,3 +121,28 @@ fn a_service_cannot_redirect_the_log_of_another() {
     let error = lab.preview("[[services]]\nname = '../victim'\npages = true\ncommand = 'true'\n");
     assert!(error.contains("service names"), "{error}");
 }
+
+#[test]
+fn installs_of_one_run_do_not_get_in_each_others_way() {
+    if !Path::new(env!("HOME")).join(".cargo").is_dir() {
+        return;
+    }
+    let lab = lab();
+    // This makes it the folder of a run, whose installs share a layer.
+    fs::write(lab.dir.path().join("run.json"), "{}").unwrap();
+    let install = &|name: &str| lab.run(Purpose::AddDependency, &format!("sleep 0.3; echo ok > ~/.cargo/{name}"));
+    let worked = std::thread::scope(|scope| {
+        let both = ["fastproj-one", "fastproj-two"].map(|name| scope.spawn(move || install(name)));
+        both.map(|thread| thread.join().unwrap())
+    });
+    assert_eq!(worked, [true, true]);
+    // A sandbox that wrote a lot takes some time to go away.
+    let fill = "head -c 100M /dev/zero > ~/fill; mkdir ~/.cargo/many; cd ~/.cargo/many; seq 5000 | xargs touch";
+    assert!(lab.run(Purpose::AddDependency, fill) && install("fastproj-three"));
+    assert!(
+        lab.run(
+            Purpose::Check,
+            "cd ~/.cargo && test -e fastproj-one && test -e fastproj-two && test -e fastproj-three"
+        )
+    );
+}

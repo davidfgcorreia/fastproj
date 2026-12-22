@@ -26,7 +26,8 @@ use crate::{
     assistant::{self, Answer},
     design::Design,
     findings::Status,
-    github::{OpenRequest, Order, Plan, PullRequest},
+    github::{self, OpenRequest, Order, Plan, PullRequest},
+    local::{self, Work},
     preview::Preview,
     progress::Step,
     review::Review,
@@ -116,6 +117,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/setup/draft", post(draft_setup))
         .route("/api/setup/trial", post(try_setup))
         .route("/api/drawing", post(draw))
+        .route("/api/work", get(work).post(take_in_work))
         .route("/api/pull-requests", get(pull_requests))
         .route("/api/pull-requests/{number}", post(take_in))
         .route("/api/runs/{id}/comment", post(comment))
@@ -404,7 +406,7 @@ async fn draw(State(project): State<Arc<Project>>, Json(draw): Json<Draw>) -> Re
 }
 
 async fn pull_requests(State(project): State<Arc<Project>>) -> Result<Json<Vec<OpenRequest>>, Failure> {
-    Ok(Json(tokio::task::spawn_blocking(move || project.runs.pull_requests()).await??))
+    Ok(Json(tokio::task::spawn_blocking(move || github::list(&project.root)).await??))
 }
 
 async fn take_in(
@@ -412,7 +414,30 @@ async fn take_in(
     UrlPath(number): UrlPath<u64>,
     Json(options): Json<Options>,
 ) -> Result<Json<RunView>, Failure> {
-    let run = tokio::task::spawn_blocking(move || project.runs.take_in(number, options)).await??;
+    let take_in = move || project.runs.take_in(github::fetch(&project.root, number)?, options);
+    let run = tokio::task::spawn_blocking(take_in).await??;
+    drive(run.clone());
+    Ok(Json(RunView::of(&run)?))
+}
+
+async fn work(State(project): State<Arc<Project>>) -> Result<Json<Work>, Failure> {
+    Ok(Json(tokio::task::spawn_blocking(move || local::list(&project.root)).await??))
+}
+
+#[derive(Deserialize)]
+struct TakeWork {
+    /// `None` stands for what is not committed.
+    branch: Option<String>,
+    #[serde(default)]
+    options: Options,
+}
+
+async fn take_in_work(
+    State(project): State<Arc<Project>>,
+    Json(TakeWork { branch, options }): Json<TakeWork>,
+) -> Result<Json<RunView>, Failure> {
+    let take_in = move || project.runs.take_in(local::take(&project.root, branch.as_deref())?, options);
+    let run = tokio::task::spawn_blocking(take_in).await??;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
 }

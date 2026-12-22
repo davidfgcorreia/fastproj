@@ -13,7 +13,8 @@ use fastproj::{
     checks::CheckResult,
     design::Design,
     findings::Status,
-    github::Order,
+    github::{self, Order},
+    local,
     run::{
         Options, Run, RunDir, Runs, State,
         hooks::{self, Event, Input},
@@ -632,7 +633,7 @@ async fn a_pull_request_is_checked_without_an_agent() {
          echo later > later.txt; git add -A; git commit -qm later; git push -q origin HEAD:main",
     );
     let options = Options { model: None, budget_usd: 1.0, team: false, review: false };
-    let run = lab.runs.take_in(7, options).unwrap();
+    let run = lab.runs.take_in(github::fetch(&lab.repo, 7).unwrap(), options).unwrap();
     run.drive().await.unwrap();
     let state = run.run().unwrap();
     let test = check(&state, "npm run test");
@@ -640,4 +641,31 @@ async fn a_pull_request_is_checked_without_an_agent() {
     let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
     assert_eq!(files, ["new.txt", "ok.txt"], "only the changes of the pull request");
     assert_eq!(state.effort.turns, 0, "no agent ran");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn own_work_is_reviewed_without_touching_the_folder() {
+    let lab = lab("never used");
+    sh(
+        &lab.repo,
+        "git branch -M main; git checkout -qb idea; echo idea > idea.txt; git add -A; git commit -qm 'Add an idea'
+         git checkout -q main; echo later > later.txt; git add -A; git commit -qm later
+         echo staged > staged.txt; git add staged.txt; echo loose > loose.txt",
+    );
+    let before = sh(&lab.repo, "git status --porcelain; git branch; git stash list");
+    let work = local::list(&lab.repo).unwrap();
+    assert_eq!(work.uncommitted, 2);
+    let branches: Vec<_> = work.branches.iter().map(|it| (it.name.as_str(), it.commits, it.subject.as_str())).collect();
+    assert_eq!(branches, [("idea", 1, "Add an idea")]);
+
+    for (branch, expected) in [(None, vec!["loose.txt", "staged.txt"]), (Some("idea"), vec!["idea.txt"])] {
+        let options = Options { model: None, budget_usd: 1.0, team: false, review: false };
+        let run = lab.runs.take_in(local::take(&lab.repo, branch).unwrap(), options).unwrap();
+        run.drive().await.unwrap();
+        assert_eq!(run.run().unwrap().state, State::Ready, "{:?}", run.run().unwrap().checks);
+        let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
+        assert_eq!(files, expected);
+    }
+    let after = sh(&lab.repo, "git status --porcelain; git branch | grep -v fastproj/; git stash list");
+    assert_eq!(before, after);
 }

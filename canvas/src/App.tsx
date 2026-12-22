@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { type Analysis, fetchAnalysis, type Run } from "./api";
 import { DesignView } from "./DesignView";
-import { PullRequests } from "./PullRequests";
 import { RepoView } from "./RepoView";
 import { go, useRoute } from "./route";
+import { ReviewStart } from "./ReviewStart";
 import { RunList } from "./RunList";
 import { useRuns } from "./runs";
 import { Setup } from "./Setup";
@@ -35,7 +35,7 @@ export function App() {
           </button>
         ))}
           <button aria-pressed={route.type === "design"} onClick={() => go({ type: "design" })}>Design a feature</button>
-          <button aria-pressed={route.type === "pulls"} onClick={() => go({ type: "pulls" })}>Pull requests</button>
+          <button aria-pressed={route.type === "pulls"} onClick={() => go({ type: "pulls" })}>Review</button>
           <button aria-pressed={route.type === "setup"} onClick={() => go({ type: "setup" })}>Setup</button>
         </nav>
         <RunList runs={runs} selected={run?.id} />
@@ -50,7 +50,7 @@ export function App() {
           onStarted={started}
         />
       )}
-      {route.type === "pulls" && <PullRequests onStarted={started} />}
+      {route.type === "pulls" && <ReviewStart onStarted={started} />}
       {route.type === "setup" && <Setup />}
       {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} />}
       {route.type === "run" && !run && (

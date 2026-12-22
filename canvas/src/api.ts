@@ -51,8 +51,8 @@ export type Run = {
     cost_usd: number; turns: number; model_seconds: number; sent_back: number; models: string[];
     input_tokens: number; cached_tokens: number; output_tokens: number;
   };
-  /** The pull request this is about. Null when an agent builds a design. */
-  source: OpenRequest | null;
+  /** Where finished code came from. Null when an agent builds a design. */
+  source: ({ type: "pull-request" } & OpenRequest) | { type: "local"; branch: string | null } | null;
   progress: Step[];
   checks: CheckResult[];
 };
@@ -156,6 +156,9 @@ export const trySetup = (toml: string) => post<Trial>("/api/setup/trial", { toml
 export type OpenRequest = { number: number; title: string; url: string; isDraft: boolean; author: { login: string } };
 export const fetchPullRequests = () => request<OpenRequest[]>("/api/pull-requests");
 export const takeIn = (number: number) => post<Run>(`/api/pull-requests/${number}`, {});
+export type Work = { uncommitted: number; branches: { name: string; commits: number; subject: string }[] };
+export const fetchWork = () => request<Work>("/api/work");
+export const takeInWork = (branch: string | null) => post<Run>("/api/work", { branch });
 export const commentOnSource = (id: string) => post<null>(`/api/runs/${id}/comment`);
 export const fixFindings = (id: string, findings: number[], note: string) => post<Run>(`/api/runs/${id}/fix`, { findings, note });
 export const markFinding = (id: string, index: number, status: Finding["status"]) =>

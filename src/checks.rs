@@ -406,11 +406,11 @@ pub fn set_up(root: &Path, packages: &[Package]) -> Vec<CheckResult> {
 }
 
 /// Installs the dependencies of code that somebody else wrote, which can run their scripts.
+///
+/// One at a time: package managers lock what packages share with files in `/tmp`, and each sandbox has its own.
 pub fn set_up_untrusted(place: &Place, packages: &[Package]) -> Vec<CheckResult> {
-    let set_up = |package: &Package| {
-        package.setup.iter().map(|command| package.run_for(Purpose::AddDependency, place, command)).collect()
-    };
-    for_each_package(packages, set_up).into_iter().map(|outcome| outcome.result).collect()
+    let commands = packages.iter().flat_map(|package| package.setup.iter().map(move |command| (package, command)));
+    commands.map(|(package, command)| package.run_for(Purpose::AddDependency, place, command).result).collect()
 }
 
 pub fn after_edit(root: &Path, packages: &[Package], file: &str) -> Vec<CheckResult> {

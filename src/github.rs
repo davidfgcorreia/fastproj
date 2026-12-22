@@ -14,7 +14,7 @@ use crate::{
     demo::{Action, Recording},
     findings::{Finding, Findings, Severity, Status},
     git::git,
-    run::Run,
+    run::{Run, Source, TakenIn},
 };
 
 /// Everything that would become visible to others. The user reads it first.
@@ -192,15 +192,8 @@ pub fn list(repo: &Path) -> Result<Vec<OpenRequest>> {
     Ok(serde_json::from_str(&gh(repo, &["pr", "list", "--limit", "50", "--json", FIELDS], None)?)?)
 }
 
-/// A pull request whose commits are now in the local repository.
-pub struct Fetched {
-    pub request: OpenRequest,
-    pub head: String,
-    /// Where it left the branch it wants to go into.
-    pub base: String,
-}
-
-pub fn fetch(repo: &Path, number: u64) -> Result<Fetched> {
+/// Fetches the commits of a pull request into the local repository.
+pub fn fetch(repo: &Path, number: u64) -> Result<TakenIn> {
     let request: OpenRequest =
         serde_json::from_str(&gh(repo, &["pr", "view", &number.to_string(), "--json", FIELDS], None)?)?;
     let remote = remote(repo)?;
@@ -212,7 +205,8 @@ pub fn fetch(repo: &Path, number: u64) -> Result<Fetched> {
     let head = fetch(&format!("refs/pull/{number}/head"))?;
     let base =
         git(repo, &["merge-base", &target, &head]).context("the pull request shares no history with its target")?;
-    Ok(Fetched { request, head, base })
+    let (title, goal) = (request.title.clone(), request.body.clone());
+    Ok(TakenIn { title, goal, head, base, source: Source::PullRequest(request) })
 }
 
 /// Adds the open findings to a pull request as one review.

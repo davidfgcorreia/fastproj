@@ -68,9 +68,9 @@ export function CommentOnSource({ run, open }: { run: Run; open: number }) {
   const [message, setMessage] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   const { source } = run;
-  if (!source) return null;
+  if (source?.type !== "pull-request") return null;
   function send() {
-    if (!source || !window.confirm(`Send ${open} review comments to ${source.url}? They appear under your name.`)) return;
+    if (source?.type !== "pull-request" || !window.confirm(`Send ${open} review comments to ${source.url}? They appear under your name.`)) return;
     setIsBusy(true);
     commentOnSource(run.id).then(() => setMessage("Sent."), (reason: Error) => setMessage(reason.message)).finally(() => setIsBusy(false));
   }

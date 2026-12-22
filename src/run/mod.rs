@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub use self::activity::{Activity, ActivityPage, Effort};
@@ -34,7 +34,7 @@ use crate::{
     findings::{self, Findings, Status, Subject},
     git::IGNORED,
     git::git,
-    github::{self, Fetched, OpenRequest, Order, Plan, PullRequest},
+    github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::Graph,
     preview::Preview,
     progress::{Progress, Step},
@@ -94,12 +94,39 @@ pub struct Options {
     pub review: bool,
 }
 
+impl Default for Options {
+    fn default() -> Self {
+        Self { model: None, budget_usd: default_budget(), team: false, review: yes() }
+    }
+}
+
 fn yes() -> bool {
     true
 }
 
 fn default_budget() -> f64 {
     30.0
+}
+
+/// Where code that was already finished came from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Source {
+    PullRequest(OpenRequest),
+    /// A branch of the user, or what they have not committed.
+    Local {
+        branch: Option<String>,
+    },
+}
+
+/// Finished code to check and review. Its commits are in the user's repository.
+pub struct TakenIn {
+    pub title: String,
+    pub goal: String,
+    pub head: String,
+    /// The commit it is compared with.
+    pub base: String,
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,9 +141,9 @@ pub struct Run {
     pub branch: String,
     pub base: String,
     pub session: String,
-    /// The pull request this is about. `None` when an agent builds a design.
+    /// Where finished code came from. `None` when an agent builds a design.
     #[serde(default)]
-    pub source: Option<OpenRequest>,
+    pub source: Option<Source>,
     #[serde(default)]
     pub effort: Effort,
     pub checks: Vec<CheckResult>,
@@ -186,7 +213,7 @@ impl RunDir {
         );
         let preview = self.fresh_app(&run.workspace, &run, "live-app")?;
         // Without a demo, or without Chrome, the pages open the way a new visitor sees them.
-        if let Ok(demo) = Demo::read(&run.workspace)
+        if let Some(demo) = self.demo(&run)
             && let Ok(mut browser) = Browser::open()
         {
             demo.rush(&mut browser, &preview.url);
@@ -247,18 +274,13 @@ impl Runs {
         self.add(design, options, None)
     }
 
-    pub fn pull_requests(&self) -> Result<Vec<OpenRequest>> {
-        github::list(&self.repo)
+    /// Checks and reviews finished code like the work of an agent.
+    pub fn take_in(&self, taken: TakenIn, options: Options) -> Result<RunDir> {
+        let (title, goal) = (taken.title.clone(), taken.goal.clone());
+        self.add(Design { title, goal, blocks: Vec::new(), links: Vec::new() }, options, Some(taken))
     }
 
-    /// Takes a pull request in, to check and review it like the work of an agent.
-    pub fn take_in(&self, number: u64, options: Options) -> Result<RunDir> {
-        let fetched = github::fetch(&self.repo, number)?;
-        let OpenRequest { title, body, .. } = fetched.request.clone();
-        self.add(Design { title, goal: body, blocks: Vec::new(), links: Vec::new() }, options, Some(fetched))
-    }
-
-    fn add(&self, design: Design, options: Options, fetched: Option<Fetched>) -> Result<RunDir> {
+    fn add(&self, design: Design, options: Options, taken: Option<TakenIn>) -> Result<RunDir> {
         ensure!(options.budget_usd > 0.0, "the spending limit must be above zero");
         let created_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
         let id = format!("{}-{created_at}", slug(&design.title));
@@ -266,7 +288,7 @@ impl Runs {
         fs::create_dir(&dir.0)?;
         let branch = format!("fastproj/{id}");
         fs::write(dir.file(IGNORED), format!("{}\n{}/\n", worktree::ignored_everywhere(&self.repo), demo::FOLDER))?;
-        let commit = fetched.as_ref().map_or("HEAD", |fetched| &fetched.head);
+        let commit = taken.as_ref().map_or("HEAD", |taken| &taken.head);
         let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch, commit)?;
         dir.save(&Run {
             id,
@@ -276,8 +298,8 @@ impl Runs {
             created_at,
             workspace: worktree.workspace,
             branch,
-            base: fetched.as_ref().map_or(worktree.base, |fetched| fetched.base.clone()),
-            source: fetched.map(|fetched| fetched.request),
+            base: taken.as_ref().map_or(worktree.base, |taken| taken.base.clone()),
+            source: taken.map(|taken| taken.source),
             session: uuid::Uuid::new_v4().to_string(),
             effort: Effort::default(),
             checks: Vec::new(),
@@ -521,7 +543,24 @@ impl RunDir {
         let app = self.fresh_app(&run.workspace, run, "demo-app")?;
         let recording = demo.play(&mut Browser::open()?, &app.url, &self.file("demo"))?;
         self.write(RECORDING, &recording)?;
-        Ok(recording.problem())
+        let problem = recording.problem();
+        if problem.is_none() && !demo.start.is_empty() {
+            fs::write(self.way_in()?, serde_json::to_vec(&demo.start)?)?;
+        }
+        Ok(problem)
+    }
+
+    /// Where the runs of this repo keep the steps that get into the app, such as signing in.
+    fn way_in(&self) -> Result<PathBuf> {
+        Ok(self.0.parent().context("a run lies in the folder of its repo")?.join("way-in.json"))
+    }
+
+    /// The demo of this run. Without one, only the way in that worked for an earlier run.
+    fn demo(&self, run: &Run) -> Option<Demo> {
+        Demo::read(&run.workspace).ok().or_else(|| {
+            let start = serde_json::from_slice(&fs::read(self.way_in().ok()?).ok()?).ok()?;
+            Some(Demo { start, steps: Vec::new() })
+        })
     }
 
     /// Starts an app that nobody has used yet. `folder` holds its data.
@@ -547,7 +586,7 @@ impl RunDir {
         ensure!(runs, "Add a fastproj.toml that says how to run the app, to measure its speed.");
         let paths = report::choose_pages(&self.review()?);
         ensure!(!paths.is_empty(), "There is no page that opens without a value in its address.");
-        let demo = Demo::read(&run.workspace).ok();
+        let demo = self.demo(run);
         let new = self.fresh_app(&run.workspace, run, "new-app")?;
         let mut new_app = App::enter(&new.url, demo.as_ref())?;
         let old = || -> Result<(Preview, App)> {
@@ -609,7 +648,7 @@ impl RunDir {
     /// Adds the open findings to the pull request this run is about.
     pub fn comment(&self) -> Result<()> {
         let run = self.run()?;
-        let source = run.source.as_ref().context("this run is not about a pull request")?;
+        let Some(Source::PullRequest(source)) = &run.source else { bail!("this run is not about a pull request") };
         let findings = self.report()?.findings.context("there is no review yet")?;
         github::comment_on(&self.repo_of(&run)?, &source.url, &findings)
     }
