@@ -1,6 +1,10 @@
 //! What a run changed, as one graph that holds both versions.
 
-use std::{collections::BTreeMap, ops::RangeInclusive, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+    path::Path,
+};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -8,6 +12,7 @@ use serde::Serialize;
 use crate::{
     git::git,
     graph::{Graph, Link, Node},
+    reach::{Reached, reached},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -47,6 +52,8 @@ pub struct Review {
     pub nodes: Vec<Changed<Node>>,
     pub links: Vec<Changed<Link>>,
     pub files: Vec<FileDiff>,
+    /// Pages that did not change themselves, but can notice what did.
+    pub reached: Vec<Reached>,
 }
 
 pub fn compare(before: Graph, after: Graph, files: Vec<FileDiff>) -> Review {
@@ -59,7 +66,11 @@ pub fn compare(before: Graph, after: Graph, files: Vec<FileDiff>) -> Review {
     };
     let nodes = merge(before.nodes, after.nodes, |node| node.id.clone(), is_touched);
     let links = merge(before.links, after.links, |link| link.key.clone(), |_| false);
-    Review { nodes, links, files }
+    let changed_nodes = nodes.iter().filter(|node| node.change != Change::Same).map(|node| &node.item.id);
+    let changed_links = links.iter().filter(|link| link.change != Change::Same).map(|link| &link.item.key.from);
+    let changed: BTreeSet<_> = changed_nodes.chain(changed_links).cloned().collect();
+    let reached = reached(links.iter().map(|link| &link.item), &changed.into_iter().collect::<Vec<_>>());
+    Review { nodes, links, files, reached }
 }
 
 fn merge<T, K: Ord>(

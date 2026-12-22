@@ -58,8 +58,9 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}
       <aside hidden={selection !== undefined}>
         <RunPanel
-          run={run} files={files} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
+          run={run} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
           onOpenFile={(file) => setSelection({ type: "file", file })}
+          onOpenBlock={(id) => { view.focus(id); setSelection({ type: "node", id }); }}
         />
       </aside>
       {selection && (

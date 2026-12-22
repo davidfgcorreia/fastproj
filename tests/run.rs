@@ -1164,10 +1164,7 @@ async fn a_merge_that_is_refused_or_fails_leaves_no_trace() {
     refuses_to_merge(&lab, &run, "ok.txt");
     sh(&lab.repo, "git checkout ok.txt; chmod 555 ro");
     refuses_to_merge(&lab, &run, "nothing was merged");
-    assert_eq!(
-        sh(&lab.repo, "cat local.cfg ok.txt; ls gone.txt; ls new 2> /dev/null || true"),
-        "secret\nokgone.txt\n"
-    );
+    assert_eq!(sh(&lab.repo, "cat local.cfg ok.txt; ls gone.txt; ls new 2> /dev/null || true"), "secret\nokgone.txt\n");
     sh(&lab.repo, "chmod 755 ro");
     assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
     assert_eq!(

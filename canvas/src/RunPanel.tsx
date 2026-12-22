@@ -1,6 +1,6 @@
 import { ActivityFeed } from "./ActivityFeed";
 import { useState } from "react";
-import { type Activity, type CheckResult, deleteRun, type FileDiff, type Results, type Run } from "./api";
+import { type Activity, type CheckResult, deleteRun, type FileDiff, type Reached, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { Merge } from "./Merge";
@@ -8,6 +8,7 @@ import { Numbers } from "./Numbers";
 import { PageLooks } from "./PageLooks";
 import { CommentOnSource, PullRequest } from "./PullRequest";
 import { relative } from "./paths";
+import { ReachList } from "./Reach";
 import { RunActions } from "./RunActions";
 import { Progress } from "./Progress";
 import { Team } from "./Team";
@@ -45,15 +46,17 @@ function DeleteRun({ run, onDeleted }: { run: Run; onDeleted: (id: string) => vo
   );
 }
 
-export function RunPanel({ run, files, activity, results, onResults, onChange, onDeleted, onOpenFile }: {
+export function RunPanel({ run, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
   run: Run;
   files: FileDiff[] | undefined;
+  reached: Reached[];
   activity: { items: Activity[]; error: string | undefined };
   results: Results | undefined;
   onResults: (results: Results) => void;
   onChange: (run: Run) => void;
   onDeleted: (id: string) => void;
   onOpenFile: (file: string) => void;
+  onOpenBlock: (id: string) => void;
 }) {
   const { state, workspace } = run;
   return (
@@ -69,6 +72,10 @@ export function RunPanel({ run, files, activity, results, onResults, onChange, o
       {results?.findings && (
         <FindingList run={run} findings={results.findings} onResults={onResults} onChange={onChange} onOpenFile={onOpenFile} />
       )}
+      {reached.length > 0 && <>
+        <h3>Unchanged pages that can notice this</h3>
+        <ReachList reached={reached} onOpen={onOpenBlock} />
+      </>}
       {results?.report && <PageLooks runId={run.id} report={results.report} />}
       <h3>Checks</h3>
       {run.checks.length === 0 ? <p className="quiet">No checks have run yet.</p> : (

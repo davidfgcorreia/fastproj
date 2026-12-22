@@ -13,6 +13,7 @@ pub mod graph;
 pub mod local;
 pub mod preview;
 pub mod progress;
+pub mod reach;
 pub mod report;
 pub mod review;
 pub mod run;

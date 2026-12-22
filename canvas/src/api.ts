@@ -15,7 +15,10 @@ export type Review = {
   nodes: (GraphNode & { change: Change })[];
   links: (GraphLink & { change: Change })[];
   files: FileDiff[];
+  reached: Reached[];
 };
+/** A page that can notice a change. It uses the block, or shows data that the block writes. */
+export type Reached = { page: string; why: "uses" | "data"; through: string[] };
 
 export type State =
   | { name: "queued" }
@@ -136,6 +139,7 @@ const post = <T>(url: string, body?: object) =>
 export const fetchAnalysis = () => request<Analysis>("/api/analysis");
 export const fetchExcerpt = ({ file, line }: Location) =>
   request<Excerpt>(`/api/source?${new URLSearchParams({ file, line: String(line) })}`);
+export const fetchReach = (block: string) => request<Reached[]>(`/api/reach?${new URLSearchParams({ block })}`);
 export const fetchRuns = () => request<Run[]>("/api/runs");
 export const startRun = (design: Design, options: Run["options"]) => post<Run>("/api/runs", { design, ...options });
 export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/review`);

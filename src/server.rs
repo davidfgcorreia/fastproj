@@ -27,9 +27,11 @@ use crate::{
     design::Design,
     findings::Status,
     github::{self, OpenRequest, Order, Plan, PullRequest},
+    graph::{Graph, NodeId},
     local::{self, MergePlan, Work},
     preview::Preview,
     progress::Step,
+    reach::{Reached, reached},
     report::Shot,
     review::Review,
     run::{ActivityPage, Options, Results, Run, RunDir, Runs},
@@ -50,6 +52,8 @@ pub struct Project {
     previews: Mutex<HashMap<String, Arc<Mutex<Option<Preview>>>>>,
     /// Only one trial at a time, because they share a checkout.
     setup: Mutex<()>,
+    /// The graph that the user looks at.
+    graph: Mutex<Option<Graph>>,
 }
 
 impl Project {
@@ -59,6 +63,7 @@ impl Project {
             runs: Runs::open(&root, data)?,
             previews: Mutex::default(),
             setup: Mutex::default(),
+            graph: Mutex::default(),
             root,
             data: data.to_owned(),
         })
@@ -104,6 +109,7 @@ pub fn router(project: Project, key: String) -> Router {
     let api = Router::new()
         .route("/api/analysis", get(analysis))
         .route("/api/source", get(source))
+        .route("/api/reach", get(reach))
         .route("/api/runs", get(list_runs).post(start_run))
         .route("/api/runs/{id}", get(show_run))
         .route("/api/runs/{id}/activity", get(activity))
@@ -163,8 +169,28 @@ struct AnalysisReply {
 
 async fn analysis(State(project): State<Arc<Project>>) -> Result<Json<AnalysisReply>, Failure> {
     let repo = project.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let analysis = tokio::task::spawn_blocking(move || analyze(&project.root)).await.context("analysis stopped")??;
+    let work = move || -> anyhow::Result<Analysis> {
+        let analysis = analyze(&project.root)?;
+        *project.graph.lock().unwrap_or_else(PoisonError::into_inner) = Some(analysis.architecture.clone());
+        Ok(analysis)
+    };
+    let analysis = tokio::task::spawn_blocking(work).await.context("analysis stopped")??;
     Ok(Json(AnalysisReply { repo, analysis }))
+}
+
+#[derive(Deserialize)]
+struct ReachQuery {
+    block: NodeId,
+}
+
+/// The pages that can notice a change of a block in the graph the user looks at.
+async fn reach(
+    State(project): State<Arc<Project>>,
+    Query(query): Query<ReachQuery>,
+) -> Result<Json<Vec<Reached>>, Failure> {
+    let graph = project.graph.lock().unwrap_or_else(PoisonError::into_inner);
+    let links = graph.as_ref().map(|graph| graph.links.iter()).into_iter().flatten();
+    Ok(Json(reached(links, &[query.block])))
 }
 
 #[derive(Deserialize)]

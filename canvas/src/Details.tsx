@@ -2,6 +2,7 @@ import type { FileDiff, Finding, Location } from "./api";
 import { CHANGE_WORDS } from "./change";
 import { Diff } from "./Diff";
 import type { ShownGraph } from "./GraphCanvas";
+import { Reach } from "./Reach";
 import { linkId, type Selection } from "./selection";
 import { Source } from "./Source";
 
@@ -54,6 +55,7 @@ export function Details({ selection, graph, code, onSelect }: {
             </button>
           </li>
         ))}</ul>
+        {code.type === "repo" && <Reach key={node.id} block={node.id} onOpen={(id) => onSelect({ type: "node", id })} />}
         <Diffs code={code} locations={[node.location, ...(node.parts ?? []), ...links.flatMap((link) => link.evidence)]} />
       </>
     );

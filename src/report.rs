@@ -310,7 +310,7 @@ const MEASURE: &str = r#"async (quiet) => {
   return { shown, status, path: location.pathname, requests: requests().map((entry) => ({ path: new URL(entry.name).pathname, ms: entry.duration })) };
 }"#;
 
-/// The pages worth measuring: new and changed ones first, and none that need a value in their address.
+/// The pages worth measuring: new and changed ones first, then those that notice the change, and none that need a value in their address.
 pub fn choose_pages(review: &Review) -> Vec<(String, bool)> {
     const MOST: usize = 4;
     let mut pages: Vec<_> = review
@@ -318,10 +318,11 @@ pub fn choose_pages(review: &Review) -> Vec<(String, bool)> {
         .iter()
         .filter(|node| node.item.kind == NodeKind::Page && !node.item.label.contains([':', '{', '$', '*', '[']))
         .filter_map(|node| {
+            let reached = review.reached.iter().position(|reached| reached.page == node.item.id);
             let rank = match node.change {
                 Change::Added => 0,
                 Change::Changed => 1,
-                Change::Same => 2,
+                Change::Same => reached.map_or(usize::MAX, |place| place + 2),
                 Change::Removed => return None,
             };
             Some((rank, node.item.label.clone()))
