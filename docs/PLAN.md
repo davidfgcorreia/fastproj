@@ -130,3 +130,10 @@ Decided with the user on 2026-12-22.
 - A ticket that cannot be finished becomes *Needs you*. Tickets that do not depend on it go on.
 - Every ticket gets checks and an AI review. At the end the whole feature is tested, what broke between tickets is fixed, and the user reviews once.
 - Nothing is published to GitHub by itself.
+
+## Pages, tasks and reviewing (decided 2026-12-22)
+
+- The pages are in a sidebar on the left. The bar on top has tasks only: first those that need somebody, with the reason, then those being worked on, then those ready for review. Finished and cancelled ones fold behind a button.
+- **Files** is a map like Architecture: each folder is a box with arrows to the folders it uses. Zooming in shows its files, and a click on a file its code.
+- **A review** opens on the whole project as boxes of modules. Boxes with changes have icons with counts: added, changed, removed, problems found. The others are faded. Zooming in shows the blocks.
+- The sidebar on the right of a review has the demo, how to check it by hand, the problems found, checks and benchmarks. The buttons to decide are always in view at the bottom.

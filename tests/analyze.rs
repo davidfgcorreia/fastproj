@@ -388,3 +388,31 @@ fn a_helper_with_a_host_in_front_is_judged_by_that_host() {
         assert_eq!(targets(&graph, "page:/a"), expected, "{body}");
     }
 }
+
+/// A table library gets a list of columns, and a column draws a component.
+#[test]
+fn a_block_renders_what_is_in_the_columns_it_hands_to_a_table() {
+    let graph = graph_of(&[
+        ("src/Done.tsx", "export function Done() {\n  return <input type=\"checkbox\" />\n}\n"),
+        (
+            "src/columns.tsx",
+            "import { Done } from \"./Done\"\n\nexport const columns = [\n  {\n    id: \"done\",\n    cell: () => (\n      <Done />\n    ),\n  },\n]\n",
+        ),
+        ("src/Table.tsx", "export function Table({ columns }) {\n  return <table>{columns.length}</table>\n}\n"),
+        (
+            "src/List.tsx",
+            "import { Table } from \"./Table\"\nimport { columns } from \"./columns\"\n\nexport function List() {\n  return <Table columns={columns} />\n}\n",
+        ),
+        // Has columns of its own.
+        (
+            "src/Other.tsx",
+            "import { Table } from \"./Table\"\n\nexport function Other() {\n  const columns = []\n  return <Table columns={columns} />\n}\n",
+        ),
+        (
+            "src/App.tsx",
+            "import { List } from \"./List\"\nimport { Other } from \"./Other\"\n\nexport function App() {\n  return <div><List /><Other /></div>\n}\n",
+        ),
+    ]);
+    assert_eq!(targets(&graph, "component:List"), ["component:Done Guessed", "component:Table Proven"]);
+    assert_eq!(targets(&graph, "component:Other"), ["component:Table Proven"]);
+}

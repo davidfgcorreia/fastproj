@@ -19,6 +19,10 @@ pub struct Facts {
     pub routes: Vec<Route>,
     pub requests: Vec<Request>,
     pub pages: Vec<Page>,
+    /// Components in tags, such as `<Total />`.
+    pub tags: Vec<Mention>,
+    /// Names that are handed on, as in `<Table columns={columns} />` and `useTable({ columns })`.
+    pub handed_on: Vec<Mention>,
     pub python: Python,
     pub orm: Orm,
     pub bundles: Bundles,
@@ -93,6 +97,11 @@ pub struct Page {
     pub location: Location,
 }
 
+pub struct Mention {
+    pub name: String,
+    pub location: Location,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     Sql,
@@ -158,6 +167,7 @@ impl Facts {
                         self.read_client_request(&code, node);
                         self.read_helper(&code, node);
                         self.read_page(&code, node);
+                        self.read_mention(&code, node);
                         self.orm.read(&code, node, &mut self.tables);
                         self.bundles.read(&code, node);
                     }
@@ -394,6 +404,30 @@ impl Facts {
                 helper: None,
                 location: code.at(node),
             });
+        }
+    }
+
+    fn read_mention(&mut self, code: &Code, node: Node) {
+        let mention = |name: &str| Mention { name: name.to_owned(), location: code.at(node) };
+        match node.kind() {
+            "jsx_self_closing_element" | "jsx_opening_element" => {
+                let name = code.field(node, "name");
+                if name.starts_with(char::is_uppercase) && !name.contains('.') {
+                    self.tags.push(mention(name));
+                }
+            }
+            "shorthand_property_identifier" => self.handed_on.push(mention(code.text(node))),
+            "identifier" => {
+                let is_handed_on = node.parent().is_some_and(|parent| match parent.kind() {
+                    "jsx_expression" | "arguments" => true,
+                    "pair" => parent.child_by_field_name("value") == Some(node),
+                    _ => false,
+                });
+                if is_handed_on {
+                    self.handed_on.push(mention(code.text(node)));
+                }
+            }
+            _ => {}
         }
     }
 

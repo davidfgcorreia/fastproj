@@ -149,10 +149,40 @@ impl<'a> Functions<'a> {
     }
 }
 
+/// The links of lists that hold components, such as the columns of a table. CodeGraph does not see tags in a value, nor
+/// who uses the value.
+fn held_components(symbols: &SymbolGraph, functions: &Functions, facts: &Facts) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    let mut holders = HashMap::<&str, Vec<&Symbol>>::new();
+    for tag in &facts.tags {
+        let Some(holder) = functions.enclosing(&tag.location).filter(|symbol| symbol.is_value()) else { continue };
+        if let Some(target) = functions.named(&tag.location.file, &tag.name).filter(|target| target.is_component()) {
+            edges.push(Edge::reference(holder, target, tag.location.line));
+            holders.entry(&holder.name).or_default().push(holder);
+        }
+    }
+    let held = symbols.edges.iter().filter(|edge| edge.kind == "references").filter_map(|edge| symbols.ends(edge));
+    for (holder, _) in held.filter(|(source, target)| source.is_value() && target.is_component()) {
+        holders.entry(&holder.name).or_default().push(holder);
+    }
+    for mention in &facts.handed_on {
+        let file = mention.location.file.as_str();
+        let is_seen = |holder: &&&Symbol| holder.file == file || functions.used_by_file.contains(&(file, &holder.id));
+        let Some(holder) = holders.get(mention.name.as_str()).and_then(|named| named.iter().find(is_seen)) else {
+            continue;
+        };
+        if let Some(user) = functions.enclosing(&mention.location).filter(|user| user.id != holder.id) {
+            edges.push(Edge::reference(user, holder, mention.location.line));
+        }
+    }
+    edges
+}
+
 pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
     let functions = Functions::new(symbols);
+    let held = held_components(symbols, &functions, facts);
     let mut outgoing = HashMap::<&str, Vec<&Edge>>::new();
-    for edge in &symbols.edges {
+    for edge in symbols.edges.iter().chain(&held) {
         outgoing.entry(edge.source.as_str()).or_default().push(edge);
     }
 
@@ -209,7 +239,7 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
 
     let mut steps = HashMap::<&str, Vec<Step>>::new();
     let mut unresolved = Vec::new();
-    for edge in &symbols.edges {
+    for edge in symbols.edges.iter().chain(&held) {
         let Some((source, target)) = symbols.ends(edge) else { continue };
         let location = Location { file: source.file.clone(), line: edge.line.unwrap_or(source.start) };
         // CodeGraph reads a method it cannot see as GET.

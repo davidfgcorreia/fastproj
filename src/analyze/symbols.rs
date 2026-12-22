@@ -38,6 +38,11 @@ pub struct Edge {
 }
 
 impl Edge {
+    pub fn reference(source: &Symbol, target: &Symbol, line: u32) -> Self {
+        let [source, target] = [source, target].map(|symbol| symbol.id.clone());
+        Self { source, target, kind: "references".to_owned(), line: Some(line), synthesized_by: None }
+    }
+
     pub fn is_render(&self) -> bool {
         self.synthesized_by.as_deref() == Some("jsx-render")
     }
