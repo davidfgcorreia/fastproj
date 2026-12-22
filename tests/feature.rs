@@ -540,12 +540,15 @@ async fn a_pause_while_a_ticket_takes_in_the_others_keeps_its_agent_still() {
         lab.planned(vec![ticket(1, "echo one > shared.txt", &[]), ticket(2, "sleep 2; echo two > shared.txt", &[])]);
     lab.hold("rerere.enabled=false merge");
     lab.build(&id);
+    lab.until_held().await;
+    // The one that was not first.
+    let late = lab.features.get(&id).unwrap().tickets.iter().find(|ticket| !ticket.is_joined).unwrap().number;
     let feature = id.clone();
-    lab.meanwhile(move |features| features.pause(&feature, Some(2))).await.unwrap();
+    lab.meanwhile(move |features| features.pause(&feature, Some(late))).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
-    let run = lab.run_of(&id, 2);
-    assert_eq!((run.run().unwrap().effort.turns, lab.statuses(&id)[1].clone()), (2, json!("paused")));
-    lab.resume(&id, Some(2));
+    let turns = lab.run_of(&id, late).run().unwrap().effort.turns;
+    assert_eq!((turns, lab.statuses(&id)[late as usize - 1].clone()), (2, json!("paused")));
+    lab.resume(&id, Some(late));
     lab.until_whole(&id).await;
     assert!(!sh(&lab.repo, &format!("git show fastproj/feature-{id}:shared.txt")).contains("<<<"));
 }
