@@ -86,7 +86,13 @@ export type Finding = {
 };
 /** `problem` says why there is no review. */
 export type Findings = { summary: string; items: Finding[]; cost_usd: number; problem: string | null };
-export type Results = { report: Report | null; recording: Recording | null; findings: Findings | null };
+export type Results = { report: Report | null; recording: Recording | null; findings: Findings | null; pull_request: PullRequest | null };
+export type PullRequest = { url: string };
+export type Plan = {
+  repo: string; is_private: boolean; into: string; branch: string; title: string; body: string;
+  comments: number; unpublished: string[];
+};
+export type Order = { title: string; body: string; is_draft: boolean; with_findings: boolean };
 
 /** `agent` is the member of a team. It is null for the lead, or for an agent that works alone. */
 export type Activity = { agent: string | null } & (
@@ -135,6 +141,8 @@ export const fetchActivity = (id: string, after: number) =>
 export const startPreview = (id: string) => post<{ url: string }>(`/api/runs/${id}/preview`);
 export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
 export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
+export const fetchPlan = (id: string) => request<Plan>(`/api/runs/${id}/pull-request`);
+export const publish = (id: string, order: Order) => post<PullRequest>(`/api/runs/${id}/pull-request`, order);
 export const fixFindings = (id: string, findings: number[], note: string) => post<Run>(`/api/runs/${id}/fix`, { findings, note });
 export const markFinding = (id: string, index: number, status: Finding["status"]) =>
   post<Results>(`/api/runs/${id}/findings/${index}`, { status });

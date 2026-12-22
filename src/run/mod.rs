@@ -33,6 +33,8 @@ use crate::{
     design::Design,
     findings::{self, Findings, Status, Subject},
     git::IGNORED,
+    git::git,
+    github::{self, Order, Plan, PullRequest},
     graph::Graph,
     preview::Preview,
     progress::{Progress, Step},
@@ -47,6 +49,7 @@ const WRITTEN: &str = "written.txt";
 const FINDINGS: &str = "findings.json";
 /// What the review of an earlier turn said.
 const EARLIER_FINDINGS: &str = "earlier-findings.json";
+const PULL_REQUEST: &str = "pull-request.json";
 const PROGRESS: &str = "progress.json";
 const REPORT: &str = "report.json";
 const RECORDING: &str = "recording.json";
@@ -121,6 +124,7 @@ pub struct Results {
     report: Option<Report>,
     recording: Option<Recording>,
     findings: Option<Findings>,
+    pull_request: Option<PullRequest>,
 }
 
 /// The folder that holds one run.
@@ -517,6 +521,31 @@ impl RunDir {
         found.unwrap_or_else(|error| Findings { problem: Some(format!("{error:#}")), ..Findings::default() })
     }
 
+    pub fn pull_request_plan(&self) -> Result<Plan> {
+        let run = self.run()?;
+        ensure!(is_waiting(&run.state), "this run is still in progress");
+        let results = self.report()?;
+        github::plan(&self.repo_of(&run)?, &run, results.findings.as_ref(), results.recording.as_ref())
+    }
+
+    /// Makes the work visible to others. Only call this after the user has seen the plan.
+    pub fn publish(&self, order: &Order) -> Result<PullRequest> {
+        let plan = self.pull_request_plan()?;
+        let run = self.run()?;
+        worktree::commit(&run)?;
+        let results = self.report()?;
+        let repo = self.repo_of(&run)?;
+        let request = github::publish(&repo, &run, &plan, order, results.findings.as_ref(), results.pull_request)?;
+        self.write(PULL_REQUEST, &request)?;
+        Ok(request)
+    }
+
+    /// The user's own repository, whose settings say where to push.
+    fn repo_of(&self, run: &Run) -> Result<PathBuf> {
+        let shared = git(&run.workspace, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        Ok(Path::new(&shared).parent().context("the repo has no folder")?.to_owned())
+    }
+
     pub fn mark_finding(&self, index: usize, status: Status) -> Result<()> {
         self.locked(|_| {
             let mut findings: Findings = self.read(FINDINGS)?;
@@ -552,6 +581,7 @@ impl RunDir {
         let read = |name| self.file(name).exists().then_some(name);
         Ok(Results {
             report: read(REPORT).map(|name| self.read(name)).transpose()?,
+            pull_request: read(PULL_REQUEST).map(|name| self.read(name)).transpose()?,
             findings: read(FINDINGS).map(|name| self.read(name)).transpose()?,
             recording: read(RECORDING).map(|name| self.read(name)).transpose()?,
         })

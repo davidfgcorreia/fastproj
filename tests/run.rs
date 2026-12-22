@@ -13,6 +13,7 @@ use fastproj::{
     checks::CheckResult,
     design::Design,
     findings::Status,
+    github::Order,
     run::{
         Options, Run, RunDir, Runs, State,
         hooks::{self, Event, Input},
@@ -34,6 +35,15 @@ case "$act" in
   break) rm ok.txt; result success false;;
   sh:*) sh -c "${act#sh:}"; result success false;;
   hang) echo part > part.txt; trap '' TERM; while :; do sleep 0.1; done;;
+esac
+"#;
+
+/// Stands in for GitHub, so tests never publish anything. It writes down what it was told.
+const GH: &str = r#"#!/bin/sh
+{ echo "gh $*"; cat; echo; } >> ../github.log
+case "$1 $2" in
+  "repo view") echo '{"nameWithOwner":"me/shop","isPrivate":true,"defaultBranchRef":{"name":"main"}}';;
+  "pr create") echo https://github.com/me/shop/pull/7;;
 esac
 "#;
 
@@ -60,7 +70,10 @@ fn lab_with(behaviour: &str, test_script: &str) -> Lab {
         let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bin");
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("claude"), AGENT).unwrap();
-        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(bin.join("gh"), GH).unwrap();
+        for name in ["claude", "gh"] {
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let path = env::join_paths([bin].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap()))).unwrap();
         // SAFETY: every test calls this before it does anything else, and nothing changes the environment later.
         unsafe { env::set_var("PATH", path) };
@@ -573,4 +586,36 @@ async fn a_check_that_needs_the_build_of_another_package_gets_a_second_try() {
     sh(&lab.repo, "git add -A; git commit -qm m");
     let (_, run) = ended(&lab).await;
     assert_eq!(run.state, State::Ready, "{:?}", run.checks);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_becomes_a_pull_request_only_when_told_to() {
+    let lab = lab("work");
+    sh(
+        &lab.repo,
+        "git init -q --bare ../github.git; git remote add origin ../github.git; git push -q origin HEAD:main; git fetch -q",
+    );
+    sh(&lab.repo, "git commit -q --allow-empty -m 'not pushed yet'");
+    let answer = serde_json::json!({ "type": "result", "structured_output": { "summary": "Adds a file.", "findings": [
+        { "file": "made.txt", "line": 1, "severity": "risk", "title": "Empty", "why": "w", "fix": "f" },
+    ] } });
+    fs::write(lab.repo.join("../data/review.json"), answer.to_string()).unwrap();
+    let design = Design { title: "Test".into(), goal: "Goal".into(), blocks: Vec::new(), links: Vec::new() };
+    let run = lab.runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: true }).unwrap();
+    run.drive().await.unwrap();
+
+    let plan = run.pull_request_plan().unwrap();
+    assert_eq!((plan.repo.as_str(), plan.into.as_str(), plan.comments), ("me/shop", "main", 1));
+    assert_eq!(plan.unpublished.len(), 1);
+    assert!(plan.body.contains("Adds a file.") && plan.body.contains("- npm run test: passed"), "{}", plan.body);
+    let branches = || sh(&lab.repo, "git -C ../github.git branch --format='%(refname:short)'");
+    assert_eq!(branches(), "main\n", "looking at the plan published something");
+
+    let order = Order { title: "Mine".into(), body: "Text".into(), is_draft: true, with_findings: true };
+    assert_eq!(run.publish(&order).unwrap().url, "https://github.com/me/shop/pull/7");
+    assert_eq!(branches(), format!("{}\nmain\n", plan.branch));
+    run.publish(&order).unwrap();
+    let log = fs::read_to_string(lab.repo.join("../github.log")).unwrap();
+    assert_eq!(log.matches("gh pr create").count(), 1, "the second time updates the first pull request");
+    assert!(log.contains("--draft") && log.contains(r#""path":"made.txt""#), "{log}");
 }

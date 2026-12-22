@@ -6,6 +6,7 @@ pub mod demo;
 pub mod design;
 pub mod findings;
 mod git;
+pub mod github;
 pub mod graph;
 pub mod preview;
 pub mod progress;

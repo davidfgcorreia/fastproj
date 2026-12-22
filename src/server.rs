@@ -25,6 +25,7 @@ use crate::{
     analyze::{Analysis, analyze},
     design::Design,
     findings::Status,
+    github::{Order, Plan, PullRequest},
     preview::Preview,
     progress::Step,
     review::Review,
@@ -100,6 +101,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/preview", post(preview))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
+        .route("/api/runs/{id}/pull-request", get(pull_request_plan).post(publish))
         .route("/api/runs/{id}/fix", post(fix_findings))
         .route("/api/runs/{id}/findings/{index}", post(mark_finding))
         .route("/api/runs/{id}/check", post(check_run))
@@ -326,6 +328,23 @@ async fn continue_run(
     start(&run)?;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
+}
+
+async fn pull_request_plan(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<Plan>, Failure> {
+    let run = project.runs.get(&id)?;
+    Ok(Json(tokio::task::spawn_blocking(move || run.pull_request_plan()).await??))
+}
+
+async fn publish(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(order): Json<Order>,
+) -> Result<Json<PullRequest>, Failure> {
+    let run = project.runs.get(&id)?;
+    Ok(Json(tokio::task::spawn_blocking(move || run.publish(&order)).await??))
 }
 
 #[derive(Deserialize)]

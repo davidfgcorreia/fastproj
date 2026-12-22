@@ -3,6 +3,7 @@ import type { Activity, CheckResult, FileDiff, Results, Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { Numbers } from "./Numbers";
+import { PullRequest } from "./PullRequest";
 import { relative } from "./paths";
 import { RunActions } from "./RunActions";
 import { Progress } from "./Progress";
@@ -58,6 +59,9 @@ export function RunPanel({ run, files, activity, results, onResults, onChange, o
         <li key={file}><button onClick={() => onOpenFile(file)}>{file}</button></li>
       ))}</ul>
       {!isInProgress(run) && <Numbers run={run} report={results?.report ?? null} reviewCost={results?.findings?.cost_usd} />}
+      {results && (
+        <PullRequest run={run} request={results.pull_request} onPublished={(pull_request) => onResults({ ...results, pull_request })} />
+      )}
       <h3>Activity, newest first</h3>
       {activity.error && <p role="alert">{activity.error}</p>}
       <ActivityFeed items={activity.items} workspace={workspace} />
