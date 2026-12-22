@@ -280,6 +280,11 @@ impl Package {
         }
     }
 
+    /// The checks that leave something the app can need, such as a bundle.
+    pub fn builds(&self) -> impl Iterator<Item = &Vec<String>> {
+        self.on_finish.iter().filter(|command| command.ends_with(&["run".to_owned(), "build".to_owned()]))
+    }
+
     /// Takes out a check that runs elsewhere.
     pub fn leave_out(&mut self, dir: &str, command: &str) {
         if self.dir == dir {

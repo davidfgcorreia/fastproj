@@ -619,7 +619,7 @@ impl RunDir {
             formats: false,
             before: &|package, command| {
                 self.answer_before(run, &format!("{} with the app", package.name(command)), |workspace| {
-                    let app = self.fresh_app(workspace, run, "old-test-app")?;
+                    let app = self.old_app(run, "old-test-app")?;
                     let place = Place {
                         root: workspace,
                         surroundings: &app.surroundings.lend(&app.surroundings.values, &test.env),
@@ -661,6 +661,20 @@ impl RunDir {
         })
     }
 
+    /// Starts the app from before the run.
+    fn old_app(&self, run: &Run, folder: &str) -> Result<Preview> {
+        let workspace = worktree::base(run, &self.bases()?)?;
+        self.fresh_app(&workspace, run, folder).or_else(|error| {
+            // The new code was built by its checks. The old code can need that too, and what is built stays there.
+            let packages: Vec<Package> = self.read("packages.json")?;
+            let mut builds = packages.iter().flat_map(|package| package.builds().map(move |build| (package, build)));
+            let is_built = builds.try_fold(false, |is_built, (package, build)| {
+                anyhow::Ok(is_built | self.check_before(run, package, build)?.result.passed)
+            })?;
+            if is_built { self.fresh_app(&workspace, run, folder) } else { Err(error) }
+        })
+    }
+
     /// Starts an app that nobody has used yet. `folder` holds its data.
     fn fresh_app(&self, workspace: &Path, run: &Run, folder: &str) -> Result<Preview> {
         let folder = self.file(folder);
@@ -688,9 +702,7 @@ impl RunDir {
         let new = self.fresh_app(&run.workspace, run, "new-app")?;
         let mut new_app = App::enter(&new.url, demo.as_ref())?;
         let old = || -> Result<(Preview, App)> {
-            let bases = self.bases()?;
-            let workspace = worktree::base(run, &bases)?;
-            let preview = self.fresh_app(&workspace, run, "old-app")?;
+            let preview = self.old_app(run, "old-app")?;
             let app = App::enter(&preview.url, demo.as_ref())?;
             Ok((preview, app))
         };

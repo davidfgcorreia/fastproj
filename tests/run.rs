@@ -878,3 +878,18 @@ async fn a_newer_analyzer_does_not_show_its_own_changes_as_the_agents() {
     let review = serde_json::to_value(run.review().unwrap()).unwrap();
     assert_eq!((&review["nodes"][0]["label"], &review["nodes"][0]["change"]), (&"notes".into(), &"same".into()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_app_that_has_to_be_built_can_be_compared() {
+    let lab = lab_with_browser_test("work");
+    fs::write(lab.repo.join("page.html"), "bad").unwrap();
+    let package = r#"{"scripts":{"test":"sh test.sh","build":"mkdir -p dist"}}"#;
+    fs::write(lab.repo.join("package.json"), package).unwrap();
+    let script = format!(
+        "echo dist > .gitignore; sed -i \"s/'python3/'test -d dist \\&\\& python3/\" fastproj.toml; {COMMIT_ALL} built"
+    );
+    sh(&lab.repo, &script);
+    let (_, run) = ended(&lab).await;
+    let check = run.checks.iter().find(|check| check.name == "npm run test").unwrap();
+    assert!(!check.passed && check.failed_before, "{check:?}");
+}
