@@ -81,7 +81,7 @@ fn lab_with(behaviour: &str, test_script: &str) -> Lab {
 impl Lab {
     fn create(&self) -> RunDir {
         let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-        self.runs.create(design, Options { model: None, budget_usd: 1.0 }).unwrap()
+        self.runs.create(design, Options { model: None, budget_usd: 1.0, team: false }).unwrap()
     }
 }
 
@@ -267,7 +267,7 @@ async fn a_repository_planted_over_a_subfolder_repo_is_not_used() {
     sh(&lab.repo, "mkdir app; git mv behaviour ok.txt package.json package-lock.json test.sh app; git commit -qm move");
     let runs = Runs::open(&lab.repo.join("app"), &lab._dir.path().join("other")).unwrap();
     let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-    let run = runs.create(design, Options { model: None, budget_usd: 1.0 }).unwrap();
+    let run = runs.create(design, Options { model: None, budget_usd: 1.0, team: false }).unwrap();
     run.drive().await.unwrap();
     assert_eq!(run.run().unwrap().state, State::Ready);
     let workspace = run.run().unwrap().workspace;
@@ -499,4 +499,17 @@ async fn results_are_about_the_code_as_it_is_now() {
     run.drive().await.unwrap();
     assert!(run.run().unwrap().checks.is_empty());
     assert!(serde_json::to_value(run.report().unwrap()).unwrap()["report"].is_null());
+}
+
+/// A lead stops while its members still work, and half the feature must not be checked then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lead_that_waits_for_its_members_is_not_checked() {
+    let lab = lab("break");
+    let (run, _) = ended(&lab).await;
+    let stop = |status: &str| {
+        let input = serde_json::json!({ "background_tasks": [{ "type": "subagent", "status": status }] });
+        hooks::handle(Event::Stop, &run, &serde_json::from_value(input).unwrap()).unwrap()
+    };
+    assert!(stop("running").is_none());
+    assert!(stop("completed").is_some());
 }

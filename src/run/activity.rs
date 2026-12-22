@@ -15,11 +15,36 @@ use serde_json::Value;
 use super::hooks::SENT_BACK;
 
 #[derive(Debug, Serialize)]
+pub struct Activity {
+    /// The member of the team. `None` for the lead, or for an agent that works alone.
+    pub agent: Option<String>,
+    #[serde(flatten)]
+    pub action: Action,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
-pub enum Activity {
-    Said { text: String },
-    Used { tool: String, target: String },
-    Finished { succeeded: bool, message: String },
+pub enum Action {
+    Said {
+        text: String,
+    },
+    Used {
+        tool: String,
+        target: String,
+    },
+    /// A member began its part.
+    Joined {
+        task: String,
+    },
+    /// A member is done with its part, or gave up. Only the task says which member.
+    Left {
+        task: String,
+        succeeded: bool,
+    },
+    /// The whole turn went wrong.
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -142,28 +167,35 @@ fn message(result: &Value) -> String {
 }
 
 fn activities(event: &Value) -> Vec<Activity> {
-    match event["type"].as_str() {
-        Some("assistant") => event["message"]["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|part| match part["type"].as_str()? {
-                "text" => Some(Activity::Said { text: part["text"].as_str()?.to_owned() }),
-                "tool_use" => {
-                    let target =
-                        ["file_path", "command", "pattern"].iter().find_map(|key| part["input"][*key].as_str());
-                    Some(Activity::Used {
-                        tool: part["name"].as_str()?.to_owned(),
-                        target: target.unwrap_or_default().to_owned(),
-                    })
-                }
-                _ => None,
-            })
-            .collect(),
-        Some("result") => {
-            vec![Activity::Finished { succeeded: event["subtype"] == "success", message: message(event) }]
+    let agent = event["subagent_type"].as_str().map(str::to_owned);
+    let task = || event["task_id"].as_str().unwrap_or_default().to_owned();
+    let activity = |action| Activity { agent: agent.clone(), action };
+    match (event["type"].as_str(), event["subtype"].as_str()) {
+        (Some("assistant"), _) => {
+            let parts = event["message"]["content"].as_array().into_iter().flatten();
+            parts.filter_map(action).map(activity).collect()
+        }
+        (Some("system"), Some("task_started")) if agent.is_some() => vec![activity(Action::Joined { task: task() })],
+        (Some("system"), Some("task_notification")) => {
+            vec![activity(Action::Left { task: task(), succeeded: event["status"] == "completed" })]
+        }
+        (Some("result"), subtype) if subtype != Some("success") => {
+            vec![activity(Action::Failed { message: message(event) })]
         }
         _ => Vec::new(),
+    }
+}
+
+fn action(part: &Value) -> Option<Action> {
+    match part["type"].as_str()? {
+        "text" => Some(Action::Said { text: part["text"].as_str()?.to_owned() }),
+        "tool_use" => {
+            let known = ["file_path", "command", "pattern", "description"];
+            let target = known.iter().find_map(|key| part["input"][*key].as_str());
+            let tool = part["name"].as_str()?.to_owned();
+            Some(Action::Used { tool, target: target.unwrap_or_default().to_owned() })
+        }
+        _ => None,
     }
 }
 
@@ -172,6 +204,24 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn activity_says_which_member_did_it() {
+        let events = [
+            json!({ "type": "system", "subtype": "task_started", "task_id": "1", "subagent_type": "backend" }),
+            json!({ "type": "assistant", "subagent_type": "backend", "message": { "content": [
+                { "type": "tool_use", "name": "Write", "input": { "file_path": "a.py" } }] } }),
+            json!({ "type": "system", "subtype": "task_notification", "task_id": "1", "status": "completed" }),
+            json!({ "type": "result", "subtype": "success", "result": "ok" }),
+        ];
+        let seen = serde_json::to_value(events.iter().flat_map(activities).collect::<Vec<_>>()).unwrap();
+        let expected = json!([
+            { "agent": "backend", "type": "joined", "task": "1" },
+            { "agent": "backend", "type": "used", "tool": "Write", "target": "a.py" },
+            { "agent": null, "type": "left", "task": "1", "succeeded": true },
+        ]);
+        assert_eq!(seen, expected);
+    }
 
     fn effort_of(events: &[Value]) -> Effort {
         let file = tempfile::NamedTempFile::new().unwrap();

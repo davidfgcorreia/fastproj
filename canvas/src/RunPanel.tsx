@@ -5,6 +5,7 @@ import { Numbers } from "./Numbers";
 import { relative } from "./paths";
 import { RunActions } from "./RunActions";
 import { Progress } from "./Progress";
+import { Team } from "./Team";
 import { isInProgress, STATE_WORDS, useResults } from "./runs";
 
 function Check({ check, workspace }: { check: CheckResult; workspace: string }) {
@@ -39,6 +40,7 @@ export function RunPanel({ run, files, activity, onChange, onOpenFile }: {
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}
       <RunActions run={run} onChange={onChange} />
+      <Team items={activity.items} workspace={workspace} isRunning={isInProgress(run)} />
       {results?.recording && <DemoPlayer runId={run.id} recording={results.recording} />}
       <h3>Checks</h3>
       {run.checks.length === 0 ? <p className="quiet">No checks have run yet.</p> : (

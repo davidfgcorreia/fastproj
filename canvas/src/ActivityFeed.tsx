@@ -2,15 +2,18 @@ import type { Activity } from "./api";
 import { relative } from "./paths";
 
 function Entry({ item, workspace }: { item: Activity; workspace: string }) {
+  const who = item.agent && <b className="who">{item.agent}</b>;
   switch (item.type) {
     case "said":
-      return <li>{relative(item.text, workspace)}</li>;
+      return <li>{who} {relative(item.text, workspace)}</li>;
     case "used":
-      return <li className="used"><b>{item.tool}</b> {relative(item.target, workspace)}</li>;
-    case "finished":
-      return (
-        <li><b>{item.succeeded ? "Finished" : "Stopped with an error"}</b> {relative(item.message, workspace)}</li>
-      );
+      return <li className="used">{who} <b>{item.tool}</b> {relative(item.target, workspace)}</li>;
+    case "joined":
+      return <li>{who} starts</li>;
+    case "left":
+      return null;
+    case "failed":
+      return <li><b className="failed">Stopped with an error</b> {item.message && relative(item.message, workspace)}</li>;
   }
 }
 

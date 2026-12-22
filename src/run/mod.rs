@@ -78,6 +78,9 @@ pub struct Options {
     pub model: Option<String>,
     #[serde(default = "default_budget")]
     pub budget_usd: f64,
+    /// Whether each part of the design gets its own agent. A design with one part does not need that.
+    #[serde(default)]
+    pub team: bool,
 }
 
 fn default_budget() -> f64 {

@@ -32,24 +32,43 @@ impl Block {
     pub fn id(&self) -> NodeId {
         NodeId::new(self.kind, &self.label)
     }
+
+    pub fn brief(&self) -> String {
+        let mut text = format!("\n### {}\n{}\n", self.id(), self.purpose);
+        for (name, value) in [("Inputs", &self.inputs), ("Outputs", &self.outputs)] {
+            if !value.is_empty() {
+                writeln!(text, "{name}: {value}").expect("write to a string");
+            }
+        }
+        for (name, items) in [("Rules", &self.rules), ("Accepted when", &self.acceptance)] {
+            if !items.is_empty() {
+                writeln!(text, "{name}:\n- {}", items.join("\n- ")).expect("write to a string");
+            }
+        }
+        text
+    }
+}
+
+/// What one member of a team builds.
+pub struct Part<'a> {
+    pub name: &'static str,
+    pub blocks: Vec<&'a Block>,
 }
 
 impl Design {
+    /// Splits the work into the side people see and the side that serves it.
+    pub fn parts(&self) -> Vec<Part<'_>> {
+        let is_seen = |block: &&Block| matches!(block.kind, NodeKind::Page | NodeKind::Component);
+        let (frontend, backend) = self.blocks.iter().partition(is_seen);
+        [Part { name: "frontend", blocks: frontend }, Part { name: "backend", blocks: backend }]
+            .into_iter()
+            .filter(|part| !part.blocks.is_empty())
+            .collect()
+    }
+
     pub fn brief(&self) -> String {
         let mut text = format!("# {}\n\n{}\n\n## Blocks to build\n", self.title, self.goal);
-        for block in &self.blocks {
-            write!(text, "\n### {}\n{}\n", block.id(), block.purpose).expect("write to a string");
-            for (name, value) in [("Inputs", &block.inputs), ("Outputs", &block.outputs)] {
-                if !value.is_empty() {
-                    writeln!(text, "{name}: {value}").expect("write to a string");
-                }
-            }
-            for (name, items) in [("Rules", &block.rules), ("Accepted when", &block.acceptance)] {
-                if !items.is_empty() {
-                    writeln!(text, "{name}:\n- {}", items.join("\n- ")).expect("write to a string");
-                }
-            }
-        }
+        text.extend(self.blocks.iter().map(Block::brief));
         text.push_str("\n## Links that must exist in the code\n");
         for link in &self.links {
             writeln!(text, "- {}", describe(link)).expect("write to a string");

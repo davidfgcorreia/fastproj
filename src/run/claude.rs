@@ -14,8 +14,12 @@ use nix::{
     unistd::Pid,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::{Run, RunDir, hooks};
+use crate::design::Part;
+
+const TEAM: &str = "team.json";
 
 /// No general shell: hooks run the checks, and they only let commands through that add a dependency.
 const TOOLS: &str = "Read,Glob,Grep,Edit,Write,Bash";
@@ -25,6 +29,18 @@ const RULES: &str = "You are building one feature of an existing codebase, unatt
     Write tests for the acceptance criteria when the package has a test setup. \
     Checks run on their own after each edit and when you finish, so do not try to run them. \
     The shell only accepts commands that add a dependency, such as `uv add`, `cargo add` or `pnpm add`.";
+
+const LEAD: &str = "You lead a team. The members in your list of agents each know their own part of the brief. \
+    First read the code around the change, and settle everything the parts share: paths, field names, types and errors. \
+    Then start all members in one message, so that they work at the same time, and give each one the full agreement. \
+    Do not build their parts yourself. \
+    When all are done, read what they changed, connect it, and write what belongs to no part, such as the demo. \
+    When checks send you back, fix small things yourself.";
+
+const MEMBER: &str = "You are one member of a team. Others change other files in the same folder right now, so only touch files of your part. \
+    Keep exactly to what the lead agreed for the parts. If that cannot work, stop and say why. \
+    Errors about code that another member has not written yet are expected. \
+    End with a short list of what you built and what the others have to know.";
 
 /// A process id can be reused, so the start time is part of the identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,9 +60,18 @@ pub fn start(dir: &RunDir, run: &Run, start: Start) -> Result<Process> {
     command
         .args(["--print", "--verbose", "--output-format", "stream-json", "--restricted", "--strict-mcp-config"])
         .args(["--permission-mode", "acceptEdits", "--permission-prompts", "none"])
-        .args(["--tools", TOOLS, "--append-system-prompt", RULES])
         .args(["--settings", &hooks::settings(dir)?.to_string()])
         .args(["--max-budget-usd", &run.options.budget_usd.to_string()]);
+    let team = team(run);
+    let (tools, rules) = match &team {
+        Some(_) => (format!("{TOOLS},Agent"), format!("{RULES}\n\n{LEAD}")),
+        None => (TOOLS.to_owned(), RULES.to_owned()),
+    };
+    command.args(["--tools", &tools, "--append-system-prompt", &rules]);
+    if let Some(members) = &team {
+        dir.write(TEAM, members)?;
+        command.args(["--forward-subagent-text", "--agents"]).arg(dir.file(TEAM));
+    }
     if let Some(model) = &run.options.model {
         command.args(["--model", model]);
     }
@@ -67,6 +92,26 @@ pub fn start(dir: &RunDir, run: &Run, start: Start) -> Result<Process> {
     let process = Process { pid, started: started(pid).context("claude exited at once")? };
     tokio::spawn(async move { child.wait().await });
     Ok(process)
+}
+
+/// The members of a team in the form Claude Code takes. `None` when one agent does everything.
+fn team(run: &Run) -> Option<Value> {
+    let parts = run.design.parts();
+    if !run.options.team || parts.len() < 2 {
+        return None;
+    }
+    let member = |part: &Part| {
+        let blocks: String = part.blocks.iter().map(|block| block.brief()).collect();
+        let prompt = format!(
+            "{RULES}\n\n{MEMBER}\n\n# {}\n\n{}\n\n## Your part: {}\n{blocks}",
+            run.design.title, run.design.goal, part.name
+        );
+        let labels: Vec<_> = part.blocks.iter().map(|block| block.label.as_str()).collect();
+        let tools: Vec<_> = TOOLS.split(',').collect();
+        let description = format!("Builds the {} part: {}", part.name, labels.join(", "));
+        (part.name.to_owned(), json!({ "description": description, "prompt": prompt, "tools": tools }))
+    };
+    Some(Value::Object(parts.iter().map(member).collect()))
 }
 
 /// When a running process started, in clock ticks since boot. `None` once it has ended.

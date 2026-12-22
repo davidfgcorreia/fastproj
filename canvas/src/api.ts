@@ -38,7 +38,7 @@ export type CheckResult = { name: string; passed: boolean; failed_before: boolea
 export type Run = {
   id: string;
   design: Design;
-  options: { model: string | null; budget_usd: number };
+  options: { model: string | null; budget_usd: number; team: boolean };
   state: State;
   created_at: number;
   workspace: string;
@@ -82,10 +82,14 @@ export type Report = {
 };
 export type Results = { report: Report | null; recording: Recording | null };
 
-export type Activity =
+/** `agent` is the member of a team. It is null for the lead, or for an agent that works alone. */
+export type Activity = { agent: string | null } & (
   | { type: "said"; text: string }
   | { type: "used"; tool: string; target: string }
-  | { type: "finished"; succeeded: boolean; message: string };
+  | { type: "joined"; task: string }
+  | { type: "left"; task: string; succeeded: boolean }
+  | { type: "failed"; message: string }
+);
 export type ActivityPage = { items: Activity[]; next: number };
 
 /** The server prints an address with a key, so that only this browser can use it. */

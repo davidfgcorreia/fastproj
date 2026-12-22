@@ -70,6 +70,15 @@ pub struct Input {
     pub tool_name: String,
     #[serde(default)]
     pub tool_input: Value,
+    /// Members of the team, among others. Only sent when an agent stops.
+    #[serde(default)]
+    pub background_tasks: Vec<BackgroundTask>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct BackgroundTask {
+    #[serde(default)]
+    pub status: String,
 }
 
 pub fn settings(dir: &RunDir) -> Result<Value> {
@@ -121,6 +130,8 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
                 context("PostToolUse", &format!("{note}\n\n{text}"))
             }))
         }
+        // The lead only waits. It stops again when the last member is done.
+        Event::Stop if input.background_tasks.iter().any(|task| task.status == "running") => Ok(None),
         Event::Stop => {
             let results = dir.check(&run)?;
             let work = worktree::fingerprint(&run)?;
@@ -225,7 +236,7 @@ mod tests {
         let workspace = tempfile::tempdir().unwrap();
         let root = workspace.path().canonicalize().unwrap();
         std::os::unix::fs::symlink("/etc", root.join("outside")).unwrap();
-        refusal(&root, &Input { tool_name: tool.to_owned(), tool_input: input }).is_some()
+        refusal(&root, &Input { tool_name: tool.to_owned(), tool_input: input, ..Input::default() }).is_some()
     }
 
     #[test]
