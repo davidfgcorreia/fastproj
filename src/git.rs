@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -24,6 +24,14 @@ pub fn git_with_index(directory: &Path, index: &Path, arguments: &[&str]) -> Res
 }
 
 fn run(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<String> {
+    let output = output(directory, index, arguments)?;
+    let errors = String::from_utf8_lossy(&output.stderr);
+    ensure!(output.status.success(), "git {}: {}", arguments.first().unwrap_or(&""), errors.trim());
+    Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
+}
+
+/// For commands whose exit code is an answer.
+pub fn output(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<Output> {
     let mut command = Command::new("git");
     command.envs(index.map(|index| ("GIT_INDEX_FILE", index)));
     command.args(NO_PROGRAMS).current_dir(directory);
@@ -35,10 +43,7 @@ fn run(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<Str
         let repository = link.trim().strip_prefix("gitdir: ").context("the worktree's git link is damaged")?;
         command.env("GIT_DIR", repository).env("GIT_WORK_TREE", worktree);
     }
-    let output = command.args(arguments).output().context("run git")?;
-    let errors = String::from_utf8_lossy(&output.stderr);
-    ensure!(output.status.success(), "git {}: {}", arguments.first().unwrap_or(&""), errors.trim());
-    Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
+    command.args(arguments).output().context("run git")
 }
 
 /// The folder of the run that `path` belongs to: the outermost one, because agent code only controls inner ones.

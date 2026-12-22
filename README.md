@@ -22,14 +22,14 @@ fastproj open path/to/repo
 
 Open the address it prints. The address holds a key, so that only your browser can use the server.
 
-The repo needs at least one commit, because agents work in git worktrees. Your own folder is never changed, except when you save a `fastproj.toml` from *Setup*. Runs are kept in `~/.local/share/fastproj`.
+The repo needs at least one commit, because agents work in git worktrees. Your own folder only changes when you merge a run, or save a `fastproj.toml` from *Setup*. Runs are kept in `~/.local/share/fastproj`.
 
 1. **Look at the graph.** *Architecture* shows how pages, components, endpoints and tables talk to each other. *Files* shows which file uses which. In a large repo, search for a block to see only its path through the app.
 2. **Design a feature.** Describe it in a sentence and Claude draws it, or draw it yourself: add blocks, connect them, and say what goes in, what comes out, and when each one is done. Choose a model and a spending limit, then press *Build it*. A design with pages and endpoints can be split between a team of agents.
 3. **Wait, or don't.** Checks run by themselves. An agent whose work fails them is sent back until they pass.
 4. **Review.** The changed blocks light up in the graph, and *Show live* loads a changed page right there, signed in and with the data of the demo. The run also has a demo you can play, steps to check it yourself, the speed of the pages before and after, and what the agent used.
 5. **Fix or dismiss findings.** A second agent reviews the finished code. Choose the findings to fix, and the first agent goes back to work.
-6. **Open a pull request.** You see everything that will be published before it is sent.
+6. **Take it over.** *Merge* puts the work on the branch you are on, as one merge commit. It tells you about conflicts first, and never touches what you have not committed. Or open a pull request: you see everything that will be published before it is sent.
 
 *Review* does the same for code that is already finished: a branch, changes you have not committed, or an open pull request from GitHub. It works on a copy, so your folder stays as it is. Pull requests need [`gh`](https://cli.github.com), signed in.
 
@@ -88,4 +88,4 @@ Agents can read files, and edit, move and remove files in their own worktree. Th
 
 ## Develop
 
-`cargo test` runs everything. The run tests use a fake agent, so they cost nothing. The plan is in [docs/PLAN.md](docs/PLAN.md).
+`cargo test` runs everything but the logic of the canvas, which has `bun test` in `canvas`. The run tests use a fake agent, so they cost nothing. The plan is in [docs/PLAN.md](docs/PLAN.md).

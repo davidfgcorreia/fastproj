@@ -1,0 +1,43 @@
+import { useEffect, useState } from "react";
+import { fetchMergePlan, type MergePlan, mergeRun, type Run } from "./api";
+
+/** Puts the finished work on the branch that is checked out in the user's folder. */
+export function Merge({ run }: { run: Run }) {
+  const [plan, setPlan] = useState<MergePlan>();
+  const [error, setError] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  const { id } = run;
+  useEffect(() => {
+    let isCurrent = true;
+    const read = () => fetchMergePlan(id).then(
+      (plan) => { if (isCurrent) { setPlan(plan); setError(undefined); } },
+      (reason: Error) => { if (isCurrent) { setPlan(undefined); setError(reason.message); } },
+    );
+    void read();
+    // The user can switch branches in a terminal and come back.
+    window.addEventListener("focus", read);
+    return () => { isCurrent = false; window.removeEventListener("focus", read); };
+  }, [id]);
+  const attempt = <T,>(work: Promise<T>, done: (value: T) => void) => {
+    setIsBusy(true);
+    setError(undefined);
+    work.then(done, (reason: Error) => setError(reason.message)).finally(() => setIsBusy(false));
+  };
+
+  return (
+    <>
+      <h3>Your branch</h3>
+      {plan?.outcome.name === "merged" && <p>This is on <code>{plan.into}</code>.</p>}
+      {plan?.outcome.name === "clean" && <>
+        <p className="quiet">Adds one merge commit in your folder. What you have not committed stays as it is.</p>
+        <button className="action" disabled={isBusy} onClick={() => attempt(mergeRun(id), setPlan)}>{isBusy ? "Merging…" : `Merge into ${plan.into}`}</button>
+      </>}
+      {plan?.outcome.name === "conflicts" && <>
+        <p><code>{plan.into}</code> changed in the same places since this run began:</p>
+        <ul>{plan.outcome.files.map((file) => <li key={file}>{file}</li>)}</ul>
+        <p className="quiet">Merge <code>{run.branch}</code> yourself, or start a new run from where you are now.</p>
+      </>}
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}

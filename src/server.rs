@@ -27,7 +27,7 @@ use crate::{
     design::Design,
     findings::Status,
     github::{self, OpenRequest, Order, Plan, PullRequest},
-    local::{self, Work},
+    local::{self, MergePlan, Work},
     preview::Preview,
     progress::Step,
     review::Review,
@@ -121,6 +121,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/pull-requests", get(pull_requests))
         .route("/api/pull-requests/{number}", post(take_in))
         .route("/api/runs/{id}/comment", post(comment))
+        .route("/api/runs/{id}/merge", get(merge_plan).post(merge))
         .route("/api/runs/{id}/delete", post(delete_run))
         .route("/api/runs/{id}/fix", post(fix_findings))
         .route("/api/runs/{id}/findings/{index}", post(mark_finding))
@@ -288,6 +289,17 @@ async fn preview(
     })
     .await??;
     Ok(Json(reply))
+}
+
+async fn merge_plan(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<MergePlan>, Failure> {
+    Ok(Json(tokio::task::spawn_blocking(move || project.runs.plan_merge(&id)).await??))
+}
+
+async fn merge(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<MergePlan>, Failure> {
+    Ok(Json(tokio::task::spawn_blocking(move || project.runs.merge(&id)).await??))
 }
 
 async fn delete_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<()>, Failure> {

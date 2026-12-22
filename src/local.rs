@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use crate::{
-    git::{git, git_with_index},
+    git::{git, git_with_index, output},
     run::{Source, TakenIn},
 };
 
@@ -146,4 +146,74 @@ impl Main {
         }
         Ok(found.map(|(_, base)| base))
     }
+}
+
+/// What merging a run into the branch the user is on would do.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct MergePlan {
+    /// The branch the user is on.
+    pub into: String,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "name", rename_all = "kebab-case")]
+pub enum Outcome {
+    /// Everything is on the branch already.
+    Merged,
+    Clean,
+    /// Both sides changed the same lines.
+    Conflicts {
+        files: Vec<String>,
+    },
+}
+
+/// Changes nothing.
+pub fn plan_merge(repo: &Path, branch: &str) -> Result<MergePlan> {
+    let into = git(repo, &["branch", "--show-current"])?;
+    ensure!(!into.is_empty(), "your folder is not on a branch, so there is nothing to merge into");
+    let branch = format!("refs/heads/{branch}");
+    if git(repo, &["merge-base", "--is-ancestor", &branch, "HEAD"]).is_ok() {
+        return Ok(MergePlan { into, outcome: Outcome::Merged });
+    }
+    let options = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", &branch];
+    let merged = output(repo, None, &options)?;
+    let text = String::from_utf8(merged.stdout)?;
+    let outcome = match merged.status.code() {
+        Some(0) => Outcome::Clean,
+        // The first entry is the merged tree.
+        Some(1) => Outcome::Conflicts {
+            files: text.split('\0').skip(1).filter(|file| !file.is_empty()).map(str::to_owned).collect(),
+        },
+        _ => bail!("git merge-tree: {}", String::from_utf8_lossy(&merged.stderr).trim()),
+    };
+    Ok(MergePlan { into, outcome })
+}
+
+/// Merges a run into the branch the user is on, as one commit that can be undone.
+///
+/// Git refuses when that would overwrite something that is not committed.
+pub fn merge(repo: &Path, branch: &str, title: &str) -> Result<MergePlan> {
+    let plan = plan_merge(repo, branch)?;
+    match &plan.outcome {
+        Outcome::Merged => return Ok(plan),
+        Outcome::Conflicts { files } => {
+            bail!("{} changed in the same places as this run: {}", plan.into, files.join(", "))
+        }
+        Outcome::Clean => {}
+    }
+    // Cleaning up after a failure must never end a merge that the user began.
+    let is_busy = git(repo, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
+    ensure!(!is_busy, "finish the merge you are in the middle of first");
+    let branch_name = format!("refs/heads/{branch}");
+    let merged = git(
+        repo,
+        &["-c", "commit.gpgSign=false", "merge", "--quiet", "--no-ff", "--no-edit", "-m", title, &branch_name],
+    );
+    if let Err(error) = merged {
+        // Does nothing when git refused before it began.
+        let _ = git(repo, &["merge", "--abort"]);
+        return Err(error);
+    }
+    plan_merge(repo, branch)
 }

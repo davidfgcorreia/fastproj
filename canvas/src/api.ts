@@ -160,6 +160,9 @@ export const takeIn = (number: number) => post<Run>(`/api/pull-requests/${number
 export type Work = { uncommitted: number; branches: { name: string; commits: number; subject: string }[] };
 export const fetchWork = () => request<Work>("/api/work");
 export const takeInWork = (branch: string | null) => post<Run>("/api/work", { branch });
+export type MergePlan = { into: string; outcome: { name: "merged" | "clean" } | { name: "conflicts"; files: string[] } };
+export const fetchMergePlan = (id: string) => request<MergePlan>(`/api/runs/${id}/merge`);
+export const mergeRun = (id: string) => post<MergePlan>(`/api/runs/${id}/merge`);
 export const deleteRun = (id: string) => post<null>(`/api/runs/${id}/delete`);
 export const commentOnSource = (id: string) => post<null>(`/api/runs/${id}/comment`);
 export const fixFindings = (id: string, findings: number[], note: string) => post<Run>(`/api/runs/${id}/fix`, { findings, note });

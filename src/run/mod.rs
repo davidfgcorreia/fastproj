@@ -37,6 +37,7 @@ use crate::{
     git::git,
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::Graph,
+    local::{self, MergePlan},
     preview::Preview,
     progress::{Progress, Step},
     report::{self, App, PageSpeed, Report},
@@ -312,6 +313,27 @@ impl Runs {
             fs::set_permissions(locked, Permissions::from_mode(0o700))?;
         }
         fs::remove_dir_all(&dir.0).with_context(|| format!("remove {}", dir.0.display()))
+    }
+
+    /// What merging a run into the branch the user is on would do.
+    pub fn plan_merge(&self, id: &str) -> Result<MergePlan> {
+        local::plan_merge(&self.repo, &self.mergeable(id)?.branch)
+    }
+
+    pub fn merge(&self, id: &str) -> Result<MergePlan> {
+        let run = self.mergeable(id)?;
+        local::merge(&self.repo, &run.branch, &run.design.title)
+    }
+
+    /// A run that stands still, with all of its work on its branch.
+    fn mergeable(&self, id: &str) -> Result<Run> {
+        let dir = self.get(id)?;
+        let run = dir.run()?;
+        ensure!(is_waiting(&run.state) && !Driver::is_active(&dir.0), "wait until the run has stopped");
+        let is_whole = !matches!(run.source, Some(Source::PullRequest(_) | Source::Local { branch: None }));
+        ensure!(is_whole, "this run is a copy of work that lives elsewhere");
+        worktree::commit(&run)?;
+        Ok(run)
     }
 
     pub fn create(&self, design: Design, options: Options) -> Result<RunDir> {
@@ -766,7 +788,8 @@ impl RunDir {
     /// The user's own repository, whose settings say where to push.
     fn repo_of(&self, run: &Run) -> Result<PathBuf> {
         let shared = git(&run.workspace, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        Ok(Path::new(&shared).parent().context("the repo has no folder")?.to_owned())
+        let top = Path::new(&shared).parent().context("the repo has no folder")?;
+        Ok(top.join(git(&run.workspace, &["rev-parse", "--show-prefix"])?))
     }
 
     pub fn mark_finding(&self, index: usize, status: Status) -> Result<()> {

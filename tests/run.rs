@@ -14,7 +14,7 @@ use fastproj::{
     design::Design,
     findings::Status,
     github::{self, Order},
-    local,
+    local::{self, Outcome},
     run::{
         Options, Run, RunDir, Runs, State,
         hooks::{self, Event, Input},
@@ -892,4 +892,48 @@ async fn an_old_app_that_has_to_be_built_can_be_compared() {
     let (_, run) = ended(&lab).await;
     let check = run.checks.iter().find(|check| check.name == "npm run test").unwrap();
     assert!(!check.passed && check.failed_before, "{check:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_run_can_be_merged_into_the_users_branch() {
+    let lab = lab("work");
+    let (_, run) = ended(&lab).await;
+    // Work of the user that has nothing to do with it stays as it is.
+    sh(&lab.repo, "git branch -M main; echo changed > ok.txt; echo new > note.txt");
+    assert_eq!(lab.runs.plan_merge(&run.id).unwrap().outcome, Outcome::Clean);
+    assert!(!lab.repo.join("made.txt").exists());
+    let merged = lab.runs.merge(&run.id).unwrap();
+    assert_eq!((merged.into.as_str(), merged.outcome), ("main", Outcome::Merged));
+    assert!(lab.repo.join("made.txt").exists());
+    assert_eq!(sh(&lab.repo, "git status --short"), " M ok.txt\n?? note.txt\n");
+    // It is one commit, so one command takes it back.
+    sh(&lab.repo, "git reset -q --merge HEAD~1");
+    assert!(!lab.repo.join("made.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_never_overwrites_the_users_work() {
+    let lab = lab("work");
+    let (_, run) = ended(&lab).await;
+    fs::write(lab.repo.join("made.txt"), "mine").unwrap();
+    assert!(lab.runs.merge(&run.id).is_err());
+    assert_eq!(fs::read_to_string(lab.repo.join("made.txt")).unwrap(), "mine");
+    sh(&lab.repo, &format!("{COMMIT_ALL} mine"));
+    let conflicts = Outcome::Conflicts { files: vec!["made.txt".to_owned()] };
+    assert_eq!(lab.runs.plan_merge(&run.id).unwrap().outcome, conflicts);
+    assert!(lab.runs.merge(&run.id).unwrap_err().to_string().contains("made.txt"));
+    assert_eq!(sh(&lab.repo, "git status --short"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_of_the_user_is_left_alone() {
+    let lab = lab("work");
+    let (_, run) = ended(&lab).await;
+    let script = format!(
+        "git branch -M main; git checkout -qb side; echo a > ok.txt; {COMMIT_ALL} a; git checkout -q main
+         echo b > ok.txt; {COMMIT_ALL} b; ! git merge -q side"
+    );
+    sh(&lab.repo, &script);
+    assert!(lab.runs.merge(&run.id).unwrap_err().to_string().contains("in the middle"));
+    sh(&lab.repo, "git rev-parse --verify MERGE_HEAD; grep -q '<<<<' ok.txt");
 }

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { type Activity, type CheckResult, deleteRun, type FileDiff, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
+import { Merge } from "./Merge";
 import { Numbers } from "./Numbers";
 import { CommentOnSource, PullRequest } from "./PullRequest";
 import { relative } from "./paths";
@@ -79,6 +80,7 @@ export function RunPanel({ run, files, activity, results, onResults, onChange, o
       ))}</ul>
       {!isInProgress(run) && <Numbers run={run} report={results?.report ?? null} reviewCost={results?.findings?.cost_usd} />}
       {results && run.source && <CommentOnSource run={run} open={results.findings?.items.filter(({ status }) => status === "open").length ?? 0} />}
+      {!isInProgress(run) && (!run.source || (run.source.type === "local" && run.source.branch !== null)) && <Merge key={run.state.name} run={run} />}
       {results && run.source?.type !== "pull-request" && (
         <PullRequest run={run} request={results.pull_request} onPublished={(pull_request) => onResults({ ...results, pull_request })} />
       )}
