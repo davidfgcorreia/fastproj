@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use tree_sitter::Node;
 
 use super::facts::{Code, Query, Table, arguments, children, is_string};
-use crate::graph::{Certainty, LinkKind, Location};
+use crate::graph::{Certainty, LinkKind, Location, Part};
 
 /// How far to follow a variable back to the model it holds.
 const MAX_STEPS: usize = 12;
@@ -22,9 +22,16 @@ pub struct Python {
     constants: HashMap<String, Option<String>>,
     /// Table names by model class.
     models: HashMap<String, String>,
+    /// Every class, by its file and name.
+    classes: HashMap<(String, String), Class>,
     /// Names that stand for a model: type aliases, and functions that return one.
     aliases: HashMap<String, Vec<String>>,
     uses: Vec<ModelUse>,
+}
+
+struct Class {
+    parents: Vec<String>,
+    lines: Part,
 }
 
 /// `parent.include_router(child, prefix=...)`
@@ -32,11 +39,11 @@ struct Mount {
     file: String,
     parent: String,
     child: String,
-    prefix: Vec<Part>,
+    prefix: Vec<Piece>,
 }
 
 /// A piece of a prefix: text, or the name of a constant.
-enum Part {
+enum Piece {
     Text(String),
     Name(String),
 }
@@ -103,6 +110,11 @@ impl Python {
     fn read_model(&mut self, code: &Code, node: Node, tables: &mut Vec<Table>) {
         let class = code.field(node, "name");
         let parents = node.child_by_field_name("superclasses").map(children).unwrap_or_default();
+        let lines = Part { location: code.at(node), end: node.end_position().row as u32 + 1 };
+        self.classes.insert(
+            (code.file.to_owned(), class.to_owned()),
+            Class { parents: parents.iter().map(|parent| code.text(*parent).to_owned()).collect(), lines },
+        );
         let is_sqlmodel = parents.iter().any(|parent| code.text(*parent).replace(' ', "") == "table=True");
         let is_django = parents.iter().any(|parent| code.text(*parent) == "models.Model");
         let named = node
@@ -241,8 +253,8 @@ impl Python {
             .prefix
             .iter()
             .map(|part| match part {
-                Part::Text(text) => text.as_str(),
-                Part::Name(name) => self.constants.get(name).and_then(Option::as_deref).unwrap_or_default(),
+                Piece::Text(text) => text.as_str(),
+                Piece::Name(name) => self.constants.get(name).and_then(Option::as_deref).unwrap_or_default(),
             })
             .collect();
         let (file, parent) =
@@ -251,6 +263,25 @@ impl Python {
     }
 
     /// The file and variable that `expression` in `file` refers to.
+    /// The classes of this repo that the class at a location gets its fields from.
+    pub fn bases(&self, class: &Location) -> Vec<Part> {
+        let mut found: Vec<Part> = Vec::new();
+        let start = self.classes.iter().find(|(_, known)| known.lines.location == *class);
+        let mut open: Vec<_> = start.into_iter().collect();
+        while let Some(((file, _), class)) = open.pop() {
+            for parent in &class.parents {
+                let Some(base) = self.resolve(file, parent).and_then(|key| self.classes.get_key_value(&key)) else {
+                    continue;
+                };
+                if !found.contains(&base.1.lines) {
+                    found.push(base.1.lines.clone());
+                    open.push(base);
+                }
+            }
+        }
+        found
+    }
+
     fn resolve(&self, file: &str, expression: &str) -> Option<(String, String)> {
         let (mut file, mut name) = match expression.rsplit_once('.') {
             Some((module, name)) => {
@@ -284,16 +315,16 @@ impl Python {
     }
 }
 
-fn parts(code: &Code, node: Node) -> Vec<Part> {
+fn parts(code: &Code, node: Node) -> Vec<Piece> {
     if !is_string(node) {
-        return vec![Part::Name(code.text(node).rsplit('.').next().unwrap_or_default().to_owned())];
+        return vec![Piece::Name(code.text(node).rsplit('.').next().unwrap_or_default().to_owned())];
     }
     children(node)
         .into_iter()
         .filter_map(|part| match part.kind() {
-            "string_content" => Some(Part::Text(code.text(part).to_owned())),
+            "string_content" => Some(Piece::Text(code.text(part).to_owned())),
             "interpolation" => {
-                Some(Part::Name(code.field(part, "expression").rsplit('.').next().unwrap_or_default().to_owned()))
+                Some(Piece::Name(code.field(part, "expression").rsplit('.').next().unwrap_or_default().to_owned()))
             }
             _ => None,
         })

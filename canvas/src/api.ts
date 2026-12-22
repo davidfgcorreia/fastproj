@@ -1,7 +1,7 @@
 export type NodeKind = "page" | "component" | "endpoint" | "table" | "module";
 export type LinkKind = "renders" | "http" | "reads" | "writes" | "imports";
 export type Location = { file: string; line: number };
-export type GraphNode = { id: string; kind: NodeKind; label: string; language: string; location: Location; end: number };
+export type GraphNode = { id: string; kind: NodeKind; label: string; language: string; location: Location; end: number; /** Code elsewhere that belongs to the block, such as a base class of a table. */ parts?: (Location & { end: number })[] };
 export type Hop = Location & { symbol: string };
 export type GraphLink = { from: string; to: string; kind: LinkKind; certainty: "proven" | "guessed"; evidence: Hop[]; /** The function behind it, when many blocks go through that. */ shared?: string };
 export type Graph = { nodes: GraphNode[]; links: GraphLink[]; unresolved: (Location & { expression: string })[] };

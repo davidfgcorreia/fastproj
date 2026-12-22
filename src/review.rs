@@ -51,10 +51,11 @@ pub struct Review {
 
 pub fn compare(before: Graph, after: Graph, files: Vec<FileDiff>) -> Review {
     let is_touched = |node: &Node| {
-        files
-            .iter()
-            .filter(|diff| diff.file == node.location.file)
-            .any(|diff| diff.lines.iter().any(|lines| *lines.start() <= node.end && node.location.line <= *lines.end()))
+        let parts = node.parts.iter().map(|part| (&part.location, part.end));
+        [(&node.location, node.end)].into_iter().chain(parts).any(|(start, end)| {
+            let diffs = files.iter().filter(|diff| diff.file == start.file);
+            diffs.flat_map(|diff| &diff.lines).any(|lines| *lines.start() <= end && start.line <= *lines.end())
+        })
     };
     let nodes = merge(before.nodes, after.nodes, |node| node.id.clone(), is_touched);
     let links = merge(before.links, after.links, |link| link.key.clone(), |_| false);

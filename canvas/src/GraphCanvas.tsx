@@ -55,9 +55,9 @@ export function GraphCanvas({ graph, showKinds, selection, onSelect, live, findi
     return () => { isCurrent = false; };
   }, [graph, pages, hasLive]);
 
-  const remarksOn = ({ location, end }: GraphNode) => findings.filter(
-    ({ file, line }) => file === location.file && line >= location.line && line <= end,
-  ).length;
+  const remarksOn = ({ location, end, parts = [] }: GraphNode) => findings.filter(({ file, line }) => (
+    [{ ...location, end }, ...parts].some((part) => file === part.file && line >= part.line && line <= part.end)
+  )).length;
   const boxes = placed?.graph === graph ? placed.boxes : undefined;
   const nodes: BlockNode[] = boxes ? graph.nodes.map((block) => {
     const box = boxes.get(block.id) ?? { x: 0, y: 0, ...NODE };

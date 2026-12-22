@@ -12,6 +12,7 @@ pub fn build(symbols: &SymbolGraph) -> Graph {
             id: NodeId::new(NodeKind::Module, &symbol.file),
             kind: NodeKind::Module,
             label: symbol.file.clone(),
+            parts: Vec::new(),
             language: symbol.language.clone(),
             location: Location { file: symbol.file.clone(), line: 1 },
             end: symbol.end,

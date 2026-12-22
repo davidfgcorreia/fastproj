@@ -86,6 +86,17 @@ pub struct Node {
     pub location: Location,
     /// The last line of the code this block stands for.
     pub end: u32,
+    /// Code elsewhere that belongs to the block as well, such as the class a table gets its columns from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    #[serde(flatten)]
+    pub location: Location,
+    /// The last line.
+    pub end: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

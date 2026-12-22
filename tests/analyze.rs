@@ -138,3 +138,21 @@ fn a_table_covers_all_lines_of_its_definition() {
     assert_eq!(lines(NOTES, "audit_log"), "});");
     assert_eq!(lines(NOTES, "uploads"), ");");
 }
+
+#[test]
+fn a_table_includes_the_classes_its_columns_come_from() {
+    let repo = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(repo.path().join(file), text).unwrap();
+    write("base.py", "from sqlmodel import SQLModel\n\nclass Stamped(SQLModel):\n    created_at: str\n");
+    write(
+        "models.py",
+        "from base import Stamped\n\nclass ItemBase(Stamped):\n    title: str\n\n\
+         class ItemCreate(ItemBase):\n    pass\n\nclass Item(ItemBase, table=True):\n    id: int\n",
+    );
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(repo.path()).status().unwrap().success());
+    let nodes = analyze(repo.path()).unwrap().architecture.nodes;
+    let table = nodes.iter().find(|node| node.id.to_string() == "table:item").unwrap();
+    let parts: Vec<_> = table.parts.iter().map(|p| (p.location.file.as_str(), p.location.line, p.end)).collect();
+    // `ItemCreate` only describes what a request holds.
+    assert_eq!(parts, [("models.py", 3, 4), ("base.py", 3, 4)]);
+}

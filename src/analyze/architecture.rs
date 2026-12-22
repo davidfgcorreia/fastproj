@@ -36,8 +36,15 @@ impl<'a> Blocks<'a> {
             let end = entry
                 .filter(|entry| entry.file == location.file)
                 .map_or(location.line, |entry| entry.end.max(location.line));
-            let node =
-                Node { id: id.clone(), kind, label: label.to_owned(), language: language.to_owned(), location, end };
+            let node = Node {
+                id: id.clone(),
+                kind,
+                label: label.to_owned(),
+                language: language.to_owned(),
+                location,
+                end,
+                parts: Vec::new(),
+            };
             self.nodes.insert(id.clone(), node);
         }
         if let Some(entry) = entry {
@@ -150,7 +157,10 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
     for table in &facts.tables {
         let id = blocks.add(NodeKind::Table, &table.name, "sql", table.location.clone(), None);
         let node = blocks.nodes.get_mut(&id).filter(|node| node.location == table.location);
-        node.into_iter().for_each(|node| node.end = table.end);
+        if let Some(node) = node {
+            node.end = table.end;
+            node.parts = facts.python.bases(&table.location);
+        }
     }
     let mut endpoint_of_route = HashMap::<&str, NodeId>::new();
     let mut page_symbols = HashSet::new();

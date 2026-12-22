@@ -39,6 +39,7 @@ export function Details({ selection, graph, code, onSelect }: {
         <p className="kind" data-kind={node.kind}>{node.kind}{node.change && ` · ${CHANGE_WORDS[node.change]}`}</p>
         <h2>{node.label}</h2>
         <Proof code={code} title="Defined here" location={node.location} />
+        {node.parts?.map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} />)}
         <h3>{links.length === 0 ? "Nothing links to this block" : "Links"}</h3>
         <ul>{links.map((link) => (
           <li key={linkId(link)}>
@@ -49,7 +50,7 @@ export function Details({ selection, graph, code, onSelect }: {
             </button>
           </li>
         ))}</ul>
-        <Diffs code={code} locations={[node.location, ...links.flatMap((link) => link.evidence)]} />
+        <Diffs code={code} locations={[node.location, ...(node.parts ?? []), ...links.flatMap((link) => link.evidence)]} />
       </>
     );
   }
