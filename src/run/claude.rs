@@ -28,7 +28,8 @@ const RULES: &str = "You are building one feature of an existing codebase, unatt
     Follow the conventions of the code around your change and keep the change small. \
     Write tests for the acceptance criteria when the package has a test setup. \
     Checks run on their own after each edit and when you finish, so do not try to run them. \
-    The shell only accepts commands that add a dependency, such as `uv add`, `cargo add` or `pnpm add`.";
+    The shell only accepts commands that add a dependency, such as `uv add`, `cargo add` or `pnpm add`, \
+    and `rm` or `mv` on files of the repo.";
 
 const LEAD: &str = "You lead a team. The members in your list of agents each know their own part of the brief. \
     First read the code around the change, and settle everything the parts share: paths, field names, types and errors. \

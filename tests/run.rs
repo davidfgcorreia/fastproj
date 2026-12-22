@@ -12,6 +12,7 @@ use std::{
 use fastproj::{
     checks::CheckResult,
     design::Design,
+    findings::Status,
     run::{
         Options, Run, RunDir, Runs, State,
         hooks::{self, Event, Input},
@@ -20,8 +21,9 @@ use fastproj::{
 use tempfile::TempDir;
 
 const AGENT: &str = r#"#!/bin/sh
+case "$*" in *--json-schema*) cat > "$(dirname "$PWD")/asked.md"; cat ../../../review.json; exit;; esac
 for prompt; do :; done
-case "$prompt" in Build*) act=$(cat behaviour);; *) act=$prompt;; esac
+case "$prompt" in "A reviewer"*) act=work;; Build*) act=$(cat behaviour);; *) act=$prompt;; esac
 echo '{"type":"system","subtype":"init"}'
 result() { echo "{\"type\":\"result\",\"subtype\":\"$1\",\"is_error\":$2,\"total_cost_usd\":0.5,\"num_turns\":2}"; }
 case "$act" in
@@ -81,7 +83,7 @@ fn lab_with(behaviour: &str, test_script: &str) -> Lab {
 impl Lab {
     fn create(&self) -> RunDir {
         let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-        self.runs.create(design, Options { model: None, budget_usd: 1.0, team: false }).unwrap()
+        self.runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: false }).unwrap()
     }
 }
 
@@ -267,7 +269,7 @@ async fn a_repository_planted_over_a_subfolder_repo_is_not_used() {
     sh(&lab.repo, "mkdir app; git mv behaviour ok.txt package.json package-lock.json test.sh app; git commit -qm move");
     let runs = Runs::open(&lab.repo.join("app"), &lab._dir.path().join("other")).unwrap();
     let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-    let run = runs.create(design, Options { model: None, budget_usd: 1.0, team: false }).unwrap();
+    let run = runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: false }).unwrap();
     run.drive().await.unwrap();
     assert_eq!(run.run().unwrap().state, State::Ready);
     let workspace = run.run().unwrap().workspace;
@@ -512,4 +514,62 @@ async fn a_lead_that_waits_for_its_members_is_not_checked() {
     };
     assert!(stop("running").is_none());
     assert!(stop("completed").is_some());
+}
+
+/// The fake reviewer answers with `review.json`, and keeps what it was asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn findings_can_be_fixed_or_dismissed() {
+    let lab = lab("work");
+    let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
+    let run = lab.runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: true }).unwrap();
+    let workspace = run.run().unwrap().workspace;
+    let finding = |file: &str, line: u32, title: &str| serde_json::json!({ "file": file, "line": line, "severity": "bug", "title": title, "why": "w", "fix": "f" });
+    let answer = |findings: Vec<serde_json::Value>| {
+        let answer = serde_json::json!({
+            "type": "result", "total_cost_usd": 0.1, "structured_output": { "summary": "s", "findings": findings },
+        });
+        fs::write(workspace.join("../../../review.json"), answer.to_string()).unwrap();
+    };
+    let found = || -> Vec<(String, u64, String)> {
+        let report = serde_json::to_value(run.report().unwrap()).unwrap();
+        let items = report["findings"]["items"].as_array().unwrap_or_else(|| panic!("{report}")).iter();
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+        items.map(|item| (text(&item["title"]), item["line"].as_u64().unwrap(), text(&item["status"]))).collect()
+    };
+    let list = |items: &[(&str, u64, &str)]| -> Vec<(String, u64, String)> {
+        items.iter().map(|(title, line, status)| ((*title).to_owned(), *line, (*status).to_owned())).collect()
+    };
+
+    answer(vec![finding("made.txt", 99, "A"), finding("made.txt", 1, "B"), finding("ok.txt", 1, "not in the change")]);
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    assert_eq!(found(), list(&[("A", 1, "open"), ("B", 1, "open")]));
+
+    run.mark_finding(1, Status::Dismissed).unwrap();
+    answer(vec![finding("made.txt", 1, "C")]);
+    run.fix(&[0], "and hurry").unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(found(), list(&[("C", 1, "open"), ("B", 1, "dismissed")]));
+    let asked = fs::read_to_string(workspace.join("../asked.md")).unwrap();
+    assert!(asked.contains("still there\n\n- made.txt:1 A: w"), "{asked}");
+    assert!(asked.contains("Do not report them again\n\n- made.txt:1 B: w"), "{asked}");
+
+    // A reviewer that fails leaves the work as it is, and says so.
+    fs::write(workspace.join("../../../review.json"), "no credit").unwrap();
+    run.check_again().unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    assert!(serde_json::to_string(&run.report().unwrap()).unwrap().contains("no credit"));
+}
+
+/// `api` needs what the build of `web` makes, and both are checked at the same time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_needs_the_build_of_another_package_gets_a_second_try() {
+    let lab = lab_with("sh:echo x > api/a.txt; echo x > web/a.txt", "true");
+    sh(&lab.repo, "echo dist > .gitignore; mkdir api web");
+    fs::write(lab.repo.join("api/package.json"), r#"{"scripts":{"test":"test -d ../web/dist"}}"#).unwrap();
+    fs::write(lab.repo.join("web/package.json"), r#"{"scripts":{"build":"sleep 1; mkdir -p dist"}}"#).unwrap();
+    sh(&lab.repo, "git add -A; git commit -qm m");
+    let (_, run) = ended(&lab).await;
+    assert_eq!(run.state, State::Ready, "{:?}", run.checks);
 }

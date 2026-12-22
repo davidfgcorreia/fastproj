@@ -1,12 +1,13 @@
 import { ActivityFeed } from "./ActivityFeed";
-import type { Activity, CheckResult, FileDiff, Run } from "./api";
+import type { Activity, CheckResult, FileDiff, Results, Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
+import { FindingList } from "./FindingList";
 import { Numbers } from "./Numbers";
 import { relative } from "./paths";
 import { RunActions } from "./RunActions";
 import { Progress } from "./Progress";
 import { Team } from "./Team";
-import { isInProgress, STATE_WORDS, useResults } from "./runs";
+import { isInProgress, STATE_WORDS } from "./runs";
 
 function Check({ check, workspace }: { check: CheckResult; workspace: string }) {
   const [tone, words] = check.passed ? ["passed", "Passed"]
@@ -23,15 +24,16 @@ function Check({ check, workspace }: { check: CheckResult; workspace: string }) 
   );
 }
 
-export function RunPanel({ run, files, activity, onChange, onOpenFile }: {
+export function RunPanel({ run, files, activity, results, onResults, onChange, onOpenFile }: {
   run: Run;
   files: FileDiff[] | undefined;
   activity: { items: Activity[]; error: string | undefined };
+  results: Results | undefined;
+  onResults: (results: Results) => void;
   onChange: (run: Run) => void;
   onOpenFile: (file: string) => void;
 }) {
   const { state, workspace } = run;
-  const results = useResults(run);
   return (
     <>
       <h2>{run.design.title}</h2>
@@ -42,6 +44,9 @@ export function RunPanel({ run, files, activity, onChange, onOpenFile }: {
       <RunActions run={run} onChange={onChange} />
       <Team items={activity.items} workspace={workspace} isRunning={isInProgress(run)} />
       {results?.recording && <DemoPlayer runId={run.id} recording={results.recording} />}
+      {results?.findings && (
+        <FindingList run={run} findings={results.findings} onResults={onResults} onChange={onChange} onOpenFile={onOpenFile} />
+      )}
       <h3>Checks</h3>
       {run.checks.length === 0 ? <p className="quiet">No checks have run yet.</p> : (
         <ul className="checks">{run.checks.map((check) => <Check key={check.name} check={check} workspace={workspace} />)}</ul>
@@ -52,7 +57,7 @@ export function RunPanel({ run, files, activity, onChange, onOpenFile }: {
       <ul>{files?.map(({ file }) => (
         <li key={file}><button onClick={() => onOpenFile(file)}>{file}</button></li>
       ))}</ul>
-      <Numbers run={run} report={results?.report ?? null} />
+      {!isInProgress(run) && <Numbers run={run} report={results?.report ?? null} reviewCost={results?.findings?.cost_usd} />}
       <h3>Activity, newest first</h3>
       {activity.error && <p role="alert">{activity.error}</p>}
       <ActivityFeed items={activity.items} workspace={workspace} />

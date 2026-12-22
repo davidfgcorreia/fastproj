@@ -31,6 +31,7 @@ use crate::{
     config::Config,
     demo::{self, Demo, Recording},
     design::Design,
+    findings::{self, Findings, Status, Subject},
     git::IGNORED,
     graph::Graph,
     preview::Preview,
@@ -43,6 +44,9 @@ use crate::{
 
 /// The files the agent wrote itself, one per line.
 const WRITTEN: &str = "written.txt";
+const FINDINGS: &str = "findings.json";
+/// What the review of an earlier turn said.
+const EARLIER_FINDINGS: &str = "earlier-findings.json";
 const PROGRESS: &str = "progress.json";
 const REPORT: &str = "report.json";
 const RECORDING: &str = "recording.json";
@@ -81,6 +85,13 @@ pub struct Options {
     /// Whether each part of the design gets its own agent. A design with one part does not need that.
     #[serde(default)]
     pub team: bool,
+    /// Whether another agent reads the change once its checks pass.
+    #[serde(default = "yes")]
+    pub review: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_budget() -> f64 {
@@ -109,6 +120,7 @@ pub struct Run {
 pub struct Results {
     report: Option<Report>,
     recording: Option<Recording>,
+    findings: Option<Findings>,
 }
 
 /// The folder that holds one run.
@@ -329,6 +341,9 @@ impl RunDir {
                         let report =
                             Progress::new(dir.file(PROGRESS)).follow("measure the app", measure, Result::is_ok)?;
                         dir.write(REPORT, &report)?;
+                        if run.options.review && !checks.iter().any(CheckResult::is_blocking) {
+                            dir.write(FINDINGS, &dir.look_for_findings(&run, &checks))?;
+                        }
                         anyhow::Ok(checks)
                     })
                     .await??;
@@ -480,7 +495,50 @@ impl RunDir {
         Ok((report::measure(&paths, old_app, &mut new_app)?, note))
     }
 
+    /// A review that goes wrong does not hold the work back. The user sees why it is missing.
+    fn look_for_findings(&self, run: &Run, checks: &[CheckResult]) -> Findings {
+        let review = || -> Result<Findings> {
+            let files = review::diff(&run.workspace, &run.base)?;
+            let earlier: Findings = self.read(EARLIER_FINDINGS).unwrap_or_default();
+            let checks: Vec<_> = checks.iter().filter(|check| check.passed).map(|check| check.name.clone()).collect();
+            let subject = Subject {
+                workspace: &run.workspace,
+                design: &run.design,
+                files: &files,
+                checks: &checks,
+                earlier: &earlier.items,
+                model: run.options.model.as_deref(),
+            };
+            let is_cancelled = || self.run().is_ok_and(|run| run.state == State::Cancelled);
+            findings::review(&subject, &self.file("review-prompt.md"), &is_cancelled)
+        };
+        let progress = Progress::new(self.file(PROGRESS));
+        let found = progress.follow("review the code", review, Result::is_ok);
+        found.unwrap_or_else(|error| Findings { problem: Some(format!("{error:#}")), ..Findings::default() })
+    }
+
+    pub fn mark_finding(&self, index: usize, status: Status) -> Result<()> {
+        self.locked(|_| {
+            let mut findings: Findings = self.read(FINDINGS)?;
+            findings.items.get_mut(index).context("there is no such finding")?.status = status;
+            self.write(FINDINGS, &findings)
+        })
+    }
+
+    /// Sends the agent back with the chosen findings.
+    pub fn fix(&self, chosen: &[usize], note: &str) -> Result<()> {
+        let findings: Findings = self.read(FINDINGS)?;
+        let instruction = findings.instruction(chosen, note)?;
+        for index in chosen {
+            self.mark_finding(*index, Status::Sent)?;
+        }
+        self.resume(&instruction)
+    }
+
     fn forget_results(&self) -> Result<()> {
+        if self.file(FINDINGS).exists() {
+            fs::rename(self.file(FINDINGS), self.file(EARLIER_FINDINGS))?;
+        }
         for name in [REPORT, RECORDING, PROGRESS] {
             match fs::remove_file(self.file(name)) {
                 Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
@@ -494,6 +552,7 @@ impl RunDir {
         let read = |name| self.file(name).exists().then_some(name);
         Ok(Results {
             report: read(REPORT).map(|name| self.read(name)).transpose()?,
+            findings: read(FINDINGS).map(|name| self.read(name)).transpose()?,
             recording: read(RECORDING).map(|name| self.read(name)).transpose()?,
         })
     }

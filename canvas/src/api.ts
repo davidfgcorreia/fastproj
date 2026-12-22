@@ -38,7 +38,7 @@ export type CheckResult = { name: string; passed: boolean; failed_before: boolea
 export type Run = {
   id: string;
   design: Design;
-  options: { model: string | null; budget_usd: number; team: boolean };
+  options: { model: string | null; budget_usd: number; team: boolean; review: boolean };
   state: State;
   created_at: number;
   workspace: string;
@@ -80,7 +80,13 @@ export type Report = {
   note: string | null;
   code: { files: number; added: number; removed: number; added_in_tests: number };
 };
-export type Results = { report: Report | null; recording: Recording | null };
+export type Finding = {
+  file: string; line: number; severity: "bug" | "risk" | "suggestion"; title: string; why: string; fix: string;
+  status: "open" | "dismissed" | "sent";
+};
+/** `problem` says why there is no review. */
+export type Findings = { summary: string; items: Finding[]; cost_usd: number; problem: string | null };
+export type Results = { report: Report | null; recording: Recording | null; findings: Findings | null };
 
 /** `agent` is the member of a team. It is null for the lead, or for an agent that works alone. */
 export type Activity = { agent: string | null } & (
@@ -129,4 +135,7 @@ export const fetchActivity = (id: string, after: number) =>
 export const startPreview = (id: string) => post<{ url: string }>(`/api/runs/${id}/preview`);
 export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
 export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
+export const fixFindings = (id: string, findings: number[], note: string) => post<Run>(`/api/runs/${id}/fix`, { findings, note });
+export const markFinding = (id: string, index: number, status: Finding["status"]) =>
+  post<Results>(`/api/runs/${id}/findings/${index}`, { status });
 export const checkRun = (id: string) => post<Run>(`/api/runs/${id}/check`);

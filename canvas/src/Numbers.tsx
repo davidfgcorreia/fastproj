@@ -44,12 +44,12 @@ function Page({ page }: { page: PageSpeed }) {
   );
 }
 
-export function Numbers({ run, report }: { run: Run; report: Report | null }) {
+export function Numbers({ run, report, reviewCost }: { run: Run; report: Report | null; reviewCost: number | undefined }) {
   const { effort } = run;
   return (
     <>
       <h3>Speed of the app</h3>
-      {report === null && <p className="quiet">Measured after the checks.</p>}
+      {report === null && <p className="quiet">Not measured, because the run did not get that far.</p>}
       {report && report.pages.length > 0 && <>
         <table>
           <thead><tr><th scope="col">Page</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
@@ -69,6 +69,7 @@ export function Numbers({ run, report }: { run: Run; report: Report | null }) {
       <h3>Work of the agent</h3>
       <dl>
         <dt>Cost</dt><dd>${effort.cost_usd.toFixed(2)}{effort.is_partial && " and what the stopped turn cost"}</dd>
+        {reviewCost !== undefined && <><dt>Cost of the review</dt><dd>${reviewCost.toFixed(2)}</dd></>}
         <dt>Limit for each instruction</dt><dd>${run.options.budget_usd}</dd>
         <dt>Model</dt><dd>{effort.models.join(", ") || "–"}</dd>
         <dt>Time thinking and writing</dt><dd>{duration(effort.model_seconds)}{effort.is_partial && " and the stopped turn"}</dd>

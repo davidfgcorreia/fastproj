@@ -160,3 +160,12 @@ thead th { border: 0; color: var(--muted); font-weight: 400; }
 .team li { padding: 6px 0; border-top: 1px solid var(--line); }
 .team small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who { color: var(--page); }
+.findings { list-style: none; margin: 0 0 12px; padding: 0; }
+.findings li { padding: 10px 0; border-top: 1px solid var(--line); }
+.findings label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; }
+.findings p { margin: 6px 0 0 24px; }
+.findings .place { font-size: 12px; overflow-wrap: anywhere; text-align: left; }
+:is(.findings li, .remark)[data-severity="bug"] b:first-of-type { color: var(--removed); }
+:is(.findings li, .remark)[data-severity="risk"] b:first-of-type { color: var(--changed); }
+.remark { all: unset; display: block; margin: 4px 8px 8px 20px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-family: system-ui, sans-serif; font-size: 13px; white-space: normal; max-width: 44ch; position: sticky; left: 20px; }
+.block .remarks { color: var(--removed); }

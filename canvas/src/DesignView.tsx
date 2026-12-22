@@ -133,6 +133,7 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
   draft: Draft; graph: Graph; onDraft: Change; onStarted: (run: Run) => void;
 }) {
   const [model, setModel] = useState("");
+  const [isReviewed, setIsReviewed] = useState(true);
   const [isTeam, setIsTeam] = useState(false);
   const [budget, setBudget] = useState("30");
   const [error, setError] = useState<string>();
@@ -146,7 +147,7 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
     event.preventDefault();
     setIsStarting(true);
     setError(undefined);
-    startRun(toDesign(draft), { model: model || null, budget_usd: Number(budget), team: isTeam && hasSides }).then(
+    startRun(toDesign(draft), { model: model || null, budget_usd: Number(budget), team: isTeam && hasSides, review: isReviewed }).then(
       (run) => { onDraft(() => EMPTY); onStarted(run); },
       (reason: Error) => { setError(reason.message); setIsStarting(false); },
     );
@@ -169,6 +170,9 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
           <input type="checkbox" checked={isTeam} onChange={() => setIsTeam(!isTeam)} /> Work as a team: a lead, one agent for the pages and one for the server
         </label>
       )}
+      <label className="check">
+        <input type="checkbox" checked={isReviewed} onChange={() => setIsReviewed(!isReviewed)} /> Let another agent review the finished code
+      </label>
       <Field label="Spending limit in dollars" hint="For each instruction you give" value={budget} onChange={setBudget} />
       {missing.length > 0 && <><h3>Before agents can start</h3><ul className="todo">{missing.map((text) => <li key={text}>{text}</li>)}</ul></>}
       {error && <p role="alert">{error}</p>}

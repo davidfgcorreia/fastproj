@@ -207,20 +207,39 @@ fn refusal(workspace: &Path, input: &Input) -> Option<String> {
         )
         .expect("valid pattern")
     });
+    static REMOVE_OR_MOVE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:rm(?: -r| -f| -rf)?|mv)((?: (?:[\w./@+-]+|'[^'\n]+'))+)$").expect("valid pattern")
+    });
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"'([^']+)'|(\S+)").expect("valid pattern"));
     if input.tool_name == "Bash" {
         let command = input.tool_input["command"].as_str().unwrap_or_default();
+        if let Some(files) = REMOVE_OR_MOVE.captures(command) {
+            let mut files = WORD.captures_iter(files.get(1)?.as_str()).filter_map(|word| word.get(1).or(word.get(2)));
+            return files.find_map(|file| match file.as_str() {
+                option if option.starts_with('-') => Some("Only `-r` and `-f` are accepted.".to_owned()),
+                file => file_refusal(workspace, file),
+            });
+        }
         return (!ADD_DEPENDENCY.is_match(command) || command.contains("..")).then(|| {
-            "The shell only accepts commands that add a dependency, such as `cd services/api && uv add httpx`. \
-             Checks run on their own."
+            "The shell only accepts commands that add a dependency, such as `cd services/api && uv add httpx`, \
+             and `rm` or `mv` on files of the repo. Checks run on their own."
                 .to_owned()
         });
     }
-    let path = PathBuf::from(input.tool_input["file_path"].as_str()?);
+    file_refusal(workspace, input.tool_input["file_path"].as_str()?)
+}
+
+fn file_refusal(workspace: &Path, path: &str) -> Option<String> {
+    let path = PathBuf::from(path);
     let path = if path.is_absolute() { path } else { workspace.join(path) };
     let is_plain = path.components().all(|part| part != Component::ParentDir);
     // The nearest folder that exists shows where a symlink leads.
     let real = path.ancestors().find_map(|folder| fs::canonicalize(folder).ok());
-    if !is_plain || !path.starts_with(workspace) || !real.is_some_and(|real| real.starts_with(workspace)) {
+    if !is_plain
+        || !path.starts_with(workspace)
+        || path == workspace
+        || !real.is_some_and(|real| real.starts_with(workspace))
+    {
         return Some(format!("Only files inside {} can be changed.", workspace.display()));
     }
     let is_protected =
@@ -240,7 +259,26 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_only_adds_dependencies() {
+    fn the_shell_only_adds_dependencies_and_removes_or_moves_files() {
+        for command in ["rm a.txt", "rm -rf src/old", "mv src/a.ts src/b.ts", "rm 'app/(auth)/[id]/$x.tsx'"] {
+            assert!(!is_refused("Bash", json!({ "command": command })), "{command}");
+        }
+        for command in [
+            "rm -rf .",
+            "rm -rf ./",
+            "rm ../x",
+            "rm outside/passwd",
+            "mv a.txt /etc/x",
+            "rm -rf .git",
+            "mv x .claude/settings.json",
+            "rm a; ls",
+            "rm $HOME/x",
+            "rm '../x'",
+            "rm --no-preserve-root x",
+            "rm *",
+        ] {
+            assert!(is_refused("Bash", json!({ "command": command })), "{command}");
+        }
         for command in ["uv add httpx", "cd services/api && cargo add serde", "pnpm add -D @types/node@^22"] {
             assert!(!is_refused("Bash", json!({ "command": command })), "{command}");
         }

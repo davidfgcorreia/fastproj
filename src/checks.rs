@@ -306,7 +306,11 @@ impl Package {
         let name = self.name(command);
         let failed =
             |output: String| CheckResult { name, passed: false, failed_before: false, is_for_agent: true, output };
-        match process.and_then(|process| finish(process, is_cancelled)) {
+        let run = |mut process: Command| {
+            process.stdin(Stdio::null());
+            finish(process, is_cancelled)
+        };
+        match process.and_then(run) {
             Ok((status, text)) => {
                 // pytest exits with 5 when a project has no tests yet.
                 let has_no_tests = status.code() == Some(5) && command.iter().any(|word| word == "pytest");
@@ -325,9 +329,9 @@ impl Package {
 }
 
 /// Waits for a command, and returns what it printed in the order it was printed.
-fn finish(mut process: Command, is_cancelled: &dyn Fn() -> bool) -> Result<(ExitStatus, String)> {
+pub fn finish(mut process: Command, is_cancelled: &dyn Fn() -> bool) -> Result<(ExitStatus, String)> {
     let mut output = tempfile::tempfile()?;
-    let mut child = process.stdin(Stdio::null()).stdout(output.try_clone()?).stderr(output.try_clone()?).spawn()?;
+    let mut child = process.stdout(output.try_clone()?).stderr(output.try_clone()?).spawn()?;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -470,7 +474,16 @@ pub fn before_finish(round: &Round, packages: &[Package], changed: &[String]) ->
         let commands = package.on_finish.iter();
         commands.map(|command| excuse_old_failure(round, package, command, run(package, command))).collect()
     });
-    formatted.into_iter().chain(results.into_iter().map(|outcome| outcome.result)).collect()
+    // One package can need what another one builds, and some tests fail by chance. Now everything is built.
+    let commands = affected.iter().flat_map(|package| package.on_finish.iter().map(move |command| (package, command)));
+    let settled = commands.zip(results).map(|((package, command), outcome)| {
+        if !outcome.result.is_blocking() || (round.place.is_cancelled)() {
+            return outcome.result;
+        }
+        let again = run(package, command).result;
+        if again.passed { again } else { outcome.result }
+    });
+    formatted.into_iter().chain(settled).collect()
 }
 
 /// Marks a failure that the untouched code has as well, so that it does not hold the work back.

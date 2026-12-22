@@ -1,6 +1,6 @@
 import { Background, Controls, type Edge, MarkerType, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { useEffect, useMemo, useState } from "react";
-import type { Change, GraphLink, GraphNode } from "./api";
+import type { Change, Finding, GraphLink, GraphNode } from "./api";
 import { Block, type BlockNode } from "./Block";
 import { CHANGE_WORDS } from "./change";
 import { type Box, layout, NODE } from "./layout";
@@ -25,12 +25,13 @@ function Reveal({ id, box }: { id: string; box: Box }) {
   return null;
 }
 
-export function GraphCanvas({ graph, showKinds, selection, onSelect, live }: {
+export function GraphCanvas({ graph, showKinds, selection, onSelect, live, findings = [] }: {
   graph: ShownGraph;
   showKinds: boolean;
   selection: Selection | undefined;
   onSelect: (selection: Selection | undefined) => void;
   live?: ReturnType<typeof useLivePages>;
+  findings?: Finding[];
 }) {
   const [placed, setPlaced] = useState<{ graph: ShownGraph; boxes: Map<string, Box> }>();
   const [error, setError] = useState<string>();
@@ -50,13 +51,16 @@ export function GraphCanvas({ graph, showKinds, selection, onSelect, live }: {
     return () => { isCurrent = false; };
   }, [graph, pages, hasLive]);
 
+  const remarksOn = ({ location, end }: GraphNode) => findings.filter(
+    ({ file, line }) => file === location.file && line >= location.line && line <= end,
+  ).length;
   const boxes = placed?.graph === graph ? placed.boxes : undefined;
   const nodes: BlockNode[] = boxes ? graph.nodes.map((block) => {
     const box = boxes.get(block.id) ?? { x: 0, y: 0, ...NODE };
     const isLivePage = block.kind === "page" && block.change !== "removed";
     return {
       id: block.id, type: "block", position: { x: box.x, y: box.y }, width: box.width, height: box.height,
-      data: { block, change: block.change, controls: isLivePage ? live?.controls(block) : undefined },
+      data: { block, change: block.change, remarks: remarksOn(block), controls: isLivePage ? live?.controls(block) : undefined },
       selected: selection?.type === "node" && selection.id === block.id,
     };
   }) : [];

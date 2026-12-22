@@ -4,6 +4,7 @@ pub mod checks;
 pub mod config;
 pub mod demo;
 pub mod design;
+pub mod findings;
 mod git;
 pub mod graph;
 pub mod preview;

@@ -24,6 +24,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::{
     analyze::{Analysis, analyze},
     design::Design,
+    findings::Status,
     preview::Preview,
     progress::Step,
     review::Review,
@@ -99,6 +100,8 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/preview", post(preview))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
+        .route("/api/runs/{id}/fix", post(fix_findings))
+        .route("/api/runs/{id}/findings/{index}", post(mark_finding))
         .route("/api/runs/{id}/check", post(check_run))
         .route_layer(middleware::from_fn_with_state(Arc::<str>::from(key), only_with_key));
     api.fallback(canvas).layer(middleware::from_fn(only_local)).with_state(Arc::new(project))
@@ -292,13 +295,52 @@ async fn resume_run(
     UrlPath(id): UrlPath<String>,
     Json(resume): Json<Resume>,
 ) -> Result<Json<RunView>, Failure> {
-    let run = project.runs.get(&id)?;
+    continue_run(&project, &id, |run| run.resume(&resume.message)).await
+}
+
+#[derive(Deserialize)]
+struct Fix {
+    findings: Vec<usize>,
+    #[serde(default)]
+    note: String,
+}
+
+async fn fix_findings(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(fix): Json<Fix>,
+) -> Result<Json<RunView>, Failure> {
+    continue_run(&project, &id, |run| run.fix(&fix.findings, &fix.note)).await
+}
+
+/// Starts the next turn of the agent.
+async fn continue_run(
+    project: &Project,
+    id: &str,
+    start: impl FnOnce(&RunDir) -> Result<()>,
+) -> Result<Json<RunView>, Failure> {
+    let run = project.runs.get(id)?;
     // The app would keep running the code from before this turn.
-    let preview = project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+    let preview = project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
     tokio::task::spawn_blocking(move || drop(preview)).await?;
-    run.resume(&resume.message)?;
+    start(&run)?;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
+}
+
+#[derive(Deserialize)]
+struct Mark {
+    status: Status,
+}
+
+async fn mark_finding(
+    State(project): State<Arc<Project>>,
+    UrlPath((id, index)): UrlPath<(String, usize)>,
+    Json(mark): Json<Mark>,
+) -> Result<Json<Results>, Failure> {
+    let run = project.runs.get(&id)?;
+    run.mark_finding(index, mark.status)?;
+    Ok(Json(run.report()?))
 }
 
 async fn canvas(uri: Uri) -> Response {

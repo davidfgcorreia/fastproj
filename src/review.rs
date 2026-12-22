@@ -34,6 +34,14 @@ pub struct FileDiff {
     lines: Vec<RangeInclusive<u32>>,
 }
 
+impl FileDiff {
+    /// The new or edited line that is closest to `line`. `None` when the change only took lines away.
+    pub fn nearest_line(&self, line: u32) -> Option<u32> {
+        let filled = self.lines.iter().filter(|lines| !lines.is_empty() && *lines.end() > 0);
+        filled.map(|lines| line.clamp(*lines.start(), *lines.end())).min_by_key(|near| near.abs_diff(line))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Review {
     pub nodes: Vec<Changed<Node>>,

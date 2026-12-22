@@ -92,5 +92,5 @@ export function useResults(run: Run) {
     fetchResults(id).then((results) => { if (isCurrent) setResults(results); }, () => { /* The checks still show. */ });
     return () => { isCurrent = false; };
   }, [id, isFinished]);
-  return isFinished ? results : undefined;
+  return [isFinished ? results : undefined, setResults] as const;
 }
