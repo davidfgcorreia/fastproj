@@ -7,13 +7,13 @@ import { LivePage } from "./LivePage";
 import type { LiveControls } from "./live";
 import type { Presence } from "./presence";
 
-export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; isReached?: boolean; presence?: Presence; picture?: string; sketch?: Sketch; isBeingDrawn?: boolean; ticket?: { number: number; status: TicketStatus } }, "block">;
+export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; isReached?: boolean; presence?: Presence; picture?: string; after?: string; sketch?: Sketch; isBeingDrawn?: boolean; ticket?: { number: number; status: TicketStatus } }, "block">;
 
 const describe = ({ agent, verb, isNow, edits }: Presence) => (
   isNow ? `${agent} ${agent === "agent" ? `is ${verb}` : verb}` : `${edits} ${edits === 1 ? "edit" : "edits"}`
 );
 
-export function Block({ data: { block, change, controls, isDrawing, remarks = 0, isReached, presence, picture, sketch, isBeingDrawn, ticket } }: NodeProps<BlockNode>) {
+export function Block({ data: { block, change, controls, isDrawing, remarks = 0, isReached, presence, picture, after, sketch, isBeingDrawn, ticket } }: NodeProps<BlockNode>) {
   const isFile = block.kind === "module";
   return (
     <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing} data-status={ticket?.status} data-present={presence?.isNow ? "now" : undefined}>
@@ -24,9 +24,10 @@ export function Block({ data: { block, change, controls, isDrawing, remarks = 0,
           : change && change !== "same" ? <b>{CHANGE_WORDS[change]}</b> : isReached && <b className="quiet">Can notice it</b>}
         <strong title={block.label}>{isFile ? block.label.split("/").at(-1) : block.label}</strong>
       </div>
-      {!controls?.live && (picture || sketch) && (
+      {!controls?.live && (picture || after || sketch) && (
         <div className="looks">
           {picture && <figure>{(sketch || change === "changed") && <figcaption>{sketch ? "Today" : "Before"}</figcaption>}<img className="drawn" src={picture} alt={`${block.label} in the app`} draggable={false} /></figure>}
+          {after && <figure>{(picture || change === "changed") && <figcaption>After</figcaption>}<img className="drawn" src={after} alt={`${block.label} after the change`} draggable={false} /></figure>}
           {sketch && <figure>{picture && <figcaption>After</figcaption>}<Mockup sketch={sketch} label={block.label} /></figure>}
         </div>
       )}

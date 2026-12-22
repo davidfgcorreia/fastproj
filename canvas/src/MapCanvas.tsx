@@ -65,6 +65,8 @@ function union(boxes: Box[]): Box | undefined {
 type Props = {
   graph: ShownGraph;
   drawn: ReadonlyMap<string, Drawn>;
+  /** What changed blocks look like now, next to `drawn`. */
+  after?: ReadonlyMap<string, Drawn>;
   live: ReturnType<typeof useLivePages>;
   selection: Selection | undefined;
   onSelect: (selection: Selection | undefined) => void;
@@ -90,13 +92,13 @@ type Props = {
 
 const gap = 12;
 /** A block that changes shows how it is and how it will be, next to each other. */
-function sizeWith(picture: Drawn | undefined, sketch: Sketch | undefined): Size {
-  if (!sketch) return sizeOf(picture);
-  const [before, after] = [picture && sizeOf(picture), sizeOf(sketch)];
+function sizeWith(picture: Drawn | undefined, next: Size | undefined): Size {
+  if (!next) return sizeOf(picture);
+  const [before, after] = [picture && sizeOf(picture), sizeOf(next)];
   return { width: after.width + (before ? before.width + gap : 0), height: Math.max(after.height, before?.height ?? 0) + (before ? 20 : 0) };
 }
 
-function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, review, arrange = matrix, onArea, design }: Props) {
+function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target, review, arrange = matrix, onArea, design }: Props) {
   const [placed, setPlaced] = useState<{ graph: ShownGraph; map: Matrix }>();
   const [error, setError] = useState<string>();
   const { fitView, fitBounds, setCenter } = useReactFlow();
@@ -113,14 +115,14 @@ function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, revie
   useEffect(() => {
     let isCurrent = true;
     const size = (node: GraphNode): Size => {
-      const own = sizeWith(drawn.get(node.id), sketches?.get(node.id));
+      const own = sizeWith(drawn.get(node.id), sketches?.get(node.id) ?? after?.get(node.id));
       if (node.kind !== "page" || ("change" in node && node.change === "removed")) return own;
       const page = pages.get(node.id);
       return page ? liveSize(page) : { width: own.width, height: own.height + 38 };
     };
     arrange(wanted, size, isDesigning).then((map) => isCurrent && setPlaced({ graph: wanted, map }), (reason: Error) => isCurrent && setError(reason.message));
     return () => { isCurrent = false; };
-  }, [wanted, drawn, pages, sketches, isDesigning, arrange]);
+  }, [wanted, drawn, after, pages, sketches, isDesigning, arrange]);
 
   // The old map stays until the new one is ready, so the user keeps their place.
   const map = placed?.map;
@@ -152,13 +154,13 @@ function Canvas({ graph: wanted, drawn, live, selection, onSelect, target, revie
         id: block.id, type: "block", ...at(map.blocks.get(block.id) ?? { x: 0, y: 0, ...NODE }),
         className: near && !near.has(block.id) ? "aside" : undefined, hidden: false, selected: block.id === chosen, style: isFar ? { visibility: "hidden" } : undefined,
         data: {
-          block, change: block.change, picture: drawn.get(block.id)?.url, sketch: sketches?.get(block.id), isBeingDrawn: drawing?.has(block.id), ticket: tickets?.get(block.id), isDrawing: design?.onConnect !== undefined,
+          block, change: block.change, picture: drawn.get(block.id)?.url, after: after?.get(block.id)?.url, sketch: sketches?.get(block.id), isBeingDrawn: drawing?.has(block.id), ticket: tickets?.get(block.id), isDrawing: design?.onConnect !== undefined,
           remarks: review && findingsIn(block, review.findings).length, isReached: review?.reached.has(block.id), presence: review?.presence?.get(block.id),
           controls: block.kind === "page" && block.change !== "to-add" && block.change !== "removed" ? live.controls(block) : undefined,
         },
       })),
     ];
-  }, [map, graph, isFar, drawn, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, selection]);
+  }, [map, graph, isFar, drawn, after, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, selection]);
 
   const edges = useMemo<Edge[]>(() => {
     if (!map) return [];

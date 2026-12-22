@@ -35,7 +35,7 @@ use crate::{
     preview::Preview,
     progress::Step,
     reach::{Reached, reached},
-    report::Shot,
+    report::{Shot, Side},
     review::Review,
     run::{ActivityPage, Options, Results, Run, RunDir, Runs},
     setup::{self, Trial},
@@ -142,6 +142,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/report", get(report))
         .route("/api/runs/{id}/demo/{step}", get(picture))
         .route("/api/runs/{id}/pages/{page}/{shot}", get(page_picture))
+        .route("/api/runs/{id}/looks/{side}/{file}", get(look))
         .route("/api/runs/{id}/preview", post(preview))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
@@ -378,6 +379,14 @@ async fn page_picture(
     UrlPath((id, page, shot)): UrlPath<(String, usize, Shot)>,
 ) -> Result<Response, Failure> {
     let picture = project.runs.get(&id)?.page_picture(page, shot)?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg")], picture).into_response())
+}
+
+async fn look(
+    State(project): State<Arc<Project>>,
+    UrlPath((id, side, file)): UrlPath<(String, Side, usize)>,
+) -> Result<Response, Failure> {
+    let picture = project.runs.get(&id)?.look(side, file)?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], picture).into_response())
 }
 

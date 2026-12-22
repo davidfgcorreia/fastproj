@@ -10,22 +10,47 @@ use crate::{
     browser::{Appearance, Browser},
     checks::is_test,
     demo::{Demo, STEP_LIMIT, perform},
+    gallery::{Pictures, Tour},
     git::git,
-    graph::NodeKind,
+    graph::{Graph, Node, NodeKind},
     review::{Change, Review},
 };
 
 /// Loads per page and version. The first one only fills caches and is not counted.
 const LOADS: usize = 6;
+/// How long to look for the blocks that changed, in each version.
+const BLOCKS_LIMIT: Duration = Duration::from_secs(60);
 /// A page has settled when it made no request for this long.
 const QUIET_MS: u32 = 300;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Report {
     pub pages: Vec<PageSpeed>,
     /// Why there are no numbers from before, or none at all.
     pub note: Option<String>,
     pub code: CodeSize,
+    /// What the changed components and pages look like, by block id. Reports from before there were these have none.
+    #[serde(default)]
+    pub before: Pictures,
+    #[serde(default)]
+    pub after: Pictures,
+}
+
+/// Which app a picture of a block was taken in.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Side {
+    Before,
+    After,
+}
+
+impl Side {
+    pub fn folder(self) -> &'static str {
+        match self {
+            Side::Before => "before",
+            Side::After => "after",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,6 +152,16 @@ impl App {
         Ok(Self { browser, url: url.to_owned() })
     }
 
+    /// Photographs the blocks of `graph`. What cannot be found only lacks its picture.
+    pub fn photograph(self, graph: &Graph, folder: &Path, stops: &dyn Fn() -> bool) -> Result<Pictures> {
+        fs::create_dir_all(folder)?;
+        let mut tour = Tour::new(self.browser, &self.url, graph, folder, BLOCKS_LIMIT, stops);
+        if let Err(error) = tour.run(graph) {
+            eprintln!("no pictures of what changed: {error:#}");
+        }
+        Ok(tour.pictures)
+    }
+
     /// Loads a page once. The inner error says that the page did not show what it should.
     fn load(&mut self, path: &str) -> Result<Result<Load, String>> {
         self.browser.take_errors();
@@ -182,7 +217,7 @@ pub fn picture_name(page: usize, shot: Shot) -> String {
 /// Loads each page several times. The two versions take turns, so that a busy moment of the computer hits both.
 pub fn measure(
     paths: &[(String, bool)],
-    mut before: Option<App>,
+    mut before: Option<&mut App>,
     after: &mut App,
     demo: Option<&Demo>,
     pictures: &Path,
@@ -190,7 +225,7 @@ pub fn measure(
     fs::create_dir_all(pictures)?;
     let mut pages = Vec::new();
     for (index, (path, is_new)) in paths.iter().enumerate() {
-        let mut old = before.as_mut().filter(|_| !is_new);
+        let mut old = before.as_deref_mut().filter(|_| !is_new);
         let (mut old_loads, mut new_loads) = (Vec::new(), Vec::new());
         for _ in 0..LOADS {
             if let Some(app) = &mut old {
@@ -241,16 +276,16 @@ pub fn measure(
 /// Many changes only show on a page that has something to list.
 fn look_filled(
     pages: &mut [PageSpeed],
-    mut before: Option<App>,
+    mut before: Option<&mut App>,
     after: &mut App,
     demo: &Demo,
     pictures: &Path,
 ) -> Result<()> {
     /// The old version has no part of what is new, and waiting for it takes time.
     const PATIENCE: Duration = Duration::from_secs(3);
-    demo.fill(&mut after.browser, &after.url, STEP_LIMIT);
-    if let Some(app) = &mut before {
-        demo.fill(&mut app.browser, &app.url, PATIENCE);
+    let route = demo.fill(&mut after.browser, &after.url, STEP_LIMIT, &[]);
+    if let Some(app) = before.as_deref_mut() {
+        demo.fill(&mut app.browser, &app.url, PATIENCE, &route);
     }
     for (index, page) in pages.iter_mut().enumerate() {
         let shoot = |app: &mut App, shot| -> Result<Appearance> {
@@ -314,6 +349,24 @@ const MEASURE: &str = r#"async (quiet) => {
   const status = performance.getEntriesByType("navigation")[0]?.responseStatus;
   return { shown, status, path: location.pathname, requests: requests().map((entry) => ({ path: new URL(entry.name).pathname, ms: entry.duration })) };
 }"#;
+
+/// The components that changed and the pages that show them, as they are on one side.
+pub fn blocks_to_photograph(review: &Review, side: Side) -> Graph {
+    let is_there = |change| match side {
+        Side::Before => matches!(change, Change::Changed | Change::Removed),
+        Side::After => matches!(change, Change::Changed | Change::Added),
+    };
+    let is_reached = |node: &Node| review.reached.iter().any(|reached| reached.page == node.id);
+    let nodes = review.nodes.iter().filter(|node| match node.item.kind {
+        NodeKind::Component => is_there(node.change),
+        NodeKind::Page => is_there(node.change) || is_reached(&node.item),
+        _ => false,
+    });
+    let nodes: Vec<_> = nodes.map(|node| node.item.clone()).collect();
+    // Pages that only notice a change were compared already.
+    let has_components = nodes.iter().any(|node| node.kind == NodeKind::Component);
+    Graph { nodes: if has_components { nodes } else { Vec::new() }, ..Graph::default() }
+}
 
 /// The pages worth measuring: new and changed ones first, then those that notice the change, and none that need a value in their address.
 pub fn choose_pages(review: &Review) -> Vec<(String, bool)> {

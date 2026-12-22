@@ -86,7 +86,7 @@ pub fn start(root: &Path, data: &Path, name: &str, demo: Option<&Demo>) -> Resul
     let demo = Demo { start: way_in, steps: Vec::new() };
     demo.rush(&mut browser, &preview.url);
     // These leave some data behind, so that the pages have something to show. They can be about code that is not here.
-    Demo { steps, ..demo }.fill(&mut browser, &preview.url, PATIENCE);
+    Demo { steps, ..demo }.fill(&mut browser, &preview.url, PATIENCE, &[]);
     Ok((preview, Some(browser)))
 }
 
@@ -96,7 +96,7 @@ pub fn make(app: &Preview, browser: Browser, graph: &Graph, folder: &Path) -> Re
         fs::remove_dir_all(folder)?;
     }
     fs::create_dir_all(folder)?;
-    let mut tour = Tour::new(browser, &app.url, graph, folder);
+    let mut tour = Tour::new(browser, &app.url, graph, folder, LIMIT, &|| false);
     tour.run(graph)?;
     fs::write(folder.join(INDEX), serde_json::to_vec(&tour.pictures)?)?;
     Ok(tour.pictures)
@@ -115,11 +115,20 @@ pub struct Tour<'a> {
     pressed: HashSet<String>,
     links: BTreeSet<String>,
     deadline: Instant,
+    /// Whether the user stopped what this is for.
+    stops: &'a dyn Fn() -> bool,
     pub pictures: Pictures,
 }
 
 impl<'a> Tour<'a> {
-    pub fn new(browser: Browser, url: &'a str, graph: &Graph, folder: &'a Path) -> Self {
+    pub fn new(
+        browser: Browser,
+        url: &'a str,
+        graph: &Graph,
+        folder: &'a Path,
+        limit: Duration,
+        stops: &'a dyn Fn() -> bool,
+    ) -> Self {
         let mut names: HashMap<String, Vec<String>> = HashMap::new();
         for node in graph.nodes.iter().filter(|node| node.kind == NodeKind::Component) {
             // Two components with one name are told apart by their files, which React does not know.
@@ -134,7 +143,8 @@ impl<'a> Tour<'a> {
             sizes: HashMap::new(),
             pressed: HashSet::new(),
             links: BTreeSet::new(),
-            deadline: Instant::now() + LIMIT,
+            deadline: Instant::now() + limit,
+            stops,
             pictures: Pictures::new(),
         }
     }
@@ -208,7 +218,7 @@ impl<'a> Tour<'a> {
     }
 
     fn check_time(&self) -> Result<()> {
-        ensure!(!STOPS.load(Ordering::Relaxed), "fastproj is stopping");
+        ensure!(!STOPS.load(Ordering::Relaxed) && !(self.stops)(), "it was stopped");
         ensure!(Instant::now() < self.deadline, "it took too long");
         Ok(())
     }

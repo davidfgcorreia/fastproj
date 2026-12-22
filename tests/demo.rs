@@ -13,7 +13,8 @@ use fastproj::{
     front::{Front, Session},
     gallery::Tour,
     graph::{Graph, Location, Node, NodeId, NodeKind},
-    report::{App, Loaded, Look, PageSpeed, measure},
+    report::{App, Loaded, Look, PageSpeed, Side, blocks_to_photograph, measure},
+    review,
 };
 
 const PAGE: &str = r#"<!doctype html><title>Shop</title>
@@ -158,9 +159,9 @@ fn a_demo_finds_what_is_there() {
     assert_eq!(wrong(&cases, true), [""; 0], "these failed");
 }
 
-fn compare(before: Option<App>, after: &mut App) -> Vec<PageSpeed> {
+fn compare(mut before: Option<App>, after: &mut App) -> Vec<PageSpeed> {
     let pictures = tempfile::tempdir().unwrap();
-    measure(&[("/stats".to_owned(), false)], before, after, None, pictures.path()).unwrap()
+    measure(&[("/stats".to_owned(), false)], before.as_mut(), after, None, pictures.path()).unwrap()
 }
 
 #[test]
@@ -288,9 +289,35 @@ fn a_change_that_only_shows_with_data_is_noticed() {
     for (extra, expected) in [("", Look::Same), (" <b>tag</b>", Look::Different)] {
         let pictures = tempfile::tempdir().unwrap();
         let paths = [("/stats".to_owned(), false)];
-        let pages = measure(&paths, Some(app(page(""))), &mut app(page(extra)), Some(&demo), pictures.path()).unwrap();
+        let pages =
+            measure(&paths, Some(&mut app(page(""))), &mut app(page(extra)), Some(&demo), pictures.path()).unwrap();
         assert_eq!((pages[0].look, pages[0].filled_look), (Look::Same, expected));
     }
+}
+
+#[test]
+fn the_old_version_gets_the_same_data_when_only_the_way_there_is_new() {
+    const LIST: &str = "<button onclick=\"localStorage.n=1;location.reload()\">Add</button><p id=o></p>
+        <script>if (localStorage.n) o.innerHTML = 'An item'; if (location.pathname === '/home') document.body.innerHTML = 'Home';</script>";
+    const LINKED: &str =
+        "<a href=/list>Open the list</a><button onclick=\"localStorage.n=1;location.reload()\">Add</button><p id=o></p>
+        <script>if (localStorage.n) o.innerHTML = 'An item'</script>";
+    let demo: Demo = serde_json::from_str(
+        r#"{ "start": [{ "do": "visit", "path": "/home" }], "steps": [{ "do": "click", "text": "Open the list" }, { "do": "click", "text": "Add" }, { "do": "see", "text": "An item" }] }"#,
+    )
+    .unwrap();
+    let app = |page| {
+        let url = serve("200 OK", page);
+        let mut browser = Browser::open().unwrap();
+        browser.visit(&format!("{url}/home")).unwrap();
+        (browser, url)
+    };
+    let (mut new, new_url) = app(LINKED);
+    let route = demo.fill(&mut new, &new_url, Duration::from_secs(3), &[]);
+    assert_eq!(route, ["/list", "/list", "/list"]);
+    let (mut old, old_url) = app(LIST);
+    demo.fill(&mut old, &old_url, Duration::from_millis(500), &route);
+    assert_eq!(old.run("() => document.querySelector('p').textContent", &[]).unwrap(), "An item");
 }
 
 /// What React leaves in a page: a tree that says which component drew which element.
@@ -310,6 +337,37 @@ open.onclick = () => {
 </script>"#;
 
 #[test]
+fn what_changed_is_photographed_in_the_version_that_has_it() {
+    let node = |kind, label: &str, line: u32| Node {
+        id: NodeId::new(kind, label),
+        kind,
+        label: label.to_owned(),
+        language: "tsx".to_owned(),
+        location: Location { file: "a.tsx".to_owned(), line },
+        end: line,
+        parts: Vec::new(),
+    };
+    let page = || node(NodeKind::Page, "/", 9);
+    let rows = || node(NodeKind::Component, "Rows", 1);
+    let before = Graph { nodes: vec![page(), rows(), node(NodeKind::Component, "Gone", 2)], ..Graph::default() };
+    let after = Graph { nodes: vec![page(), rows(), node(NodeKind::Component, "AddRow", 5)], ..Graph::default() };
+    let review = review::compare(before, after, Vec::new());
+    let wanted =
+        |side| blocks_to_photograph(&review, side).nodes.iter().map(|node| node.id.to_string()).collect::<Vec<_>>();
+    assert_eq!(wanted(Side::Before), ["component:Gone"]);
+    assert_eq!(wanted(Side::After), ["component:AddRow"]);
+
+    let folder = tempfile::tempdir().unwrap();
+    let app = || App::enter(&serve("200 OK", REACT_PAGE), None).unwrap();
+    let mut graph = blocks_to_photograph(&review, Side::After);
+    graph.nodes.push(page());
+    let pictures = app().photograph(&graph, folder.path(), &|| false).unwrap();
+    assert_eq!(pictures.keys().collect::<Vec<_>>(), ["component:AddRow", "page:/"]);
+    // A run that was stopped does not wait for its pictures.
+    assert!(app().photograph(&graph, folder.path(), &|| true).unwrap().is_empty());
+}
+
+#[test]
 fn components_are_photographed_where_the_app_shows_them() {
     let node = |kind, label: &str| Node {
         id: NodeId::new(kind, label),
@@ -324,7 +382,7 @@ fn components_are_photographed_where_the_app_shows_them() {
     let graph = Graph { nodes: [vec![node(NodeKind::Page, "/")], components.to_vec()].concat(), ..Graph::default() };
     let folder = tempfile::tempdir().unwrap();
     let url = serve("200 OK", REACT_PAGE);
-    let mut tour = Tour::new(Browser::open().unwrap(), &url, &graph, folder.path());
+    let mut tour = Tour::new(Browser::open().unwrap(), &url, &graph, folder.path(), Duration::from_secs(60), &|| false);
     tour.run(&graph).unwrap();
     let size = |id: &str| tour.pictures.get(id).map(|picture| (picture.width, picture.height));
     assert_eq!(size("page:/"), Some((1280.0, 800.0)));

@@ -41,7 +41,7 @@ use crate::{
     local::{self, MergePlan},
     preview::Preview,
     progress::{Progress, Step},
-    report::{self, App, PageSpeed, Report, Shot},
+    report::{self, App, Report, Shot, Side},
     review::{self, Review},
     sandbox::Purpose,
     surroundings::Surroundings,
@@ -68,6 +68,8 @@ const REPORT: &str = "report.json";
 const WAY_IN: &str = "way-in.json";
 /// The conflicts from the last time the user's branch was brought in.
 const CONFLICTS: &str = "conflicts.json";
+/// The folder with the pictures of the blocks that changed.
+const LOOKS: &str = "looks";
 const RECORDING: &str = "recording.json";
 const POLL: Duration = Duration::from_millis(300);
 const SAVE_LIMIT: Duration = Duration::from_secs(5);
@@ -1103,15 +1105,17 @@ impl RunDir {
     /// Compares the app from before the run with the one the agent made.
     fn measure(&self, run: &Run) -> Result<Report> {
         let code = report::code_size(&run.workspace, &run.base)?;
-        let speed = self.measure_speed(run);
-        let (pages, note) = speed.unwrap_or_else(|error| (Vec::new(), Some(format!("{error:#}"))));
-        Ok(Report { pages, note, code })
+        let speed = self.measure_app(run);
+        let report = speed.unwrap_or_else(|error| Report { note: Some(format!("{error:#}")), ..Report::default() });
+        Ok(Report { code, ..report })
     }
 
-    fn measure_speed(&self, run: &Run) -> Result<(Vec<PageSpeed>, Option<String>)> {
+    /// Everything but the size of the code.
+    fn measure_app(&self, run: &Run) -> Result<Report> {
         let runs = Config::read(&run.workspace)?.is_some_and(|config| !config.services.is_empty());
         ensure!(runs, "Add a fastproj.toml that says how to run the app, to measure its speed.");
-        let paths = report::choose_pages(&self.review()?);
+        let review = self.review()?;
+        let paths = report::choose_pages(&review);
         ensure!(!paths.is_empty(), "There is no page that opens without a value in its address.");
         let demo = self.demo(run);
         let new = self.fresh_app(&run.workspace, run, "new-app")?;
@@ -1122,11 +1126,23 @@ impl RunDir {
             Ok((preview, app))
         };
         // The preview has to stay until the measuring is over.
-        let (_old, old_app, note) = match old() {
+        let (_old, mut old_app, note) = match old() {
             Ok((preview, app)) => (Some(preview), Some(app), None),
             Err(error) => (None, None, Some(format!("The app from before could not be measured: {error:#}"))),
         };
-        Ok((report::measure(&paths, old_app, &mut new_app, demo.as_ref(), &self.file("pages"))?, note))
+        let pages = report::measure(&paths, old_app.as_mut(), &mut new_app, demo.as_ref(), &self.file("pages"))?;
+        // Both apps went through the demo by now, so they show the same data.
+        let folder = self.file(LOOKS);
+        if folder.exists() {
+            fs::remove_dir_all(&folder)?;
+        }
+        let stops = || self.run().is_ok_and(|run| run.state == State::Cancelled);
+        let photograph = |app: App, side: Side| {
+            app.photograph(&report::blocks_to_photograph(&review, side), &folder.join(side.folder()), &stops)
+        };
+        let before = old_app.map(|app| photograph(app, Side::Before)).transpose()?.unwrap_or_default();
+        let after = photograph(new_app, Side::After)?;
+        Ok(Report { pages, note, before, after, ..Report::default() })
     }
 
     /// A review that goes wrong does not hold the work back. The user sees why it is missing.
@@ -1230,12 +1246,17 @@ impl RunDir {
         })
     }
 
-    /// The picture of one step of the demo.
+    /// What a changed block looks like.
+    pub fn look(&self, side: Side, file: usize) -> Result<Vec<u8>> {
+        Ok(fs::read(self.file(LOOKS).join(side.folder()).join(format!("{file}.jpg")))?)
+    }
+
     /// The picture of a page in the report.
     pub fn page_picture(&self, page: usize, shot: Shot) -> Result<Vec<u8>> {
         Ok(fs::read(self.file("pages").join(report::picture_name(page, shot)))?)
     }
 
+    /// The picture of one step of the demo.
     pub fn picture(&self, step: usize) -> Result<Vec<u8>> {
         Ok(fs::read(self.file("demo").join(format!("{step}.jpg")))?)
     }

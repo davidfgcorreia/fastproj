@@ -6,7 +6,7 @@ import { Decide } from "./Decide";
 import { Details } from "./Details";
 import { Diff } from "./Diff";
 import { Find } from "./Find";
-import { useGallery } from "./gallery";
+import { type Drawn, useGallery, useLooks } from "./gallery";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
 import { useNotes } from "./notes";
@@ -19,6 +19,16 @@ import { useSimplified } from "./Simplified";
 import type { ShownGraph } from "./simplify";
 
 const NOTHING: ShownGraph = { nodes: [], links: [] };
+/** A block in the app, before and after the change when both are known. */
+function Looks({ label, before, after }: { label: string; before: Drawn | undefined; after: Drawn | undefined }) {
+  return (
+    <>
+      {before && <figure>{after && <figcaption>Before</figcaption>}<img className="drawn" src={before.url} alt={`${label} before the change`} /></figure>}
+      {after && <figure>{before && <figcaption>After</figcaption>}<img className="drawn" src={after.url} alt={`${label} after the change`} /></figure>}
+    </>
+  );
+}
+
 export function RunView({ run, repoGraph, onChange, onDeleted }: {
   run: Run;
   repoGraph: Graph;
@@ -45,8 +55,15 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   }, [load.status, planned, review, run.design]);
   const simplified = useSimplified(whole ?? NOTHING);
   const graph = whole && simplified.graph;
-  // Pictures are of the code from before. An agent may be using the app now, so none are taken here.
-  const { drawn } = useGallery(false);
+  // Those of the project are of the code from before. An agent may be using the app now, so none are taken here.
+  const { drawn: usual } = useGallery(false);
+  const { before, after } = useLooks(run.id, results?.report);
+  const drawn = useMemo(() => {
+    const drawn = new Map([...usual, ...before]);
+    // Without a picture from the same moment, the two would show different data.
+    for (const id of after.keys()) if (!before.has(id)) drawn.delete(id);
+    return drawn;
+  }, [usual, before, after]);
   const reached = useMemo(() => new Set(review?.reached.map(({ page }) => page)), [review]);
   const shown = useMemo(() => ({ findings, reached, presence: review ? undefined : present }), [findings, reached, review, present]);
   const [target, setTarget] = useState<{ ids: string[]; count: number }>();
@@ -79,7 +96,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
         {graph && graph.nodes.length > 0 && (
-          <MapCanvas graph={graph} drawn={drawn} live={live} selection={selection} onSelect={setSelection} target={target} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
+          <MapCanvas graph={graph} drawn={drawn} after={after} live={live} selection={selection} onSelect={setSelection} target={target} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
         )}
       </section>
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}
@@ -100,7 +117,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
           )}
           {diff && <Diff diff={diff} findings={findings} notes={notes} />}
           {whole && (selection.type === "node" || selection.type === "link") && (
-            <Details selection={selection} graph={whole} code={{ type: "run", files: files ?? [], findings, notes }} onSelect={setSelection} />
+            <Details picture={<Looks label={whole.nodes.find(({ id }) => id === selection.id)?.label ?? ""} before={drawn.get(selection.id)} after={after.get(selection.id)} />} selection={selection} graph={whole} code={{ type: "run", files: files ?? [], findings, notes }} onSelect={setSelection} />
           )}
         </aside>
       )}

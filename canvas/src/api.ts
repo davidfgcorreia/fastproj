@@ -99,6 +99,9 @@ export type Report = {
   pages: PageSpeed[];
   note: string | null;
   code: { files: number; added: number; removed: number; added_in_tests: number };
+  /** What the blocks that changed look like, by block id. Older reports have none. */
+  before?: Record<string, Picture>;
+  after?: Record<string, Picture>;
 };
 export type Finding = {
   file: string; line: number; severity: "bug" | "risk" | "suggestion"; title: string; why: string; fix: string;
@@ -158,6 +161,7 @@ export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/re
 export const fetchPicture = async (id: string, step: number) => (await send(`/api/runs/${id}/demo/${step}`)).blob();
 export const fetchPagePicture = async (id: string, page: number, version: `${"" | "filled-"}${"before" | "after"}`) =>
   (await send(`/api/runs/${id}/pages/${page}/${version}`)).blob();
+export const fetchLook = async (id: string, side: "before" | "after", file: string) => (await send(`/api/runs/${id}/looks/${side}/${file}`)).blob();
 export const fetchActivity = (id: string, after: number) =>
   request<ActivityPage>(`/api/runs/${id}/activity?after=${after}`);
 export const startPreview = (id: string) => post<{ url: string; entry: string | null }>(`/api/runs/${id}/preview`);

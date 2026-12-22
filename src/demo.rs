@@ -102,11 +102,21 @@ impl Demo {
 
     /// Does the steps after the start as far as this version of the app can. What an old version does not have is skipped.
     ///
-    /// Both versions then hold data that is as similar as it can be.
-    pub fn fill(&self, browser: &mut Browser, url: &str, patience: Duration) {
-        for step in &self.steps {
-            let _ = perform_within(browser, url, &step.action, patience);
+    /// Both versions then hold data that is as similar as it can be. Returns the address after each step. With those of
+    /// the new version as `route`, an old one goes on at the same page when the way there is new.
+    pub fn fill(&self, browser: &mut Browser, url: &str, patience: Duration, route: &[String]) -> Vec<String> {
+        let mut places = Vec::new();
+        for (index, step) in self.steps.iter().enumerate() {
+            let is_done = perform_within(browser, url, &step.action, patience).is_ok();
+            thread::sleep(SETTLE);
+            let place = browser.run("() => location.pathname + location.search", &[]).unwrap_or_default();
+            let place = place.as_str().unwrap_or_default().to_owned();
+            if let Some(wanted) = route.get(index).filter(|wanted| !is_done && **wanted != place) {
+                let _ = browser.visit(&format!("{url}{wanted}"));
+            }
+            places.push(place);
         }
+        places
     }
 
     /// Plays the steps against the app at `url`. Stops at the first step that fails.

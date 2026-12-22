@@ -18,8 +18,9 @@ function Proof({ code, title, location, end }: { code: Code; title: string; loca
 
 function Diffs({ code, locations }: { code: Code; locations: Location[] }) {
   if (code.type === "repo") return null;
-  const touched = new Set(locations.map((location) => location.file));
-  const diffs = code.files.filter((diff) => touched.has(diff.file));
+  // In the order of the places, so the code of the block itself comes first.
+  const touched = [...new Set(locations.map((location) => location.file))];
+  const diffs = touched.flatMap((file) => code.files.filter((diff) => diff.file === file));
   if (diffs.length === 0) return null;
   return <><h3>Changes</h3>{diffs.map((diff) => <Diff key={diff.file} diff={diff} findings={code.findings} notes={code.notes} />)}</>;
 }
