@@ -1,0 +1,55 @@
+import { useState } from "react";
+import { type GraphNode, startPreview } from "./api";
+import { NODE, type Size } from "./layout";
+
+export type Live =
+  | { step: "asking" }
+  | { step: "starting" }
+  | { step: "open"; url: string }
+  | { step: "failed"; message: string };
+
+export type LiveControls = { live: Live | undefined; show: () => void; load: (path: string) => void; close: () => void };
+
+const PARAMETER = /:\w+|\{\w+\}/;
+
+const SIZES: Record<Live["step"] | "closed", Size> = {
+  closed: { width: NODE.width, height: 100 },
+  starting: { width: NODE.width, height: 110 },
+  asking: { width: 300, height: 140 },
+  open: { width: 640, height: 420 },
+  failed: { width: 420, height: 240 },
+};
+export const liveSize = (live: Live | undefined) => SIZES[live?.step ?? "closed"];
+
+/** The live pages of one run, by block id. */
+export function useLivePages(runId: string) {
+  const [pages, setPages] = useState<ReadonlyMap<string, Live>>(new Map());
+  const [latest, setLatest] = useState<string>();
+
+  const set = (id: string, live: Live | undefined) => setPages((old) => {
+    const next = new Map(old);
+    if (live) next.set(id, live);
+    else next.delete(id);
+    return next;
+  });
+  const load = (id: string, path: string) => {
+    set(id, { step: "starting" });
+    // The user may close the block while the app starts. It then stays closed.
+    const finish = (live: Live) => setPages((old) => (old.get(id)?.step === "starting" ? new Map(old).set(id, live) : old));
+    startPreview(runId).then(
+      ({ url }) => finish({ step: "open", url: `${url}${path.startsWith("/") ? path : `/${path}`}` }),
+      (reason: Error) => finish({ step: "failed", message: reason.message }),
+    );
+  };
+  const controls = ({ id, label }: GraphNode): LiveControls => ({
+    live: pages.get(id),
+    show: () => {
+      setLatest(id);
+      if (PARAMETER.test(label)) set(id, { step: "asking" });
+      else load(id, label);
+    },
+    load: (path) => load(id, path),
+    close: () => { set(id, undefined); setLatest(undefined); },
+  });
+  return { pages, latest, controls };
+}
