@@ -686,15 +686,20 @@ impl RunDir {
     /// Starts the app from before the run.
     fn old_app(&self, run: &Run, folder: &str) -> Result<Preview> {
         let workspace = worktree::base(run, &self.bases()?)?;
-        self.fresh_app(&workspace, run, folder).or_else(|error| {
-            // The new code was built by its checks. The old code can need that too, and what is built stays there.
-            let packages: Vec<Package> = self.read("packages.json")?;
-            let mut builds = packages.iter().flat_map(|package| package.builds().map(move |build| (package, build)));
-            let is_built = builds.try_fold(false, |is_built, (package, build)| {
-                anyhow::Ok(is_built | self.check_before(run, package, build)?.result.passed)
-            })?;
-            if is_built { self.fresh_app(&workspace, run, folder) } else { Err(error) }
-        })
+        let mut app = self.fresh_app(&workspace, run, folder);
+        // The new code was built by its checks. The old code can need that too, and what is built stays there.
+        let packages: Vec<Package> = self.read("packages.json")?;
+        for (package, build) in packages.iter().flat_map(|package| package.builds().map(move |build| (package, build)))
+        {
+            // Most apps need only one of them, and the others can take long.
+            if app.is_ok() {
+                break;
+            }
+            if self.check_before(run, package, build)?.result.passed {
+                app = self.fresh_app(&workspace, run, folder);
+            }
+        }
+        app
     }
 
     /// Starts an app that nobody has used yet. `folder` holds its data.
