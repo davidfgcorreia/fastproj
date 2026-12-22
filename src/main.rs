@@ -56,7 +56,11 @@ fn data_dir() -> Result<PathBuf> {
 #[tokio::main]
 async fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Open { repo, port } => serve(Project::open(&repo, &data_dir()?)?, port).await,
+        Command::Open { repo, port } => {
+            serve(Project::open(&repo, &data_dir()?)?, port).await?;
+            // Leaves running checks behind, which end with this process. The next start runs them again.
+            process::exit(0);
+        }
         Command::Analyze { repo } => {
             println!("{}", serde_json::to_string_pretty(&analyze(&repo)?)?);
             Ok(())

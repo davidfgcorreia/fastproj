@@ -274,3 +274,47 @@ async fn a_repository_planted_over_a_subfolder_repo_is_not_used() {
     assert_eq!(run.review().unwrap().files[0].file, "made.txt");
     assert!(!workspace.join("m.sh.ran").exists());
 }
+
+/// Checks build things and rewrite files, and none of that is the agent's work.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_checks_leave_behind_is_not_part_of_the_work() {
+    let lab = lab_with("work", "mkdir -p out && touch 'out/a b.txt' && echo changed > ok.txt");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
+    assert_eq!(files, ["made.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_run_ends_its_checks() {
+    let lab = lab_with("work", "sleep 60");
+    let run = lab.create();
+    let driving = spawn(&run);
+    until(&run, |run| run.state == State::Checking).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let stopping = run.clone();
+    tokio::task::spawn_blocking(move || stopping.cancel()).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), driving).await.expect("the checks went on").unwrap();
+    assert_eq!(run.run().unwrap().state, State::Cancelled);
+}
+
+/// Another package that cannot even be checked must not matter.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_affected_packages_are_checked() {
+    let lab = lab("sh:echo x > web/a.txt");
+    let package = |name: &str, extra: &str| {
+        format!(r#"{{"name":"{name}","scripts":{{"test":"echo {name} >> ../log; false"}}{extra}}}"#)
+    };
+    for (name, extra) in [("web", ""), ("shop", r#","dependencies":{"web":"*"}"#), ("other", "")] {
+        fs::create_dir(lab.repo.join(name)).unwrap();
+        fs::write(lab.repo.join(name).join("package.json"), package(name, extra)).unwrap();
+    }
+    sh(&lab.repo, "git add -A; git commit -qm packages");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    let mut names: Vec<_> = run.run().unwrap().checks.into_iter().map(|check| check.name).collect();
+    names.retain(|name| name.starts_with("npm"));
+    names.sort();
+    assert_eq!(names, ["npm run test", "npm run test (shop)", "npm run test (web)"]);
+}

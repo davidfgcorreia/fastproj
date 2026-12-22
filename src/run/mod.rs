@@ -24,8 +24,9 @@ pub use self::activity::{Activity, ActivityPage};
 use self::claude::Process;
 use crate::{
     analyze::analyze,
-    checks::{self, Baseline, CheckResult},
+    checks::{self, CheckResult, Outcome, Package, Round},
     design::Design,
+    git::IGNORED,
     graph::Graph,
     preview::Preview,
     review::{self, Review},
@@ -191,6 +192,7 @@ impl Runs {
         let dir = RunDir(self.dir.join(&id));
         fs::create_dir(&dir.0)?;
         let branch = format!("fastproj/{id}");
+        fs::write(dir.file(IGNORED), worktree::ignored_everywhere(&self.repo))?;
         let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch)?;
         dir.save(&Run {
             id,
@@ -321,16 +323,20 @@ impl RunDir {
         for step in checks::set_up(&run.workspace, &packages) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
         }
-        self.write("packages.json", &packages)?;
-        self.write("baseline.json", &checks::baseline(&run.workspace, &packages))
+        self.write("packages.json", &packages)
     }
 
     /// Runs every finish check and compares the code with the design.
     fn check(&self, run: &Run) -> Result<Vec<CheckResult>> {
         let (packages, mut edited) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
         let changed = worktree::changed_files(run)?;
-        let baseline: Vec<Baseline> = self.read("baseline.json")?;
-        let mut results = checks::before_finish(&run.workspace, &packages, &changed, &baseline);
+        let round = Round {
+            root: &run.workspace,
+            is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
+            before: &|package, command| self.check_before(run, package, command),
+        };
+        let checking = || checks::before_finish(&round, &packages, &changed);
+        let mut results = worktree::without_traces(run, &self.file(IGNORED), checking)?;
         let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
         results.push(CheckResult {
@@ -348,6 +354,22 @@ impl RunDir {
             output: problems.join("\n"),
         });
         Ok(results)
+    }
+
+    /// Runs a check on the code from before the run. The answer is kept for every run from the same commit.
+    fn check_before(&self, run: &Run, package: &Package, command: &[String]) -> Result<Outcome> {
+        let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
+        let name: String =
+            package.name(command).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let answer = RunDir(bases.join(&run.base));
+        let file = format!("{name}.json");
+        if let Ok(known) = answer.read(&file) {
+            return Ok(known);
+        }
+        let workspace = worktree::base(run, &bases, &self.read::<Vec<Package>>("packages.json")?)?;
+        let outcome = package.run(&workspace, &|| false, command);
+        answer.write(&file, &outcome)?;
+        Ok(outcome)
     }
 
     pub fn cancel(&self) -> Result<()> {

@@ -3,10 +3,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::{Read, Seek},
     path::Path,
-    process::Command,
+    process::{Command, ExitStatus, Stdio},
     sync::LazyLock,
     thread,
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -25,12 +27,15 @@ const OUTPUT_LIMIT: usize = 3_000;
 /// A test that hangs must not keep a run busy forever.
 const TIME_LIMIT_SECONDS: &str = "900";
 const TIMED_OUT: i32 = 124;
+const POLL: Duration = Duration::from_millis(50);
 
 /// One package of the repo, such as a crate or a web app.
 #[derive(Serialize, Deserialize)]
 pub struct Package {
     /// Relative to the repo. Empty for the repo itself.
     dir: String,
+    /// The folders of other packages in the repo that this one uses.
+    uses: Vec<String>,
     extensions: Vec<String>,
     setup: Option<Vec<String>>,
     format: Option<Format>,
@@ -59,17 +64,21 @@ pub struct CheckResult {
     pub output: String,
 }
 
-/// What a check said about the untouched code.
+/// What a check said, and the lines to compare with another run of it.
 #[derive(Serialize, Deserialize)]
-pub struct Baseline {
-    name: String,
-    passed: bool,
+pub struct Outcome {
+    pub result: CheckResult,
     lines: BTreeSet<String>,
 }
 
-struct Outcome {
-    result: CheckResult,
-    lines: BTreeSet<String>,
+/// One round of checks on a worktree.
+pub struct Round<'a> {
+    /// The repo inside the worktree.
+    pub root: &'a Path,
+    /// Ends running checks early.
+    pub is_cancelled: &'a (dyn Fn() -> bool + Sync),
+    /// Runs a check on the untouched code. Only needed when it fails now, to know whether the failure is new.
+    pub before: &'a (dyn Fn(&Package, &[String]) -> Result<Outcome> + Sync),
 }
 
 impl CheckResult {
@@ -81,21 +90,69 @@ impl CheckResult {
 pub fn detect(root: &Path) -> Result<Vec<Package>> {
     let files: BTreeSet<String> = list_files(root)?.into_iter().collect();
     let mut packages = Vec::new();
+    let mut manifests = Vec::new();
     for file in &files {
         let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
-        let read = || fs::read_to_string(root.join(file)).with_context(|| format!("read {file}"));
+        if !matches!(name, "Cargo.toml" | "pyproject.toml" | "package.json") {
+            continue;
+        }
+        let text = fs::read_to_string(root.join(file)).with_context(|| format!("read {file}"))?;
         packages.push(match name {
             "Cargo.toml" => rust(dir),
-            "pyproject.toml" => python(dir, &read()?),
-            "package.json" => {
+            "pyproject.toml" => python(dir, &text),
+            _ => {
                 let Some((manager, lockfile_dir)) = package_manager(&files, dir) else { continue };
-                let manifest = serde_json::from_str(&read()?).with_context(|| format!("parse {file}"))?;
+                let manifest = serde_json::from_str(&text).with_context(|| format!("parse {file}"))?;
                 javascript(dir, &manifest, manager, lockfile_dir == dir)
             }
-            _ => continue,
         });
+        manifests.push(text);
     }
+    let known: Vec<_> =
+        packages.iter().zip(&manifests).map(|(package, text)| (package.dir.clone(), package_name(text))).collect();
+    for (package, manifest) in packages.iter_mut().zip(&manifests) {
+        let is_used = |(dir, name): &&(String, Option<String>)| {
+            *dir != package.dir && name.as_ref().is_some_and(|name| mentions(manifest, name))
+        };
+        package.uses = known.iter().filter(is_used).map(|(dir, _)| dir.clone()).collect();
+    }
+    leave_to_members(&mut packages);
     Ok(packages)
+}
+
+/// The first `name` in a manifest is the one of the package.
+fn package_name(manifest: &str) -> Option<String> {
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?m)(?:^|[{,])\s*"?name"?\s*[=:]\s*"([^"]+)""#).expect("valid pattern"));
+    Some(NAME.captures(manifest)?[1].to_owned())
+}
+
+fn mentions(manifest: &str, name: &str) -> bool {
+    manifest.match_indices(name).any(|(start, _)| {
+        let is_edge = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '@')));
+        is_edge(manifest[..start].chars().next_back()) && is_edge(manifest[start + name.len()..].chars().next())
+    })
+}
+
+/// A script at the top that only starts the same script of its members would run every check twice.
+fn leave_to_members(packages: &mut [Package]) {
+    const STARTS_MEMBERS: [&str; 7] = ["--filter", "-F ", " -r ", "--recursive", "--workspace", "turbo ", "nx "];
+    let scripts: Vec<_> = packages.iter().map(|package| (package.dir.clone(), package.scripts.clone())).collect();
+    for package in packages {
+        let is_left = |name: &str| {
+            let starts_members = STARTS_MEMBERS.iter().any(|flag| package.scripts[name].contains(flag));
+            let is_member = |dir: &str| dir != package.dir && is_inside(dir, &package.dir);
+            starts_members && scripts.iter().any(|(dir, scripts)| is_member(dir) && scripts.contains_key(name))
+        };
+        let left: Vec<_> = package.scripts.keys().filter(|name| is_left(name)).cloned().collect();
+        let is_kept = |command: &Vec<String>| !command.last().is_some_and(|name| left.contains(name));
+        package.on_edit.retain(is_kept);
+        package.on_finish.retain(is_kept);
+    }
+}
+
+fn is_inside(path: &str, dir: &str) -> bool {
+    dir.is_empty() || path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Members of a workspace share the lockfile of a parent folder.
@@ -127,6 +184,7 @@ fn words(command: &str) -> Vec<String> {
 fn rust(dir: &str) -> Package {
     Package {
         dir: dir.to_owned(),
+        uses: Vec::new(),
         extensions: words("rs toml"),
         setup: Some(words("cargo fetch --quiet")),
         format: Some(Format { check: words("cargo fmt --check"), apply: words("cargo fmt") }),
@@ -139,6 +197,7 @@ fn rust(dir: &str) -> Package {
 fn python(dir: &str, manifest: &str) -> Package {
     let mut package = Package {
         dir: dir.to_owned(),
+        uses: Vec::new(),
         extensions: words("py"),
         setup: Some(words("uv sync --quiet")),
         format: None,
@@ -176,6 +235,7 @@ fn javascript(dir: &str, manifest: &Value, manager: &str, owns_lockfile: bool) -
     let setup = if manager == "npm" { "npm ci".to_owned() } else { format!("{manager} install --frozen-lockfile") };
     Package {
         dir: dir.to_owned(),
+        uses: Vec::new(),
         extensions: words("ts tsx js jsx mjs css"),
         setup: owns_lockfile.then(|| words(&setup)),
         format: None,
@@ -187,17 +247,16 @@ fn javascript(dir: &str, manifest: &Value, manager: &str, owns_lockfile: bool) -
 
 impl Package {
     fn owns(&self, file: &str) -> bool {
-        let is_inside = self.dir.is_empty() || file.strip_prefix(&self.dir).is_some_and(|rest| rest.starts_with('/'));
-        is_inside && self.extensions.iter().any(|extension| file.ends_with(&format!(".{extension}")))
+        is_inside(file, &self.dir) && self.extensions.iter().any(|extension| file.ends_with(&format!(".{extension}")))
     }
 
-    fn name(&self, command: &[String]) -> String {
+    pub fn name(&self, command: &[String]) -> String {
         let place = if self.dir.is_empty() { String::new() } else { format!(" ({})", self.dir) };
         format!("{}{place}", command.join(" "))
     }
 
     /// Runs a command on code an agent may have written.
-    fn run(&self, root: &Path, command: &[String]) -> Outcome {
+    pub fn run(&self, root: &Path, is_cancelled: &dyn Fn() -> bool, command: &[String]) -> Outcome {
         let sandbox = Sandbox {
             purpose: Purpose::Check,
             workspace: root,
@@ -211,38 +270,56 @@ impl Package {
             process.args(["--kill-after=5", TIME_LIMIT_SECONDS]).args(command);
             process
         });
-        self.report(command, process)
+        self.report(command, process, is_cancelled)
     }
 
     /// Runs a command on the user's own code, so that downloads reach the shared caches.
     fn run_trusted(&self, root: &Path, command: &[String]) -> Outcome {
         let mut process = Command::new(&command[0]);
         process.args(&command[1..]).current_dir(root.join(&self.dir)).envs([("NO_COLOR", "1"), ("CI", "1")]);
-        self.report(command, Ok(process))
+        self.report(command, Ok(process), &|| false)
     }
 
-    fn report(&self, command: &[String], process: Result<Command>) -> Outcome {
+    fn report(&self, command: &[String], process: Result<Command>, is_cancelled: &dyn Fn() -> bool) -> Outcome {
         let name = self.name(command);
         let failed =
             |output: String| CheckResult { name, passed: false, failed_before: false, is_for_agent: true, output };
-        match process.and_then(|mut process| Ok(process.output()?)) {
-            Ok(output) => {
+        match process.and_then(|process| finish(process, is_cancelled)) {
+            Ok((status, text)) => {
                 // pytest exits with 5 when a project has no tests yet.
-                let has_no_tests = output.status.code() == Some(5) && command.iter().any(|word| word == "pytest");
-                let text = [output.stdout, output.stderr].concat();
-                let text = String::from_utf8_lossy(&text);
+                let has_no_tests = status.code() == Some(5) && command.iter().any(|word| word == "pytest");
                 let skipped = text.chars().count().saturating_sub(OUTPUT_LIMIT);
-                let note = if output.status.code() == Some(TIMED_OUT) { "Stopped after 15 minutes.\n" } else { "" };
+                let note = if status.code() == Some(TIMED_OUT) { "Stopped after 15 minutes.\n" } else { "" };
                 let end = text.chars().skip(skipped).collect::<String>().trim().to_owned();
                 let result = failed(format!("{note}{end}"));
                 Outcome {
-                    result: CheckResult { passed: output.status.success() || has_no_tests, ..result },
+                    result: CheckResult { passed: status.success() || has_no_tests, ..result },
                     lines: comparable_lines(&text),
                 }
             }
             Err(error) => Outcome { result: failed(format!("could not start: {error:#}")), lines: BTreeSet::new() },
         }
     }
+}
+
+/// Waits for a command, and returns what it printed in the order it was printed.
+fn finish(mut process: Command, is_cancelled: &dyn Fn() -> bool) -> Result<(ExitStatus, String)> {
+    let mut output = tempfile::tempfile()?;
+    let mut child = process.stdin(Stdio::null()).stdout(output.try_clone()?).stderr(output.try_clone()?).spawn()?;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if is_cancelled() {
+            child.kill()?;
+            break child.wait()?;
+        }
+        thread::sleep(POLL);
+    };
+    let mut text = Vec::new();
+    output.rewind()?;
+    output.read_to_end(&mut text)?;
+    Ok((status, String::from_utf8_lossy(&text).into_owned()))
 }
 
 /// The lines of a report without what differs between two runs of the same code: numbers, and progress marks.
@@ -260,9 +337,12 @@ fn comparable_lines(text: &str) -> BTreeSet<String> {
 }
 
 /// Works through each package in order, and through different packages at the same time.
-fn for_each_package(packages: &[Package], work: impl Fn(&Package) -> Vec<Outcome> + Copy + Send) -> Vec<Outcome> {
+fn for_each_package<'a>(
+    packages: impl IntoIterator<Item = &'a Package>,
+    work: impl Fn(&Package) -> Vec<Outcome> + Copy + Send,
+) -> Vec<Outcome> {
     thread::scope(|scope| {
-        let workers: Vec<_> = packages.iter().map(|package| scope.spawn(move || work(package))).collect();
+        let workers: Vec<_> = packages.into_iter().map(|package| scope.spawn(move || work(package))).collect();
         workers.into_iter().flat_map(|worker| worker.join().expect("a check thread does not panic")).collect()
     })
 }
@@ -281,19 +361,8 @@ pub fn after_edit(root: &Path, packages: &[Package], file: &str) -> Vec<CheckRes
     packages
         .iter()
         .filter(|package| package.owns(file))
-        .flat_map(|package| package.on_edit.iter().map(|command| package.run(root, command).result))
+        .flat_map(|package| package.on_edit.iter().map(|command| package.run(root, &|| false, command).result))
         .collect()
-}
-
-/// Runs every finish check on the untouched code, to know later which failures are new.
-pub fn baseline(root: &Path, packages: &[Package]) -> Vec<Baseline> {
-    for_each_package(packages, |package| {
-        let commands = package.format.iter().map(|format| &format.check).chain(&package.on_finish);
-        commands.map(|command| package.run(root, command)).collect()
-    })
-    .into_iter()
-    .map(|Outcome { result, lines }| Baseline { name: result.name, passed: result.passed, lines })
-    .collect()
 }
 
 /// The checks of the untouched code, plus those of packages the agent added.
@@ -316,35 +385,63 @@ pub fn combine(original: Vec<Package>, current: Vec<Package>) -> (Vec<Package>, 
     (original.into_iter().chain(added).collect(), edited)
 }
 
-pub fn before_finish(root: &Path, packages: &[Package], changed: &[String], baseline: &[Baseline]) -> Vec<CheckResult> {
-    let failure_before = |name: &str| baseline.iter().find(|before| before.name == name && !before.passed);
-    let formatted: Vec<_> = packages
+/// The packages with changed files, and those that use them.
+fn affected<'a>(packages: &'a [Package], changed: &[String]) -> Vec<&'a Package> {
+    let mut dirs: BTreeSet<&str> = packages
+        .iter()
+        .map(|package| package.dir.as_str())
+        .filter(|dir| changed.iter().any(|file| is_inside(file, dir)))
+        .collect();
+    loop {
+        let known = dirs.len();
+        let users = packages.iter().filter(|package| package.uses.iter().any(|used| dirs.contains(used.as_str())));
+        dirs.extend(users.map(|package| package.dir.as_str()).collect::<Vec<_>>());
+        if dirs.len() == known {
+            return packages.iter().filter(|package| dirs.contains(package.dir.as_str())).collect();
+        }
+    }
+}
+
+pub fn before_finish(round: &Round, packages: &[Package], changed: &[String]) -> Vec<CheckResult> {
+    let run = |package: &Package, command: &[String]| package.run(round.root, round.is_cancelled, command);
+    let affected = affected(packages, changed);
+    let formatted: Vec<_> = affected
         .iter()
         .filter(|package| changed.iter().any(|file| package.owns(file)))
         .filter_map(|package| {
             let format = package.format.as_ref()?;
+            if run(package, &format.check).result.passed {
+                return None;
+            }
             // Code that never followed the formatter would drown the change in unrelated edits.
-            let is_followed = failure_before(&package.name(&format.check)).is_none();
-            is_followed.then(|| package.run(root, &format.apply).result)
+            let was_followed = (round.before)(package, &format.check).is_ok_and(|before| before.result.passed);
+            was_followed.then(|| run(package, &format.apply).result)
         })
         .collect();
-    let outcomes = for_each_package(packages, |package| {
-        package.on_finish.iter().map(|command| package.run(root, command)).collect()
+    let results = for_each_package(affected.iter().copied(), |package| {
+        let commands = package.on_finish.iter();
+        commands.map(|command| excuse_old_failure(round, package, command, run(package, command))).collect()
     });
-    let results = outcomes.into_iter().map(|Outcome { mut result, lines }| {
-        if let Some(before) = failure_before(&result.name).filter(|_| !result.passed) {
-            let new: Vec<_> = lines.difference(&before.lines).map(String::as_str).collect();
-            result.failed_before = new.is_empty();
-            // The old failure is not the agent's to fix, and it hides whether the new lines matter.
-            result.is_for_agent = false;
-            if !new.is_empty() {
-                let new = new.join("\n");
-                result.output = format!("This failed before, but now it also says:\n{new}\n\n{}", result.output);
-            }
+    formatted.into_iter().chain(results.into_iter().map(|outcome| outcome.result)).collect()
+}
+
+/// Marks a failure that the untouched code has as well, so that it does not hold the work back.
+fn excuse_old_failure(round: &Round, package: &Package, command: &[String], mut now: Outcome) -> Outcome {
+    if now.result.passed || (round.is_cancelled)() {
+        return now;
+    }
+    let Ok(before) = (round.before)(package, command) else { return now };
+    if !before.result.passed {
+        let new: Vec<_> = now.lines.difference(&before.lines).map(String::as_str).collect();
+        now.result.failed_before = new.is_empty();
+        // The old failure is not the agent's to fix, and it hides whether the new lines matter.
+        now.result.is_for_agent = false;
+        if !new.is_empty() {
+            let new = new.join("\n");
+            now.result.output = format!("This failed before, but now it also says:\n{new}\n\n{}", now.result.output);
         }
-        result
-    });
-    formatted.into_iter().chain(results).collect()
+    }
+    now
 }
 
 /// Whether a file decides what the checks look at, or how strict they are.

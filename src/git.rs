@@ -10,18 +10,22 @@ use anyhow::{Context, Result, ensure};
 const NO_PROGRAMS: [&str; 6] =
     ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit"];
 
+/// The files of a run that git leaves out: the user's own list, and what checks made. It lies in the run's folder.
+pub const IGNORED: &str = "ignored";
+
 /// Runs git. Agent code may have been at work in `directory`, so nothing found there decides what git runs.
 pub fn git(directory: &Path, arguments: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
-    command.args(NO_PROGRAMS).args(arguments).current_dir(directory);
+    command.args(NO_PROGRAMS).current_dir(directory);
     if let Some(run) = run_folder(directory) {
+        command.arg("-c").arg(format!("core.excludesFile={}", run.join(IGNORED).display()));
         // Agent code could plant a `.git` in a subfolder. Naming the repository means git never looks for one.
         let worktree = run.join("worktree");
         let link = fs::read_to_string(worktree.join(".git")).context("read the worktree's git link")?;
         let repository = link.trim().strip_prefix("gitdir: ").context("the worktree's git link is damaged")?;
         command.env("GIT_DIR", repository).env("GIT_WORK_TREE", worktree);
     }
-    let output = command.output().context("run git")?;
+    let output = command.args(arguments).output().context("run git")?;
     let errors = String::from_utf8_lossy(&output.stderr);
     ensure!(output.status.success(), "git {}: {}", arguments.first().unwrap_or(&""), errors.trim());
     Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())

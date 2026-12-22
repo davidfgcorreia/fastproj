@@ -28,7 +28,10 @@ export function useRuns() {
     ),
     [every],
   );
-  const replace = (run: Run) => setRuns((all) => all?.map((old) => (old.id === run.id ? run : old)));
+  /** Shows the newest state of a run, or a run that has just started, without waiting for the next poll. */
+  const replace = (run: Run) => setRuns((all) => (
+    all?.some((old) => old.id === run.id) ? all.map((old) => (old.id === run.id ? run : old)) : [run, ...(all ?? [])]
+  ));
   return { runs, error, replace };
 }
 

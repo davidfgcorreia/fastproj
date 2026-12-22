@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { type Analysis, fetchAnalysis } from "./api";
+import { DesignView } from "./DesignView";
 import { RepoView } from "./RepoView";
 import { go, useRoute } from "./route";
 import { RunList } from "./RunList";
@@ -29,12 +30,20 @@ export function App() {
           <button key={view} aria-pressed={route.type === "repo" && route.view === view} onClick={() => go({ type: "repo", view })}>
             {VIEWS[view]}
           </button>
-        ))}</nav>
+        ))}
+          <button aria-pressed={route.type === "design"} onClick={() => go({ type: "design" })}>Design a feature</button>
+        </nav>
         <RunList runs={runs} selected={run?.id} />
         {runsError && <span role="alert" title={runsError}>Could not read the runs</span>}
       </header>
       {route.type === "repo" && (
         <RepoView key={route.view} graph={analysis[route.view]} showKinds={route.view === "architecture"} />
+      )}
+      {route.type === "design" && (
+        <DesignView
+          repo={analysis.repo} graph={analysis.architecture}
+          onStarted={(run) => { replace(run); go({ type: "run", id: run.id }); }}
+        />
       )}
       {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} />}
       {route.type === "run" && !run && (

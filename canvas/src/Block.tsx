@@ -4,14 +4,14 @@ import { CHANGE_WORDS } from "./change";
 import { LivePage } from "./LivePage";
 import type { LiveControls } from "./live";
 
-export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls }, "block">;
+export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean }, "block">;
 
-export function Block({ data: { block, change, controls } }: NodeProps<BlockNode>) {
+export function Block({ data: { block, change, controls, isDrawing } }: NodeProps<BlockNode>) {
   return (
-    <div className="block" data-kind={block.kind} data-change={change}>
+    <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing}>
       <Handle type="target" position={Position.Left} />
       <div className="title">
-        <small>{block.kind} · {block.language}</small>
+        <small>{block.kind}{block.language !== "new" && ` · ${block.language}`}</small>
         {change && change !== "same" && <b>{CHANGE_WORDS[change]}</b>}
         <strong title={block.label}>{block.label}</strong>
       </div>

@@ -82,6 +82,7 @@ export const fetchAnalysis = () => request<Analysis>("/api/analysis");
 export const fetchExcerpt = ({ file, line }: Location) =>
   request<Excerpt>(`/api/source?${new URLSearchParams({ file, line: String(line) })}`);
 export const fetchRuns = () => request<Run[]>("/api/runs");
+export const startRun = (design: Design, options: Run["options"]) => post<Run>("/api/runs", { design, ...options });
 export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/review`);
 export const fetchActivity = (id: string, after: number) =>
   request<ActivityPage>(`/api/runs/${id}/activity?after=${after}`);
