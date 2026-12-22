@@ -19,7 +19,7 @@ export function Block({ data: { block, change, controls, isDrawing, remarks = 0,
     <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing} data-status={ticket?.status} data-present={presence?.isNow ? "now" : undefined}>
       <Handle type="target" position={Position.Left} />
       <div className="title">
-        <small>{isFile ? `${block.language} · ${block.end} ${block.end === 1 ? "line" : "lines"}` : `${block.kind}${block.language === "new" ? "" : ` · ${block.language}`}`}</small>
+        <small>{isFile ? `${block.label.split("/").at(-2) ?? "Top folder"} · ${block.end} ${block.end === 1 ? "line" : "lines"}` : `${block.kind}${block.language === "new" ? "" : ` · ${block.language}`}`}</small>
         {ticket ? <b>#{ticket.number} {STATUS_WORDS[ticket.status]}</b> : presence && (presence.isNow || presence.edits > 0) ? <b>{describe(presence)}</b> : remarks > 0 ? <b className="remarks">{remarks} {remarks === 1 ? "finding" : "findings"}</b>
           : change && change !== "same" ? <b>{CHANGE_WORDS[change]}</b> : isReached && <b className="quiet">Can notice it</b>}
         <strong title={block.label}>{isFile ? block.label.split("/").at(-1) : block.label}</strong>

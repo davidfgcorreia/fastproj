@@ -4,9 +4,10 @@ import type { Matrix } from "./matrix";
 
 /** A folder with more files than this is shown as its folders, as long as there is room for more boxes. */
 const FULL = 12;
-const BOXES = 24;
-/** One split may go above that, up to here. */
+const BOXES = 30;
 const MOST = 40;
+/** One folder is split into this many at most. Its smaller folders stay together. */
+const PARTS = 9;
 /** A folder with fewer files stays in the box of the folder around it. */
 const FEW = 3;
 /** Folders that only hold projects. */
@@ -33,7 +34,8 @@ export function foldersOf(files: string[]): Map<string, string> {
     for (const [name, files] of inside) {
       if (files.length < FEW && members.length > files.length) { own.push(...files); inside.delete(name); }
     }
-    if (open.size + closed.size + inside.size > MOST) { closed.set(folder, members); continue; }
+    const room = Math.min(PARTS, MOST - open.size - closed.size);
+    for (const [name, files] of [...inside].sort((a, b) => b[1].length - a[1].length).slice(room)) { own.push(...files); inside.delete(name); }
     if (own.length > 0) closed.set(folder, own);
     for (const [name, files] of inside) open.set(name, files);
   }

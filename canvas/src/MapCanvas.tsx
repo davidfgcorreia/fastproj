@@ -28,8 +28,10 @@ type LaneNode = Node<{ row: Row; isAside?: boolean; isChosen?: boolean; onChoose
 type ColumnNode = Node<{ kind: string; name: string }, "column">;
 type CellNode = Node<{ cell: Area; planned: number; marks?: Marks; isPlan: boolean; isAside: boolean; isFar: boolean; isChosen: boolean }, "cell">;
 
+/** Lets a path go on in the next line after a slash. */
+const breakable = (name: string) => name.replaceAll("/", "/\u200b");
 const Lane = ({ data: { row: { name, count, label }, isAside, isChosen, onChoose } }: NodeProps<LaneNode>) => (
-  <div className="lane" data-chosen={isChosen} data-aside={isAside} style={{ "--label": `${label}px` } as CSSProperties}><div><strong>{onChoose ? <button aria-pressed={isChosen} title={`Say what you want for ${name}`} onClick={onChoose}>{name}</button> : name}</strong><span>{count}</span></div></div>
+  <div className="lane" data-chosen={isChosen} data-aside={isAside} style={{ "--label": `${label}px` } as CSSProperties}><div><strong>{onChoose ? <button aria-pressed={isChosen} title={`Say what you want for ${name}`} onClick={onChoose}>{breakable(name)}</button> : breakable(name)}</strong><span>{count}</span></div></div>
 );
 const ColumnHead = ({ data: { kind, name } }: NodeProps<ColumnNode>) => (
   <div className="column" data-kind={kind}><strong>{name}</strong></div>
@@ -37,7 +39,7 @@ const ColumnHead = ({ data: { kind, name } }: NodeProps<ColumnNode>) => (
 const Cell = ({ data: { cell: { name, kind, place, count }, planned, marks, isPlan, isAside, isFar, isChosen } }: NodeProps<CellNode>) => (
   <div className="cell" data-kind={kind} data-far={isFar} data-empty={count === 0} data-planned={planned > 0} data-aside={isAside} data-touched={marks !== undefined} data-plan={isPlan} data-chosen={isChosen}>
     <Handle type="target" position={Position.Left} />
-    <strong>{name.replaceAll("/", "/\u200b")}</strong><span className="count">{kind === "module" ? `${isFar ? "" : `${place} · `}${count} ${count === 1 ? "file" : "files"}` : `${place} · ${count}`}{planned > 0 && `, ${planned} in this design`}</span>
+    <strong>{breakable(name)}</strong><span className="count">{kind === "module" ? `${isFar ? "" : `${place} · `}${count} ${count === 1 ? "file" : "files"}` : `${place} · ${count}`}{planned > 0 && `, ${planned} in this design`}</span>
     {marks && <span className="marks">{MARKS.map((mark) => marks[mark] !== undefined && (
       <span key={mark} data-mark={mark} role="img" aria-label={describeMark(mark, marks[mark], isPlan)} title={describeMark(mark, marks[mark], isPlan)}><Icon name={mark} />{marks[mark]}</span>
     ))}</span>}
