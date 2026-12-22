@@ -2,6 +2,7 @@
 
 use std::{
     env, fs,
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
     sync::LazyLock,
 };
@@ -23,6 +24,7 @@ use crate::{
 /// How often an agent is sent back to fix failing checks before a person has to look.
 const MAX_ATTEMPTS: u32 = 5;
 pub const SENT_BACK: &str = "The work is not done yet.";
+const CHECKED: &str = "checked.json";
 const ATTEMPTS: &str = "attempts.json";
 const FINISH_TIMEOUT_SECONDS: u32 = 1_800;
 
@@ -39,6 +41,27 @@ pub enum Event {
 struct Attempts {
     count: u32,
     work: String,
+}
+
+/// The results of the last finish check, and the work they are about.
+#[derive(Serialize, Deserialize)]
+struct Checked {
+    work: String,
+    results: Vec<CheckResult>,
+}
+
+/// What the finish check found, if the work is still the same. The results can be taken once.
+pub fn take_checked(dir: &RunDir, run: &Run) -> Result<Option<Vec<CheckResult>>> {
+    let Ok(checked) = dir.read::<Checked>(CHECKED) else { return Ok(None) };
+    forget_checked(dir)?;
+    Ok((checked.work == worktree::fingerprint(run)?).then_some(checked.results))
+}
+
+pub fn forget_checked(dir: &RunDir) -> Result<()> {
+    match fs::remove_file(dir.file(CHECKED)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -98,9 +121,11 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
             }))
         }
         Event::Stop => {
-            let Some(text) = failures(&dir.check(&run)?) else { return Ok(None) };
-            let last: Attempts = dir.read(ATTEMPTS).unwrap_or_default();
+            let results = dir.check(&run)?;
             let work = worktree::fingerprint(&run)?;
+            dir.write(CHECKED, &Checked { work: work.clone(), results: results.clone() })?;
+            let Some(text) = failures(&results) else { return Ok(None) };
+            let last: Attempts = dir.read(ATTEMPTS).unwrap_or_default();
             // An agent that changed nothing has nothing left to try.
             if last.count > 0 && last.work == work {
                 return Ok(None);

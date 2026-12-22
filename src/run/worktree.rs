@@ -98,8 +98,11 @@ pub fn commit(run: &Run) -> Result<()> {
 /// Changes whenever the agent changes a file.
 pub fn fingerprint(run: &Run) -> Result<String> {
     let mut hash = DefaultHasher::new();
+    // Committing changes the order in which git lists them.
+    let mut files = changed_files(run)?;
+    files.sort();
     // Git leaves the demo out, but it is work of the agent too.
-    for file in changed_files(run)?.into_iter().chain([demo::FILE.to_owned()]) {
+    for file in files.into_iter().chain([demo::FILE.to_owned()]) {
         fs::read(run.workspace.join(&file)).ok().hash(&mut hash);
         file.hash(&mut hash);
     }

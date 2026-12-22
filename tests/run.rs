@@ -346,3 +346,22 @@ async fn an_agent_that_only_fixes_its_demo_is_checked_again() {
     fs::write(demo, "{}").unwrap();
     assert!(is_sent_back());
 }
+
+/// The check of this repo only passes once per workspace, so a second one shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_is_only_checked_again_if_it_changed_since_the_finish_hook() {
+    for (edit, expected) in [(None, true), (Some("edited"), false)] {
+        let lab = lab_with("work", "test ! -e ran && touch ran");
+        let run = lab.create();
+        run.drive().await.unwrap();
+        let workspace = run.run().unwrap().workspace;
+        fs::remove_file(workspace.join("ran")).unwrap();
+        run.check_again().unwrap();
+        assert!(hooks::handle(Event::Stop, &run, &Input::default()).unwrap().is_none());
+        if let Some(text) = edit {
+            fs::write(workspace.join("made.txt"), text).unwrap();
+        }
+        run.drive().await.unwrap();
+        assert_eq!(run.run().unwrap().state == State::Ready, expected);
+    }
+}

@@ -313,7 +313,10 @@ impl RunDir {
                 State::Checking => {
                     let dir = self.clone();
                     let checks = tokio::task::spawn_blocking(move || {
-                        let checks = dir.check(&run)?;
+                        let checks = match hooks::take_checked(&dir, &run)? {
+                            Some(checks) => checks,
+                            None => dir.check(&run)?,
+                        };
                         let measure = || dir.measure(&run);
                         let report =
                             Progress::new(dir.file(PROGRESS)).follow("measure the app", measure, Result::is_ok)?;
@@ -533,6 +536,7 @@ impl RunDir {
         self.locked(|run| {
             ensure!(is_waiting(&run.state), "this run is still in progress");
             ensure!(self.file("packages.json").exists(), "this run has not started yet");
+            hooks::forget_checked(self)?;
             run.state = State::Checking;
             self.save(run)
         })
@@ -560,6 +564,7 @@ impl RunDir {
                 return Ok(false);
             }
             hooks::forget_attempts(self)?;
+            hooks::forget_checked(self)?;
             let from = fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len());
             // Saved before the agent exists, so a server that stops here looks for it when it returns.
             run.state = State::Working { process: None, from };
