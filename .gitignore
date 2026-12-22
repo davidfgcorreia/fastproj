@@ -9,3 +9,4 @@ __pycache__/
 .fastproj/
 .playwright-mcp/
 .audit/
+.work/
