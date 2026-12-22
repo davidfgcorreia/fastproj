@@ -1,9 +1,10 @@
 import { type FormEvent, useMemo, useState } from "react";
-import { type Graph, type Run, startRun } from "./api";
+import { draw, type Graph, type Run, startRun } from "./api";
 import { DesignCanvas } from "./DesignCanvas";
 import {
-  connect, type Draft, type DraftBlock, EMPTY, linkKinds, NAMES, problems, removeBlock, sameLink, toDesign, useDraft,
+  connect, fromDesign, type Draft, type DraftBlock, EMPTY, linkKinds, NAMES, problems, removeBlock, sameLink, toDesign, useDraft,
 } from "./draft";
+import { Prose } from "./Prose";
 import { linkId, type Selection } from "./selection";
 import { visualOnly, without } from "./simplify";
 
@@ -129,6 +130,45 @@ function Selected({ selection, draft, graph, onDraft, onClose }: {
   );
 }
 
+/** Describe the feature, and Claude draws it. The user can still change everything. */
+function Describe({ draft, graph, model, onDraft }: { draft: Draft; graph: Graph; model: string; onDraft: Change }) {
+  const [text, setText] = useState("");
+  const [questions, setQuestions] = useState<string[]>([]);
+  const [message, setMessage] = useState<{ isError: boolean; text: string }>();
+  const [isDrawing, setIsDrawing] = useState(false);
+  const hasDrawn = draft.blocks.length + draft.links.length > 0;
+
+  function start(event: FormEvent) {
+    event.preventDefault();
+    setIsDrawing(true);
+    setMessage(undefined);
+    draw(text, hasDrawn ? toDesign(draft) : null, model || null).then(
+      ({ design, questions, cost_usd }) => {
+        onDraft((old) => fromDesign(design, graph, old));
+        setQuestions(questions);
+        setText("");
+        setMessage({ isError: false, text: `Drawn for $${cost_usd.toFixed(2)}. Click a block to check or change it.` });
+      },
+      (reason: Error) => setMessage({ isError: true, text: reason.message }),
+    ).finally(() => setIsDrawing(false));
+  }
+
+  return (
+    <form onSubmit={start}>
+      <Field
+        label={hasDrawn ? "Change the drawing" : "Describe it, and Claude draws it"} rows={4} value={text} onChange={setText}
+        hint={hasDrawn ? "What should be different" : "Or add blocks yourself with the buttons above the graph"}
+      />
+      <button className="action" disabled={isDrawing || !text.trim()}>{isDrawing ? "Reading the code and drawing…" : "Draw it"}</button>
+      {message && <p role={message.isError ? "alert" : "status"}>{message.text}</p>}
+      {questions.length > 0 && <>
+        <h3>Please check</h3>
+        <ul>{questions.map((question) => <li key={question}><Prose text={question} /></li>)}</ul>
+      </>}
+    </form>
+  );
+}
+
 function BuildForm({ draft, graph, onDraft, onStarted }: {
   draft: Draft; graph: Graph; onDraft: Change; onStarted: (run: Run) => void;
 }) {
@@ -154,8 +194,11 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
   }
 
   return (
+    <>
+    <h2>Design a feature</h2>
+    <Describe draft={draft} graph={graph} model={model} onDraft={onDraft} />
     <form onSubmit={build}>
-      <h2>Design a feature</h2>
+      <h3>The feature</h3>
       <Field label="Name" value={draft.title} onChange={(title) => onDraft((draft) => ({ ...draft, title }))} />
       <Field label="Goal" hint="Who needs it, and what they can do with it" rows={4} value={draft.goal} onChange={(goal) => onDraft((draft) => ({ ...draft, goal }))} />
       <h3>Agents</h3>
@@ -181,6 +224,7 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
         <button type="button" className="action" onClick={() => { if (window.confirm("Clear the whole design?")) onDraft(() => EMPTY); }}>Clear</button>
       </p>
     </form>
+    </>
   );
 }
 

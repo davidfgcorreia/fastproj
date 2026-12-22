@@ -145,6 +145,9 @@ export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
 export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
 export const fetchPlan = (id: string) => request<Plan>(`/api/runs/${id}/pull-request`);
 export const publish = (id: string, order: Order) => post<PullRequest>(`/api/runs/${id}/pull-request`, order);
+export type Drawing = { design: Design; questions: string[]; cost_usd: number };
+export const draw = (request: string, current: Design | null, model: string | null) =>
+  post<Drawing>("/api/drawing", { request, current, model });
 export type OpenRequest = { number: number; title: string; url: string; isDraft: boolean; author: { login: string } };
 export const fetchPullRequests = () => request<OpenRequest[]>("/api/pull-requests");
 export const takeIn = (number: number) => post<Run>(`/api/pull-requests/${number}`, {});

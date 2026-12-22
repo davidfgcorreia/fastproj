@@ -1,4 +1,5 @@
 pub mod analyze;
+pub mod assistant;
 pub mod browser;
 pub mod checks;
 pub mod config;

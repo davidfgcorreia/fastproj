@@ -23,6 +23,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
     analyze::{Analysis, analyze},
+    assistant::{self, Answer},
     design::Design,
     findings::Status,
     github::{OpenRequest, Order, Plan, PullRequest},
@@ -102,6 +103,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
         .route("/api/runs/{id}/pull-request", get(pull_request_plan).post(publish))
+        .route("/api/drawing", post(draw))
         .route("/api/pull-requests", get(pull_requests))
         .route("/api/pull-requests/{number}", post(take_in))
         .route("/api/runs/{id}/comment", post(comment))
@@ -331,6 +333,24 @@ async fn continue_run(
     start(&run)?;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
+}
+
+#[derive(Deserialize)]
+struct Draw {
+    request: String,
+    /// What the user has drawn so far.
+    current: Option<Design>,
+    model: Option<String>,
+}
+
+async fn draw(State(project): State<Arc<Project>>, Json(draw): Json<Draw>) -> Result<Json<serde_json::Value>, Failure> {
+    let draw = move || {
+        let graph = analyze(&project.root)?.architecture;
+        assistant::draw(&project.root, &graph, &draw.request, draw.current.as_ref(), draw.model.as_deref())
+    };
+    let Answer { mut value, cost_usd } = tokio::task::spawn_blocking(draw).await??;
+    value["cost_usd"] = cost_usd.into();
+    Ok(Json(value))
 }
 
 async fn pull_requests(State(project): State<Arc<Project>>) -> Result<Json<Vec<OpenRequest>>, Failure> {

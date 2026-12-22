@@ -1,5 +1,6 @@
 import type { FileDiff, Finding } from "./api";
 import { SEVERITY } from "./FindingList";
+import { Prose } from "./Prose";
 
 const KINDS: Record<string, string> = { "+": "added", "-": "removed", "@": "hunk" };
 
@@ -29,7 +30,7 @@ export function Diff({ diff: { file, patch }, findings }: { diff: FileDiff; find
             </code>,
             ...here.map((finding, position) => (
               <aside key={`${index}-${position}`} className="remark" data-severity={finding.severity}>
-                <b>{SEVERITY[finding.severity]}</b> {finding.title}<br />{finding.why}
+                <b>{SEVERITY[finding.severity]}</b> <Prose text={finding.title} /><br /><Prose text={finding.why} />
               </aside>
             )),
           ];

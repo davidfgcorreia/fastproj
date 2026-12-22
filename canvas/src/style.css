@@ -165,8 +165,8 @@ thead th { border: 0; color: var(--muted); font-weight: 400; }
 .findings label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; }
 .findings p { margin: 6px 0 0 24px; }
 .findings .place { font-size: 12px; overflow-wrap: anywhere; text-align: left; }
-:is(.findings li, .remark)[data-severity="bug"] b:first-of-type { color: var(--removed); }
-:is(.findings li, .remark)[data-severity="risk"] b:first-of-type { color: var(--changed); }
+.findings li[data-severity="bug"] label b, .remark[data-severity="bug"] b { color: var(--removed); }
+.findings li[data-severity="risk"] label b, .remark[data-severity="risk"] b { color: var(--changed); }
 .remark { all: unset; display: block; margin: 4px 8px 8px 20px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-family: system-ui, sans-serif; font-size: 13px; white-space: normal; max-width: 44ch; position: sticky; left: 20px; }
 .block .remarks { color: var(--removed); }
 .page { display: block; max-width: 760px; margin: 0 auto; padding: 32px 24px; overflow: auto; }
@@ -174,3 +174,7 @@ thead th { border: 0; color: var(--muted); font-weight: 400; }
 .requests li { padding: 12px 0; border-top: 1px solid var(--line); }
 .requests small { display: block; color: var(--muted); }
 .goal { white-space: pre-line; overflow-wrap: anywhere; }
+aside .findings .row button { width: auto; flex: none; }
+aside .findings .row .place { flex: 1 1 auto; border: 0; }
+.remark code.name { display: inline; min-width: 0; width: auto; }
+code.name { font-size: 0.92em; background: var(--ground); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }

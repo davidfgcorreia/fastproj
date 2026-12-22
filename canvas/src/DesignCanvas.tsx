@@ -4,7 +4,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import type { Graph, GraphNode } from "./api";
 import { Block, type BlockNode } from "./Block";
-import { connect, type Draft, type DrawnKind, KINDS } from "./draft";
+import { connect, type Draft, type DrawnKind, KINDS, place } from "./draft";
 import { type Box, layout, NODE } from "./layout";
 import { linkId, type Selection } from "./selection";
 
@@ -21,7 +21,7 @@ type Props = {
 function Canvas({ graph, draft, onDraft, selection, onSelect }: Props) {
   const [boxes, setBoxes] = useState<Map<string, Box>>();
   const [error, setError] = useState<string>();
-  const { screenToFlowPosition, setCenter, getZoom } = useReactFlow();
+  const { screenToFlowPosition, setCenter, getZoom, fitView } = useReactFlow();
 
   // Only what exists is laid out. Drawn blocks stay where the user puts them.
   useEffect(() => {
@@ -32,6 +32,17 @@ function Canvas({ graph, draft, onDraft, selection, onSelect }: Props) {
     );
     return () => { isCurrent = false; };
   }, [graph]);
+
+  const isWaiting = draft.blocks.some((block) => block.needsPlace);
+  useEffect(() => {
+    if (!boxes || !isWaiting) return;
+    const drawn = draft.blocks.filter((block) => block.isNew).map((block) => ({ id: block.key }));
+    const linked = draft.links.flatMap(({ from, to }) => [{ id: from }, { id: to }]);
+    onDraft((draft) => place(draft, graph, boxes));
+    const timer = setTimeout(() => void fitView({ nodes: [...drawn, ...linked], padding: 0.15, maxZoom: 1, duration: 400 }), 100);
+    return () => clearTimeout(timer);
+    // Only new blocks start this. Placing them ends it.
+  }, [boxes, isWaiting]);
 
   const nodes = useMemo<BlockNode[]>(() => {
     if (!boxes) return [];

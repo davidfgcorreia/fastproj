@@ -1,12 +1,16 @@
 //! A second agent reads the finished change, and says what is wrong with it. It can read files and nothing else.
 
-use std::{fs::File, io::Write, path::Path, process::Command};
+use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{checks::finish, design::Design, review::FileDiff};
+use crate::{
+    assistant::{Answer, Question, ask},
+    design::Design,
+    review::FileDiff,
+};
 
 /// What a reviewer may spend. Reading one change costs far less.
 const LIMIT_USD: f64 = 3.0;
@@ -83,29 +87,22 @@ pub struct Subject<'a> {
     pub model: Option<&'a str>,
 }
 
-pub fn review(subject: &Subject, prompt_file: &Path, is_cancelled: &dyn Fn() -> bool) -> Result<Findings> {
-    File::create(prompt_file)?.write_all(prompt(subject).as_bytes())?;
-    let mut command = Command::new("claude");
-    command
-        .args(["--print", "--output-format", "json", "--restricted", "--strict-mcp-config", "--no-session-persistence"])
-        .args(["--permission-prompts", "none", "--tools", "Read,Glob,Grep", "--append-system-prompt", RULES])
-        .args(["--json-schema", &schema().to_string(), "--max-budget-usd", &LIMIT_USD.to_string()])
-        .current_dir(subject.workspace)
-        .stdin(File::open(prompt_file)?);
-    if let Some(model) = subject.model {
-        command.args(["--model", model]);
-    }
-    let (status, text) = finish(command, is_cancelled)?;
-    ensure!(!is_cancelled(), "the review was stopped");
-    let end = || text.chars().skip(text.chars().count().saturating_sub(500)).collect::<String>();
-    let report: Option<Value> = text.lines().rev().find_map(|line| serde_json::from_str(line).ok());
-    let report =
-        report.filter(Value::is_object).with_context(|| format!("the reviewer ended with {status}: {}", end()))?;
-    let answer = report.get("structured_output").filter(|answer| answer.is_object());
-    let answer = answer.with_context(|| format!("the reviewer gave no answer: {}", end()))?;
-    let mut found: Findings = serde_json::from_value(json!({
-        "summary": answer["summary"], "items": answer["findings"], "cost_usd": report["total_cost_usd"].as_f64().unwrap_or(0.0),
-    }))?;
+pub fn review(subject: &Subject, is_cancelled: &dyn Fn() -> bool) -> Result<Findings> {
+    let question = Question {
+        workspace: subject.workspace,
+        rules: RULES,
+        prompt: prompt(subject),
+        schema: schema(),
+        model: subject.model,
+        limit_usd: LIMIT_USD,
+    };
+    let Answer { value, cost_usd } = ask(&question, is_cancelled)?;
+    let mut found = Findings {
+        summary: value["summary"].as_str().unwrap_or_default().to_owned(),
+        items: Deserialize::deserialize(&value["findings"]).context("read the findings")?,
+        cost_usd,
+        problem: None,
+    };
     found.settle(subject);
     Ok(found)
 }

@@ -568,7 +568,7 @@ impl RunDir {
                 model: run.options.model.as_deref(),
             };
             let is_cancelled = || self.run().is_ok_and(|run| run.state == State::Cancelled);
-            findings::review(&subject, &self.file("review-prompt.md"), &is_cancelled)
+            findings::review(&subject, &is_cancelled)
         };
         let progress = Progress::new(self.file(PROGRESS));
         let found = progress.follow("review the code", review, Result::is_ok);

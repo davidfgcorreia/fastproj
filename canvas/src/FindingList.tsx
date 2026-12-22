@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type Finding, type Findings, fixFindings, markFinding, type Results, type Run } from "./api";
+import { Prose } from "./Prose";
 
 export const SEVERITY: Record<Finding["severity"], string> = { bug: "Bug", risk: "Risk", suggestion: "Suggestion" };
 
@@ -35,16 +36,16 @@ export function FindingList({ run, findings, onResults, onChange, onOpenFile }: 
       <h3>Review</h3>
       {findings.problem
         ? <><p className="failed">The code was not reviewed.</p><pre className="reason">{findings.problem}</pre></>
-        : <p>{findings.summary}</p>}
+        : <p><Prose text={findings.summary} /></p>}
       {!findings.problem && open.length === 0 && <p className="passed">Nothing left to look at.</p>}
       <ul className="findings">{open.map((finding) => (
         <li key={finding.index} data-severity={finding.severity}>
           <label>
             <input type="checkbox" checked={chosen.has(finding.index)} onChange={() => toggle(finding.index)} />
-            <span><b>{SEVERITY[finding.severity]}</b> {finding.title}</span>
+            <span><b>{SEVERITY[finding.severity]}</b> <Prose text={finding.title} /></span>
           </label>
-          <p>{finding.why}</p>
-          <p><b>Fix:</b> {finding.fix}</p>
+          <p><Prose text={finding.why} /></p>
+          <p><b>Fix:</b> <Prose text={finding.fix} /></p>
           <p className="row">
             <button className="place" onClick={() => onOpenFile(finding.file)}>{finding.file}:{finding.line}</button>
             <button className="action" disabled={isBusy} onClick={() => mark(finding.index, "dismissed")}>Dismiss</button>
@@ -64,7 +65,7 @@ export function FindingList({ run, findings, onResults, onChange, onOpenFile }: 
         <details>
           <summary>{dismissed.length} dismissed</summary>
           <ul>{dismissed.map(({ index, title }) => (
-            <li key={index} className="row"><span>{title}</span>
+            <li key={index} className="row"><span><Prose text={title} /></span>
               <button className="action" disabled={isBusy} onClick={() => mark(index, "open")}>Bring back</button></li>
           ))}</ul>
         </details>

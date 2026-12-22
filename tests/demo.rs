@@ -179,3 +179,22 @@ fn a_page_that_does_not_work_has_no_speed() {
     let unknown = measure(&[("/stats".to_owned(), false)], None, &mut app("200 OK", works)).unwrap();
     assert_eq!(unknown[0].before, Loaded::Unknown);
 }
+
+#[test]
+fn a_slower_page_is_noticed_and_the_same_page_is_not() {
+    let quick = "<h1>Stats</h1>";
+    let slow = "<script>let end=performance.now()+250;while(performance.now()<end);</script><h1>Stats</h1>";
+    let app = |page| App::enter(&serve("200 OK", page), None).unwrap();
+    let speeds = |after| {
+        let pages = measure(&[("/stats".to_owned(), false)], Some(app(quick)), &mut app(after)).unwrap();
+        match (pages[0].before.clone(), pages[0].after.clone()) {
+            (Loaded::Shown(before), Loaded::Shown(after)) => (before.range, after.range),
+            other => panic!("{other:?}"),
+        }
+    };
+    // The screen calls a page slower when even its fastest load took longer than every load before.
+    let (before, after) = speeds(slow);
+    assert!(after.0 > before.1, "{before:?} {after:?}");
+    let (before, after) = speeds(quick);
+    assert!(after.0 <= before.1 && before.0 <= after.1, "{before:?} {after:?}");
+}

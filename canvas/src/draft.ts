@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Design, Graph, LinkKind, NodeKind } from "./api";
+import { type Box, NODE } from "./layout";
 
 export type DrawnKind = Exclude<NodeKind, "module">;
 
@@ -17,6 +18,8 @@ export type DraftBlock = {
   acceptance: string;
   x: number;
   y: number;
+  /** It was not put anywhere by hand, so the canvas chooses. */
+  needsPlace?: boolean;
 };
 /** `from` and `to` are the key of a draft block or the id of an existing one. */
 export type DraftLink = { from: string; to: string; kind: LinkKind };
@@ -100,6 +103,46 @@ export function toDesign(draft: Draft): Design {
     })),
     links: draft.links.map(({ from, to, kind }) => ({ from: ids.get(from) ?? from, to: ids.get(to) ?? to, kind })),
   };
+}
+
+/** A design as blocks on the canvas. Blocks without a place get one there. */
+export function fromDesign(design: Design, graph: Graph, old: Draft): Draft {
+  const existing = new Set(graph.nodes.map((node) => node.id));
+  const places = new Map(old.blocks.map((block) => [idOf(block), block]));
+  const keys = new Map<string, string>();
+  const blocks = design.blocks.filter(({ kind }) => kind !== "module").map((block): DraftBlock => {
+    const id = `${block.kind}:${block.label}`;
+    const isNew = !existing.has(id);
+    const before = places.get(id);
+    const key = isNew ? before?.key ?? `new-${crypto.randomUUID()}` : id;
+    keys.set(id, key);
+    return {
+      key, isNew, kind: block.kind as DrawnKind, label: block.label, purpose: block.purpose, inputs: block.inputs ?? "", outputs: block.outputs ?? "",
+      rules: (block.rules ?? []).join("\n"), acceptance: (block.acceptance ?? []).join("\n"),
+      ...(before ? { x: before.x, y: before.y } : { x: 0, y: 0, needsPlace: isNew }),
+    };
+  });
+  const links = design.links.map(({ from, to, kind }) => ({ from: keys.get(from) ?? from, to: keys.get(to) ?? to, kind }));
+  return { title: design.title, goal: design.goal, blocks, links };
+}
+
+/** Puts blocks that have no place yet above the graph, each in the column of its kind. */
+export function place(draft: Draft, graph: Graph, boxes: Map<string, Box>): Draft {
+  const all = [...boxes.values()];
+  const top = Math.min(0, ...all.map((box) => box.y)) - NODE.height - 60;
+  const columnOf = (kind: DrawnKind) => {
+    const found = graph.nodes.filter((node) => node.kind === kind).map((node) => boxes.get(node.id)?.x ?? 0).sort((a, b) => a - b);
+    return found[Math.floor(found.length / 2)] ?? KINDS.indexOf(kind) * (NODE.width + 120);
+  };
+  const taken = draft.blocks.filter((block) => block.isNew && !block.needsPlace).map(({ x, y }) => ({ x, y }));
+  const blocks = draft.blocks.map(({ needsPlace, ...block }) => {
+    if (!needsPlace) return block;
+    const spot = { x: columnOf(block.kind), y: top };
+    while (taken.some(({ x, y }) => Math.abs(x - spot.x) < NODE.width + 40 && Math.abs(y - spot.y) < NODE.height + 20)) spot.y -= NODE.height + 28;
+    taken.push(spot);
+    return { ...block, ...spot };
+  });
+  return { ...draft, blocks };
 }
 
 /** The draft survives a reload, one per repo. */

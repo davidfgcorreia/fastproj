@@ -22,16 +22,53 @@ fastproj open path/to/repo
 
 Open the address it prints. The address holds a key, so that only your browser can use the server.
 
-The repo needs at least one commit, because agents work in git worktrees. Runs are kept in `~/.local/share/fastproj`.
+The repo needs at least one commit, because agents work in git worktrees. Your own folder is never changed. Runs are kept in `~/.local/share/fastproj`.
 
-For live pages, add a `fastproj.toml` that says how to start your app. [fixtures/shop/fastproj.toml](fixtures/shop/fastproj.toml) is a complete example.
+1. **Look at the graph.** *Architecture* shows how pages, components, endpoints and tables talk to each other. *Files* shows which file uses which.
+2. **Design a feature.** Add blocks, connect them, and say what goes in, what comes out, and when each one is done. Choose a model and a spending limit, then press *Build it*. A design with pages and endpoints can be split between a team of agents.
+3. **Wait, or don't.** Checks run by themselves. An agent whose work fails them is sent back until they pass.
+4. **Review.** The changed blocks light up in the graph, and *Show live* loads a changed page right there. The run also has a demo you can play, steps to check it yourself, the speed of the pages before and after, and what the agent used.
+5. **Fix or dismiss findings.** A second agent reviews the finished code. Choose the findings to fix, and the first agent goes back to work.
+6. **Open a pull request.** You see everything that will be published before it is sent.
 
-You cannot draw a feature in the browser yet. Until then, start a run by posting a design such as [fixtures/totals-design.json](fixtures/totals-design.json):
+*Pull requests* takes in an open pull request from GitHub and reviews it in the same way. This needs [`gh`](https://cli.github.com), signed in.
 
-```sh
-jq '{design: .}' fixtures/totals-design.json |
-  curl -H 'content-type: application/json' -H 'x-fastproj-key: KEY' -d @- http://127.0.0.1:7700/api/runs
+Demos and speed measurements need Chrome or Chromium. The one from `npx playwright install chromium` works too.
+
+## Tell it how to run your app
+
+Live pages, demos and speed need a `fastproj.toml` in the repo. Commit it, because runs start from your last commit. [fixtures/shop/fastproj.toml](fixtures/shop/fastproj.toml) is a complete example.
+
+| Part | What it is for |
+| --- | --- |
+| `[[services]]` | A program to start: `name`, `command`, and optionally `dir` and `env`. The one that serves the pages has `pages = true`. |
+| `[[containers]]` | A database or similar, started with podman or docker for each check and preview: `name`, `image`, `env`, `sockets` and `ready`. |
+| `[[prepare]]` | Commands that run before checks and previews, such as migrations: `command`, and optionally `dir`. |
+| `[env]` | Variables for checks, services and prepare commands. |
+
+In commands and variables, `{port}` is a free port for the service, `{data}` is an empty folder for this preview, and the name of a service or container is its address or socket folder.
+
+Checks have no network, so they reach a container through its socket:
+
+```toml
+[[containers]]
+name = "db"
+image = "docker.io/library/postgres:18-alpine"
+env = { POSTGRES_PASSWORD = "local", POSTGRES_DB = "app" }
+sockets = "/var/run/postgresql"
+ready = "pg_isready -h 127.0.0.1"
+
+[env]
+DATABASE_URL = "postgresql://postgres:local@localhost/app?host={db}"
+
+[[prepare]]
+dir = "backend"
+command = "uv run alembic upgrade head"
 ```
+
+## What agents can and cannot do
+
+Agents can read files, and edit, move and remove files in their own worktree. They can add dependencies. They have no other shell. Checks and previews run in a sandbox that hides your home folder, and checks have no network. Previews do have network access and can read files outside your home folder.
 
 ## Develop
 
