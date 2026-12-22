@@ -28,6 +28,8 @@ use crate::{
 };
 
 const START_LIMIT: Duration = Duration::from_secs(180);
+/// A service that prints nothing for this long and has no port is stuck, such as a server that waits for a fixed file.
+const QUIET_LIMIT: Duration = Duration::from_secs(45);
 
 /// A running app. Dropping it stops the app.
 pub struct Preview {
@@ -181,11 +183,14 @@ impl Services {
         let deadline = Instant::now() + START_LIMIT;
         for service in &mut self.running {
             while TcpStream::connect((Ipv4Addr::LOCALHOST, service.port)).is_err() {
-                if service.child.try_wait()?.is_some() {
-                    let log = fs::read_to_string(logs.join(format!("{}.log", service.name)))?;
-                    bail!("{} stopped while starting:\n{}", service.name, log.trim());
+                let path = logs.join(format!("{}.log", service.name));
+                let has_ended = service.child.try_wait()?.is_some();
+                let is_quiet = path.metadata()?.modified()?.elapsed().is_ok_and(|quiet| quiet > QUIET_LIMIT);
+                if has_ended || is_quiet || Instant::now() > deadline {
+                    let what = if has_ended { "stopped while starting" } else { "did not open its port" };
+                    let log = String::from_utf8_lossy(&fs::read(path)?).trim().to_owned();
+                    bail!("{} {what}. It printed:\n{log}", service.name);
                 }
-                ensure!(Instant::now() < deadline, "{} did not open its port in time", service.name);
                 thread::sleep(Duration::from_millis(100));
             }
         }
