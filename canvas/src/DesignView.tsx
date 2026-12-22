@@ -3,11 +3,11 @@ import { draw, type Graph, type Run, startRun } from "./api";
 import { FocusBar, useFocus } from "./Focus";
 import { DesignCanvas } from "./DesignCanvas";
 import {
-  connect, fromDesign, type Draft, type DraftBlock, EMPTY, linkKinds, NAMES, problems, removeBlock, sameLink, toDesign, useDraft,
+  connect, fromDesign, merge, named, type Draft, type DraftBlock, EMPTY, linkKinds, NAMES, problems, removeBlock, sameLink, toDesign, useDraft,
 } from "./draft";
 import { Prose } from "./Prose";
 import { linkId, type Selection } from "./selection";
-import { visualOnly, without, withoutShared } from "./simplify";
+import { useSimplified } from "./Simplified";
 
 const MODELS = ["opus", "sonnet", "haiku"];
 type Change = (change: (draft: Draft) => Draft) => void;
@@ -143,9 +143,10 @@ function Describe({ draft, graph, model, onDraft }: { draft: Draft; graph: Graph
     event.preventDefault();
     setIsDrawing(true);
     setMessage(undefined);
-    draw(text, hasDrawn ? toDesign(draft) : null, model || null).then(
+    const sent = named(draft);
+    draw(text, sent.blocks.length + sent.links.length > 0 ? toDesign(sent) : null, model || null).then(
       ({ design, questions, cost_usd }) => {
-        onDraft((old) => ({ ...fromDesign(design, graph, old), questions }));
+        onDraft((now) => ({ ...merge(fromDesign(design, graph, sent), sent, now), questions }));
         setText("");
         setMessage({ isError: false, text: `Drawn for $${cost_usd.toFixed(2)}. Click a block to check or change it.` });
       },
@@ -231,9 +232,9 @@ function BuildForm({ draft, graph, onDraft, onStarted }: {
 export function DesignView({ repo, graph: whole, onStarted }: { repo: string; graph: Graph; onStarted: (run: Run) => void }) {
   const [draft, setDraft] = useDraft(repo);
   const [selection, setSelection] = useState<Selection>();
-  const graph = useMemo(() => withoutShared(without(whole, visualOnly(whole))), [whole]);
-  const existing = useMemo(() => new Set(graph.nodes.map((node) => node.id)), [graph]);
+  const existing = useMemo(() => new Set(whole.nodes.map((node) => node.id)), [whole]);
   const used = [...draft.blocks.map((block) => block.key), ...draft.links.flatMap((link) => [link.from, link.to])].filter((id) => existing.has(id));
+  const { graph, notice } = useSimplified(whole, used);
   const [kept, setKept] = useState(used);
   const view = useFocus(graph, kept);
   // Blocks only move when something would otherwise be missing.
@@ -243,15 +244,19 @@ export function DesignView({ repo, graph: whole, onStarted }: { repo: string; gr
     <main>
       <section aria-label="Design">
         <DesignCanvas
-          search={<FocusBar graph={graph} view={view} onFocus={(id) => setSelection({ type: "node", id })} />}
+          search={<><FocusBar graph={graph} view={view} onFocus={(id) => setSelection({ type: "node", id })} />{notice}</>}
           graph={view.shown} draft={draft} onDraft={setDraft} selection={selection} onSelect={setSelection} />
       </section>
-      <aside>
-        {selection ? <>
-          <button className="action" onClick={close}>Back to the feature</button>
-          <Selected {...{ selection, draft, graph }} onDraft={setDraft} onClose={close} />
-        </> : <BuildForm draft={draft} graph={graph} onDraft={setDraft} onStarted={onStarted} />}
+      {/* Hidden rather than removed, because Claude can be drawing while the user looks at a block. */}
+      <aside hidden={selection !== undefined}>
+        <BuildForm draft={draft} graph={whole} onDraft={setDraft} onStarted={onStarted} />
       </aside>
+      {selection && (
+        <aside>
+          <button className="action" onClick={close}>Back to the feature</button>
+          <Selected {...{ selection, draft }} graph={whole} onDraft={setDraft} onClose={close} />
+        </aside>
+      )}
     </main>
   );
 }

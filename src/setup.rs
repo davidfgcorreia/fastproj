@@ -118,7 +118,7 @@ fn look(preview: &Preview) -> Result<Trial> {
     const STATE: &str = "() => ({
         path: location.pathname,
         status: performance.getEntriesByType('navigation')[0]?.responseStatus ?? 0,
-        isEmpty: !document.body.innerText.trim() && !document.querySelector('img, svg, canvas, video'),
+        isEmpty: !document.body.innerText.trim() && !document.querySelector('img, svg, canvas, video, input, button, select, textarea'),
     })";
     let mut browser = Browser::open()?;
     browser.visit(&preview.url)?;

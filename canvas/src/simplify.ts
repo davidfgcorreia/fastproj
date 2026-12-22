@@ -3,8 +3,10 @@ import type { Change, GraphLink, GraphNode } from "./api";
 type Nodes = (GraphNode & { change?: Change })[];
 type Links = (GraphLink & { change?: Change })[];
 
-/** The components that only draw something: no request starts in them or in anything they render. */
-export function visualOnly({ nodes, links }: { nodes: Nodes; links: Links }): Set<string> {
+export const hasChanged = ({ change }: { change?: Change }) => change !== undefined && change !== "same";
+
+/** The components that only draw something: no request starts in them or in anything they render, and they are not in `kept`. */
+export function visualOnly({ nodes, links }: { nodes: Nodes; links: Links }, kept: string[] = []): Set<string> {
   const renderedBy = new Map<string, string[]>();
   for (const link of links) {
     if (link.kind === "renders") renderedBy.set(link.to, [...(renderedBy.get(link.to) ?? []), link.from]);
@@ -13,7 +15,9 @@ export function visualOnly({ nodes, links }: { nodes: Nodes; links: Links }): Se
   const queue = [
     ...links.filter((link) => link.kind !== "renders").map((link) => link.from),
     // A reviewer has to see everything that changed.
-    ...nodes.filter((node) => node.change && node.change !== "same").map((node) => node.id),
+    ...nodes.filter(hasChanged).map((node) => node.id),
+    ...links.filter(hasChanged).flatMap((link) => [link.from, link.to]),
+    ...kept,
   ];
   for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
     if (useful.has(id)) continue;
@@ -33,7 +37,7 @@ export function without<G extends { nodes: Nodes; links: Links }>(graph: G, hidd
 
 /** Leaves out links that a common function makes, such as a login check. Links that changed stay. */
 export function withoutShared<G extends { links: Links }>(graph: G): G {
-  return { ...graph, links: graph.links.filter((link) => !link.shared || (link.change && link.change !== "same")) };
+  return { ...graph, links: graph.links.filter((link) => !link.shared || hasChanged(link)) };
 }
 
 /** What leads to `starts` and what they lead to, nearest first, up to about `limit` blocks. */

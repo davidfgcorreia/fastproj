@@ -9,10 +9,10 @@ import { plan, presence } from "./presence";
 import { RunPanel } from "./RunPanel";
 import { isInProgress, useActivity, useResults, useReview } from "./runs";
 import type { Selection } from "./selection";
-import { visualOnly, without, withoutShared } from "./simplify";
+import { useSimplified } from "./Simplified";
+import { hasChanged } from "./simplify";
 
 const NOTHING: ShownGraph = { nodes: [], links: [] };
-const hasChanged = ({ change }: { change?: string }) => change !== undefined && change !== "same";
 const touched = ({ nodes, links }: ShownGraph) => [
   ...new Set([...nodes.filter(hasChanged).map((node) => node.id), ...links.filter(hasChanged).flatMap((link) => [link.from, link.to])]),
 ];
@@ -33,8 +33,9 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   const planned = useMemo(() => plan(repoGraph, run.design), [repoGraph, run.design]);
   const present = useMemo(() => presence(activity.items, planned, run.workspace), [activity.items, planned, run.workspace]);
   const whole: ShownGraph | undefined = load.status === "unfinished" ? planned : review;
-  const graph = useMemo(() => whole && withoutShared(without(whole, visualOnly(whole))), [whole]);
-  const view = useFocus(graph ?? NOTHING, useMemo(() => (graph ? touched(graph) : []), [graph]));
+  const simplified = useSimplified(whole ?? NOTHING);
+  const graph = whole && simplified.graph;
+  const view = useFocus(simplified.graph, useMemo(() => touched(simplified.graph), [simplified.graph]));
   const files = review?.files;
   const diff = selection?.type === "file" ? files?.find((diff) => diff.file === selection.file) : undefined;
 
@@ -45,8 +46,8 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         {load.status === "failed" && (
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
-        {graph && <div className="float"><FocusBar graph={graph} view={view} onFocus={(id) => setSelection({ type: "node", id })} /></div>}
-        {graph && view.shown.nodes.length === 0 && <Start graph={graph} onFocus={view.focus} />}
+        {graph && <div className="float"><FocusBar graph={graph} view={view} onFocus={(id) => setSelection({ type: "node", id })} />{simplified.notice}</div>}
+        {graph && graph.nodes.length > 0 && view.shown.nodes.length === 0 && <Start graph={graph} onFocus={view.focus} />}
         {graph && view.shown.nodes.length > 0 && (
           <GraphCanvas
             key={review ? "review" : "repo"} graph={view.shown} showKinds selection={selection}
@@ -65,8 +66,8 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         <aside key={JSON.stringify(selection)}>
           <button className="action" onClick={() => setSelection(undefined)}>Back to run</button>
           {diff && <Diff diff={diff} findings={findings} />}
-          {graph && selection.type !== "file" && (
-            <Details selection={selection} graph={graph} code={{ type: "run", files: files ?? [], findings }} onSelect={setSelection} />
+          {whole && selection.type !== "file" && (
+            <Details selection={selection} graph={whole} code={{ type: "run", files: files ?? [], findings }} onSelect={setSelection} />
           )}
         </aside>
       )}

@@ -27,12 +27,17 @@ const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w
 function fit(file: string, kind: string, label: string): number {
   const stem = (file.split("/").pop() ?? "").split(".")[0] ?? "";
   if (kind === "component") return stem.toLowerCase().replaceAll(/[-_]/g, "") === label.toLowerCase() ? 1 : 0;
+  const folders = file.split("/").slice(0, -1).join("/");
   const isServer = /\.(py|rs)$/.test(file);
   if (kind === "page" && !/\.(tsx|jsx)$/.test(file)) return 0;
   if (kind === "endpoint" && !isServer && stem !== "route") return 0;
   if (kind === "table" && !isServer && !/\.(sql|prisma|ts)$/.test(file)) return 0;
-  const inFile = new Set(words(kind === "endpoint" || kind === "table" ? file.replace(/\.\w+$/, "") : stem));
-  return words(label).filter((word) => inFile.has(word)).length;
+  // Frameworks name the file of every page the same, so then the folder says which one it is.
+  const own = /^(page|index|route|\+page)$/.test(stem) ? folders : stem;
+  const inFile = new Set(words(kind === "page" ? own : `${folders}/${stem}`));
+  // The method of an endpoint is an ordinary word, as in `get_price.py`.
+  const path = kind === "endpoint" ? label.slice(label.indexOf(" ") + 1) : label;
+  return words(path.replaceAll(/[{:[][^/]*/g, "")).filter((word) => inFile.has(word)).length;
 }
 
 /** Which agent is at which block, from everything the agents did so far. */
@@ -50,7 +55,7 @@ export function presence(items: Activity[], graph: ShownGraph, workspace: string
     return found;
   };
   const root = `${workspace.replace(/\/$/, "")}/`;
-  const result = new Map<string, Presence>();
+  const visits = new Map<string, { edits: number; verbs: Map<string, Presence["verb"]> }>();
   const finished = new Set<string>();
   const tasks = new Map<string, string>();
   const latest = new Map<string, string[]>();
@@ -64,16 +69,16 @@ export function presence(items: Activity[], graph: ShownGraph, workspace: string
     const blocks = find(item.target.slice(root.length));
     latest.set(agent, blocks);
     for (const id of blocks) {
-      const edits = (result.get(id)?.edits ?? 0) + (isEdit ? 1 : 0);
-      result.set(id, { agent, verb: isEdit ? "editing" : "reading", isNow: false, edits });
+      const visit = visits.get(id) ?? { edits: 0, verbs: new Map() };
+      visits.set(id, visit);
+      visit.verbs.set(agent, isEdit ? "editing" : "reading");
+      if (isEdit) visit.edits += 1;
     }
   }
-  for (const [agent, blocks] of latest) {
-    if (finished.has(agent)) continue;
-    for (const id of blocks) {
-      const present = result.get(id);
-      if (present?.agent === agent) result.set(id, { ...present, isNow: true });
-    }
-  }
-  return result;
+  return new Map([...visits].map(([id, { edits, verbs }]) => {
+    const here = [...verbs].filter(([agent]) => !finished.has(agent) && latest.get(agent)?.includes(id));
+    // Several agents can be at one block. The one that changes it matters most.
+    const [agent, verb] = here.find(([, verb]) => verb === "editing") ?? here[0] ?? [...verbs][0] ?? ["agent", "reading"];
+    return [id, { agent, verb, isNow: here.length > 0, edits }];
+  }));
 }

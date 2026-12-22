@@ -121,6 +121,8 @@ export function fromDesign(design: Design, graph: Graph, old: Draft): Draft {
     const id = `${block.kind}:${block.label}`;
     const isNew = !existing.has(id);
     const before = places.get(id);
+    // Two blocks with the same name are two blocks.
+    places.delete(id);
     const key = isNew ? before?.key ?? `new-${crypto.randomUUID()}` : id;
     keys.set(id, key);
     return {
@@ -131,6 +133,47 @@ export function fromDesign(design: Design, graph: Graph, old: Draft): Draft {
   });
   const links = design.links.map(({ from, to, kind }) => ({ from: keys.get(from) ?? from, to: keys.get(to) ?? to, kind }));
   return { title: design.title, goal: design.goal, blocks, links };
+}
+
+/** The part of a draft that can be described to somebody else. */
+export function named(draft: Draft): Draft {
+  const blocks = draft.blocks.filter((block) => !block.isNew || block.label.trim());
+  const left = new Set(draft.blocks.filter((block) => !blocks.includes(block)).map((block) => block.key));
+  return { ...draft, blocks, links: draft.links.filter(({ from, to }) => !left.has(from) && !left.has(to)) };
+}
+
+const contents = ({ x: _x, y: _y, needsPlace: _needsPlace, ...block }: DraftBlock) => JSON.stringify(block);
+
+/** Puts `answer`, which was made from `sent`, into the draft as it is `now`. What the user did in the meantime wins. */
+export function merge(answer: Draft, sent: Draft, now: Draft): Draft {
+  const before = new Map(sent.blocks.map((block) => [block.key, block]));
+  const current = new Map(now.blocks.map((block) => [block.key, block]));
+  const isEdited = (block: DraftBlock) => {
+    const old = before.get(block.key);
+    return !old || contents(old) !== contents(block);
+  };
+  const answered = new Set(answer.blocks.map((block) => block.key));
+  const blocks = [
+    ...answer.blocks.filter(({ key }) => current.has(key) || !before.has(key)).map((block) => {
+      const mine = current.get(block.key);
+      return !mine ? block : isEdited(mine) ? mine : { ...block, x: mine.x, y: mine.y };
+    }),
+    ...now.blocks.filter((block) => !answered.has(block.key) && isEdited(block)),
+  ];
+  const has = (links: DraftLink[], link: DraftLink) => links.some((other) => sameLink(other, link));
+  const kept = new Set(blocks.map((block) => block.key));
+  // Only the key of a block that is gone leads nowhere. Other ends are blocks in the code.
+  const isGone = (id: string) => (before.has(id) || current.has(id)) && !kept.has(id) && id.startsWith("new-");
+  const links = [
+    ...answer.links.filter((link) => !has(sent.links, link) || has(now.links, link)),
+    ...now.links.filter((link) => !has(sent.links, link) && !has(answer.links, link)),
+  ].filter(({ from, to }) => !isGone(from) && !isGone(to));
+  return {
+    title: now.title === sent.title ? answer.title : now.title,
+    goal: now.goal === sent.goal ? answer.goal : now.goal,
+    blocks,
+    links,
+  };
 }
 
 /** Puts blocks that have no place yet above the graph, each in the column of its kind. */
