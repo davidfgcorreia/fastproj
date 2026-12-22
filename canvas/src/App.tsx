@@ -15,7 +15,7 @@ export function App() {
   const [analysis, setAnalysis] = useState<Analysis>();
   const [error, setError] = useState<string>();
   const route = useRoute();
-  const { runs, error: runsError, replace } = useRuns();
+  const { runs, error: runsError, replace, remove } = useRuns();
 
   useEffect(() => {
     fetchAnalysis().then(setAnalysis, (reason: Error) => setError(reason.message));
@@ -52,7 +52,7 @@ export function App() {
       )}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}
       {route.type === "setup" && <Setup />}
-      {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} />}
+      {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} onDeleted={(id) => { remove(id); go({ type: "repo", view: "architecture" }); }} />}
       {route.type === "run" && !run && (
         <main className="message"><p>{runs ? "There is no run at this address." : "Reading the runs…"}</p></main>
       )}

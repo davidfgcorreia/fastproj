@@ -5,6 +5,7 @@ import { Diff } from "./Diff";
 import { FocusBar, Start, useFocus } from "./Focus";
 import { GraphCanvas, type ShownGraph } from "./GraphCanvas";
 import { useLivePages } from "./live";
+import { plan, presence } from "./presence";
 import { RunPanel } from "./RunPanel";
 import { isInProgress, useActivity, useResults, useReview } from "./runs";
 import type { Selection } from "./selection";
@@ -16,7 +17,12 @@ const touched = ({ nodes, links }: ShownGraph) => [
   ...new Set([...nodes.filter(hasChanged).map((node) => node.id), ...links.filter(hasChanged).flatMap((link) => [link.from, link.to])]),
 ];
 
-export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Graph; onChange: (run: Run) => void }) {
+export function RunView({ run, repoGraph, onChange, onDeleted }: {
+  run: Run;
+  repoGraph: Graph;
+  onChange: (run: Run) => void;
+  onDeleted: (id: string) => void;
+}) {
   const [selection, setSelection] = useState<Selection>();
   const load = useReview(run);
   const activity = useActivity(run);
@@ -24,7 +30,9 @@ export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Gra
   const [results, setResults] = useResults(run);
   const findings = useMemo(() => results?.findings?.items.filter(({ status }) => status === "open") ?? [], [results]);
   const review = load.status === "loaded" ? load.review : undefined;
-  const whole: ShownGraph | undefined = load.status === "unfinished" ? repoGraph : review;
+  const planned = useMemo(() => plan(repoGraph, run.design), [repoGraph, run.design]);
+  const present = useMemo(() => presence(activity.items, planned, run.workspace), [activity.items, planned, run.workspace]);
+  const whole: ShownGraph | undefined = load.status === "unfinished" ? planned : review;
   const graph = useMemo(() => whole && withoutShared(without(whole, visualOnly(whole))), [whole]);
   const view = useFocus(graph ?? NOTHING, useMemo(() => (graph ? touched(graph) : []), [graph]));
   const files = review?.files;
@@ -42,14 +50,14 @@ export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Gra
         {graph && view.shown.nodes.length > 0 && (
           <GraphCanvas
             key={review ? "review" : "repo"} graph={view.shown} showKinds selection={selection}
-            onSelect={setSelection} live={review && live} findings={findings}
+            onSelect={setSelection} live={review && live} findings={findings} presence={review ? undefined : present}
           />
         )}
       </section>
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}
       <aside hidden={selection !== undefined}>
         <RunPanel
-          run={run} files={files} activity={activity} results={results} onResults={setResults} onChange={onChange}
+          run={run} files={files} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
           onOpenFile={(file) => setSelection({ type: "file", file })}
         />
       </aside>

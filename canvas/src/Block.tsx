@@ -3,16 +3,21 @@ import type { Change, GraphNode } from "./api";
 import { CHANGE_WORDS } from "./change";
 import { LivePage } from "./LivePage";
 import type { LiveControls } from "./live";
+import type { Presence } from "./presence";
 
-export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number }, "block">;
+export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; presence?: Presence }, "block">;
 
-export function Block({ data: { block, change, controls, isDrawing, remarks = 0 } }: NodeProps<BlockNode>) {
+const describe = ({ agent, verb, isNow, edits }: Presence) => (
+  isNow ? `${agent} ${agent === "agent" ? `is ${verb}` : verb}` : `${edits} ${edits === 1 ? "edit" : "edits"}`
+);
+
+export function Block({ data: { block, change, controls, isDrawing, remarks = 0, presence } }: NodeProps<BlockNode>) {
   return (
-    <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing}>
+    <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing} data-present={presence?.isNow ? "now" : undefined}>
       <Handle type="target" position={Position.Left} />
       <div className="title">
         <small>{block.kind}{block.language !== "new" && ` · ${block.language}`}</small>
-        {remarks > 0 ? <b className="remarks">{remarks} {remarks === 1 ? "finding" : "findings"}</b>
+        {presence && (presence.isNow || presence.edits > 0) ? <b>{describe(presence)}</b> : remarks > 0 ? <b className="remarks">{remarks} {remarks === 1 ? "finding" : "findings"}</b>
           : change && change !== "same" && <b>{CHANGE_WORDS[change]}</b>}
         <strong title={block.label}>{block.label}</strong>
       </div>

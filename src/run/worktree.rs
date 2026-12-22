@@ -14,6 +14,7 @@ use crate::{
     checks::{detect, is_check_setting, is_test, manifest_settings, package_settings, set_up},
     demo,
     git::{git, refuse_nested_repositories, worktree_of},
+    local::RUN_BRANCHES,
 };
 
 pub struct Worktree {
@@ -28,6 +29,20 @@ pub fn create(repo: &Path, target: &Path, branch: &str, commit: &str) -> Result<
     let path = target.to_str().context("the data folder path is not valid text")?;
     git(repo, &["worktree", "add", "--quiet", "-b", branch, path, &base])?;
     Ok(Worktree { workspace: target.join(subfolder), base })
+}
+
+/// Removes what `create` made.
+pub fn remove(repo: &Path, target: &Path, branch: &str) -> Result<()> {
+    ensure!(branch.starts_with(RUN_BRANCHES), "{branch} is not the branch of a run");
+    if target.exists() {
+        let path = target.to_str().context("the data folder path is not valid text")?;
+        // Twice, because the worktree can be locked.
+        git(repo, &["worktree", "remove", "--force", "--force", path])?;
+    }
+    if git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok() {
+        git(repo, &["branch", "--quiet", "-D", branch])?;
+    }
+    Ok(())
 }
 
 /// The user's own list of files that git leaves out in every repo.

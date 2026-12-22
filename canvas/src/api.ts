@@ -8,7 +8,8 @@ export type Graph = { nodes: GraphNode[]; links: GraphLink[]; unresolved: (Locat
 export type Analysis = { repo: string; architecture: Graph; modules: Graph };
 export type Excerpt = { start: number; lines: string[] };
 
-export type Change = "added" | "changed" | "removed" | "same";
+/** `to-add` and `to-change` are what a design wants while agents still work on it. */
+export type Change = "added" | "changed" | "removed" | "same" | "to-add" | "to-change";
 export type FileDiff = { file: string; patch: string };
 export type Review = {
   nodes: (GraphNode & { change: Change })[];
@@ -159,6 +160,7 @@ export const takeIn = (number: number) => post<Run>(`/api/pull-requests/${number
 export type Work = { uncommitted: number; branches: { name: string; commits: number; subject: string }[] };
 export const fetchWork = () => request<Work>("/api/work");
 export const takeInWork = (branch: string | null) => post<Run>("/api/work", { branch });
+export const deleteRun = (id: string) => post<null>(`/api/runs/${id}/delete`);
 export const commentOnSource = (id: string) => post<null>(`/api/runs/${id}/comment`);
 export const fixFindings = (id: string, findings: number[], note: string) => post<Run>(`/api/runs/${id}/fix`, { findings, note });
 export const markFinding = (id: string, index: number, status: Finding["status"]) =>

@@ -5,6 +5,7 @@ import { Block, type BlockNode } from "./Block";
 import { CHANGE_WORDS } from "./change";
 import { type Box, layout, NODE } from "./layout";
 import { liveSize, type useLivePages } from "./live";
+import type { Presence } from "./presence";
 import { linkId, type Selection } from "./selection";
 
 export type ShownGraph = {
@@ -15,7 +16,7 @@ export type ShownGraph = {
 const nodeTypes = { block: Block };
 /** The search box floats over the top of the canvas. */
 const ROOM = { top: "110px", right: "30px", bottom: "30px", left: "60px" } as const;
-const MARKS: Partial<Record<Change, string>> = { added: "var(--added)", removed: "var(--removed)" };
+const MARKS: Partial<Record<Change, string>> = { added: "var(--added)", "to-add": "var(--added)", removed: "var(--removed)" };
 
 /** Brings a block that has just grown fully into view. */
 function Reveal({ id, box }: { id: string; box: Box }) {
@@ -27,13 +28,14 @@ function Reveal({ id, box }: { id: string; box: Box }) {
   return null;
 }
 
-export function GraphCanvas({ graph, showKinds, selection, onSelect, live, findings = [] }: {
+export function GraphCanvas({ graph, showKinds, selection, onSelect, live, findings = [], presence }: {
   graph: ShownGraph;
   showKinds: boolean;
   selection: Selection | undefined;
   onSelect: (selection: Selection | undefined) => void;
   live?: ReturnType<typeof useLivePages>;
   findings?: Finding[];
+  presence?: Map<string, Presence>;
 }) {
   const [placed, setPlaced] = useState<{ graph: ShownGraph; boxes: Map<string, Box> }>();
   const [error, setError] = useState<string>();
@@ -62,7 +64,7 @@ export function GraphCanvas({ graph, showKinds, selection, onSelect, live, findi
     const isLivePage = block.kind === "page" && block.change !== "removed";
     return {
       id: block.id, type: "block", position: { x: box.x, y: box.y }, width: box.width, height: box.height,
-      data: { block, change: block.change, remarks: remarksOn(block), controls: isLivePage ? live?.controls(block) : undefined },
+      data: { block, change: block.change, remarks: remarksOn(block), presence: presence?.get(block.id), controls: isLivePage ? live?.controls(block) : undefined },
       selected: selection?.type === "node" && selection.id === block.id,
     };
   }) : [];

@@ -121,6 +121,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/pull-requests", get(pull_requests))
         .route("/api/pull-requests/{number}", post(take_in))
         .route("/api/runs/{id}/comment", post(comment))
+        .route("/api/runs/{id}/delete", post(delete_run))
         .route("/api/runs/{id}/fix", post(fix_findings))
         .route("/api/runs/{id}/findings/{index}", post(mark_finding))
         .route("/api/runs/{id}/check", post(check_run))
@@ -287,6 +288,15 @@ async fn preview(
     })
     .await??;
     Ok(Json(reply))
+}
+
+async fn delete_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<()>, Failure> {
+    let delete = move || {
+        // The app of the run has to stop before its files go.
+        drop(project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(&id));
+        project.runs.delete(&id)
+    };
+    Ok(Json(tokio::task::spawn_blocking(delete).await??))
 }
 
 async fn cancel_run(

@@ -669,3 +669,20 @@ async fn own_work_is_reviewed_without_touching_the_folder() {
     let after = sh(&lab.repo, "git status --porcelain; git branch | grep -v fastproj/; git stash list");
     assert_eq!(before, after);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_run_leaves_nothing_behind() {
+    let lab = lab("finish");
+    let (_, state) = ended(&lab).await;
+    // What the kernel leaves behind after an install.
+    let locked = state.workspace.parent().unwrap().join("cargo/1/scratch/work");
+    fs::create_dir_all(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(sh(&lab.repo, "git branch").contains(&state.branch));
+    sh(&lab.repo, "git branch keep");
+    lab.runs.delete(&state.id).unwrap();
+    assert!(!state.workspace.exists() && lab.runs.list().unwrap().is_empty());
+    assert_eq!(sh(&lab.repo, "git worktree list | wc -l").trim(), "1");
+    assert!(!sh(&lab.repo, "git branch").contains("fastproj/") && sh(&lab.repo, "git branch").contains("keep"));
+    assert!(lab.runs.delete(&state.id).is_err());
+}

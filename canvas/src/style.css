@@ -48,6 +48,10 @@ section { min-width: 0; position: relative; }
 .block .title { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
 .block strong { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .block b { font-size: 12px; color: var(--mark); }
+[data-change="to-add"] { --mark: var(--added); }
+[data-change="to-change"] { --mark: var(--changed); }
+.block:is([data-change="to-add"], [data-change="to-change"]) { border: 2px dashed var(--mark); }
+.block[data-present="now"] { border-style: solid; box-shadow: 0 0 0 4px color-mix(in srgb, var(--mark) 25%, transparent); }
 [data-change="added"] { --mark: var(--added); }
 [data-change="changed"] { --mark: var(--changed); }
 [data-change="removed"] { --mark: var(--removed); }
@@ -78,6 +82,7 @@ section { min-width: 0; position: relative; }
 [data-kind="table"] { --accent: var(--table); }
 .react-flow__edge { --xy-edge-stroke: var(--muted); cursor: pointer; }
 .react-flow__edge.guessed path.react-flow__edge-path { stroke-dasharray: 6 5; }
+.react-flow__edge.to-add { --xy-edge-stroke: var(--added); --xy-edge-label-color: var(--added); stroke-dasharray: 6 4; }
 .react-flow__edge.added { --xy-edge-stroke: var(--added); --xy-edge-label-color: var(--added); }
 .react-flow__edge.removed { --xy-edge-stroke: var(--removed); --xy-edge-label-color: var(--removed); }
 .react-flow__edge.removed path.react-flow__edge-path { stroke-dasharray: 1 5; stroke-linecap: round; stroke-width: 2.5; }
@@ -197,3 +202,5 @@ code.name { font-size: 0.92em; background: var(--ground); padding: 1px 4px; bord
 .log { max-height: 340px; overflow: auto; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .config textarea { width: 100%; font: 13px/1.5 ui-monospace, monospace; background: var(--surface); }
 .page p.row { justify-content: start; }
+.danger { color: var(--removed); }
+.block small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

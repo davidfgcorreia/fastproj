@@ -1,5 +1,6 @@
 import { ActivityFeed } from "./ActivityFeed";
-import type { Activity, CheckResult, FileDiff, Results, Run } from "./api";
+import { useState } from "react";
+import { type Activity, type CheckResult, deleteRun, type FileDiff, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { Numbers } from "./Numbers";
@@ -25,13 +26,31 @@ function Check({ check, workspace }: { check: CheckResult; workspace: string }) 
   );
 }
 
-export function RunPanel({ run, files, activity, results, onResults, onChange, onOpenFile }: {
+function DeleteRun({ run, onDeleted }: { run: Run; onDeleted: (id: string) => void }) {
+  const [error, setError] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  function remove() {
+    if (!window.confirm(`Delete “${run.design.title}” and its branch ${run.branch}? What was built there is lost, unless you merged or published it.`)) return;
+    setIsBusy(true);
+    deleteRun(run.id).then(() => onDeleted(run.id), (reason: Error) => { setError(reason.message); setIsBusy(false); });
+  }
+  return (
+    <>
+      <h3>Remove</h3>
+      <button className="action danger" disabled={isBusy} onClick={remove}>{isBusy ? "Deleting…" : "Delete this run"}</button>
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+export function RunPanel({ run, files, activity, results, onResults, onChange, onDeleted, onOpenFile }: {
   run: Run;
   files: FileDiff[] | undefined;
   activity: { items: Activity[]; error: string | undefined };
   results: Results | undefined;
   onResults: (results: Results) => void;
   onChange: (run: Run) => void;
+  onDeleted: (id: string) => void;
   onOpenFile: (file: string) => void;
 }) {
   const { state, workspace } = run;
@@ -66,6 +85,7 @@ export function RunPanel({ run, files, activity, results, onResults, onChange, o
       <h3>Activity, newest first</h3>
       {activity.error && <p role="alert">{activity.error}</p>}
       <ActivityFeed items={activity.items} workspace={workspace} />
+      {!isInProgress(run) && <DeleteRun run={run} onDeleted={onDeleted} />}
     </>
   );
 }

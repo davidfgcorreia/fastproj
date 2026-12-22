@@ -32,7 +32,8 @@ export function useRuns() {
   const replace = (run: Run) => setRuns((all) => (
     all?.some((old) => old.id === run.id) ? all.map((old) => (old.id === run.id ? run : old)) : [run, ...(all ?? [])]
   ));
-  return { runs, error, replace };
+  const remove = (id: string) => setRuns((all) => all?.filter((run) => run.id !== id));
+  return { runs, error, replace, remove };
 }
 
 export type ReviewLoad =

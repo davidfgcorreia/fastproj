@@ -5,4 +5,6 @@ export const CHANGE_WORDS: Record<Change, string> = {
   changed: "Changed",
   removed: "Removed",
   same: "Unchanged",
+  "to-add": "Planned",
+  "to-change": "To change",
 };

@@ -10,9 +10,10 @@ pub mod worktree;
 
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
+    fs::{self, File, Permissions},
     hash::{DefaultHasher, Hash, Hasher},
     io::ErrorKind,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     thread,
@@ -270,6 +271,21 @@ impl Runs {
         Ok(run)
     }
 
+    /// Removes a run, its worktree and its branch. What the agent built is gone unless it was merged or published.
+    pub fn delete(&self, id: &str) -> Result<()> {
+        let dir = self.get(id)?;
+        let driver = Driver::take(&dir.0);
+        let run = dir.run()?;
+        ensure!(driver.is_some() && is_waiting(&run.state), "stop the run before you delete it");
+        worktree::remove(&self.repo, &dir.file("worktree"), &run.branch)?;
+        // The kernel makes folders in here that nobody may read.
+        let layers = fs::read_dir(dir.file("cargo")).into_iter().flatten().flatten();
+        for locked in layers.map(|layer| layer.path().join("scratch/work")).filter(|folder| folder.exists()) {
+            fs::set_permissions(locked, Permissions::from_mode(0o700))?;
+        }
+        fs::remove_dir_all(&dir.0).with_context(|| format!("remove {}", dir.0.display()))
+    }
+
     pub fn create(&self, design: Design, options: Options) -> Result<RunDir> {
         self.add(design, options, None)
     }
@@ -409,7 +425,9 @@ impl RunDir {
                         let report =
                             Progress::new(dir.file(PROGRESS)).follow("measure the app", measure, Result::is_ok)?;
                         dir.write(REPORT, &report)?;
-                        if run.options.review && !checks.iter().any(CheckResult::is_blocking) {
+                        // An agent is sent back when a check fails, but a person wants to hear everything at once.
+                        let is_worth_reading = run.source.is_some() || !checks.iter().any(CheckResult::is_blocking);
+                        if run.options.review && is_worth_reading {
                             dir.write(FINDINGS, &dir.look_for_findings(&run, &checks))?;
                         }
                         anyhow::Ok(checks)
