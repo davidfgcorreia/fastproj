@@ -1,6 +1,6 @@
 //! What source files say about tables, routes, pages and outgoing requests, before symbols are resolved.
 
-use std::{path::Path, sync::LazyLock};
+use std::{collections::HashMap, path::Path, sync::LazyLock};
 
 use anyhow::{Context, Result};
 use regex::Regex;
@@ -22,10 +22,23 @@ pub struct Facts {
     pub python: Python,
     pub orm: Orm,
     pub bundles: Bundles,
+    /// Functions around `fetch`, by name. `None` when functions with the same name differ.
+    pub helpers: HashMap<String, Option<Helper>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Definition {
+    /// Code or a schema file that says what the table looks like now.
+    Model,
+    /// `CREATE TABLE`, often in a migration that is never edited again.
+    Created,
+    /// `ALTER TABLE`. Says nothing about where the table comes from.
+    Altered,
 }
 
 pub struct Table {
     pub name: String,
+    pub definition: Definition,
     pub location: Location,
     /// The last line of the definition.
     pub end: u32,
@@ -52,7 +65,17 @@ pub struct Request {
     pub url: Url,
     /// The request goes through a client that can put a base path in front of the path.
     pub has_base: bool,
+    /// The function that is told the path and the method, when it is not a known one.
+    pub helper: Option<String>,
     pub location: Location,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Helper {
+    /// Requests exactly the path it is given.
+    ThisApp,
+    /// Puts the address of another service in front.
+    Elsewhere,
 }
 
 pub struct Url {
@@ -133,6 +156,7 @@ impl Facts {
                     Language::TypeScript | Language::Tsx => {
                         self.read_fetch(&code, node);
                         self.read_client_request(&code, node);
+                        self.read_helper(&code, node);
                         self.read_page(&code, node);
                         self.orm.read(&code, node, &mut self.tables);
                         self.bundles.read(&code, node);
@@ -147,7 +171,7 @@ impl Facts {
 
     fn read_query(&mut self, code: &Code, node: Node) {
         static SQL_START: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)^(?:\s|--[^\n]*\n)*(select|insert|update|delete|with|create\s+table)\s")
+            Regex::new(r"(?i)^(?:\s|--[^\n]*\n)*(select|insert|update|delete|with|create\s+table|alter\s+table)\s")
                 .expect("valid pattern")
         });
         // A string that stands alone is a Python docstring.
@@ -169,7 +193,7 @@ impl Facts {
         // `for update` and `do update` are listed so that they are not read as an UPDATE statement.
         static CLAUSE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-                r#"(?ix)\b(create\s+table(?:\s+if\s+not\s+exists)?|insert\s+(?:or\s+\w+\s+)?into|delete\s+from
+                r#"(?ix)\b(create\s+table(?:\s+if\s+not\s+exists)?|alter\s+table(?:\s+if\s+exists)?(?:\s+only)?|insert\s+(?:or\s+\w+\s+)?into|delete\s+from
                    |for\s+update|do\s+update|update|from|join)
                    \s+["`\[]?(?:\w+["`\]]?\.["`\[]?)?(\w+)["`\]]?(\s+(?:(?:as\s+)?\w+\s+)?set\b)?"#,
             )
@@ -184,11 +208,12 @@ impl Facts {
             let name = clause[2].to_owned();
             let verb = clause[1].split_whitespace().next().unwrap_or_default().to_lowercase();
             match verb.as_str() {
-                "create" => {
+                "create" | "alter" => {
                     let start = clause.get(0).expect("group 0 always matches").start();
                     let length = code[start..].find(';').unwrap_or(code.len() - start);
                     let end = location.line + code[start..start + length].trim_end().matches('\n').count() as u32;
-                    self.tables.push(Table { name, location, end });
+                    let definition = if verb == "create" { Definition::Created } else { Definition::Altered };
+                    self.tables.push(Table { name, definition, location, end });
                 }
                 "update" if clause.get(3).is_none() => {}
                 "insert" | "delete" | "update" => {
@@ -254,6 +279,7 @@ impl Facts {
                 method: Some(method),
                 url: code.url(*url),
                 has_base: false,
+                helper: None,
                 location: code.at(call),
             });
         }
@@ -268,6 +294,7 @@ impl Facts {
         let Some(url) = arguments.first() else { return };
         let options = arguments.get(1).filter(|options| options.kind() == "object");
         let function = code.field(node, "function");
+        let mut helper = None;
         let method = match function {
             "fetch" => match arguments.get(1) {
                 None => Some("GET".to_owned()),
@@ -280,16 +307,61 @@ impl Facts {
                 let Some(method) = method.filter(|method| http_method(&method.to_lowercase()).is_some()) else {
                     return;
                 };
+                static LOG: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r"(?i)(^|\.)(console|log|logger)\.\w+$").expect("valid pattern"));
+                if LOG.is_match(function) {
+                    return;
+                }
+                helper = function.rsplit('.').next().map(str::to_owned);
                 Some(method.to_uppercase())
             }
         };
         for url in possible_strings(*url) {
             // The key of a cache and the first argument of a helper can be any text.
             if function == "fetch" || code.literal(url).starts_with('/') {
-                let request =
-                    Request { method: method.clone(), url: code.url(url), has_base: false, location: code.at(node) };
-                self.requests.push(request);
+                self.requests.push(Request {
+                    method: method.clone(),
+                    url: code.url(url),
+                    has_base: false,
+                    helper: helper.clone(),
+                    location: code.at(node),
+                });
             }
+        }
+    }
+
+    /// Reads `function send(path, options) { return fetch(path, options) }`.
+    fn read_helper(&mut self, code: &Code, node: Node) {
+        let function = match node.kind() {
+            "function_declaration" => node,
+            "variable_declarator" => match node.child_by_field_name("value") {
+                Some(value) if matches!(value.kind(), "arrow_function" | "function_expression") => value,
+                _ => return,
+            },
+            _ => return,
+        };
+        let first = function.child_by_field_name("parameters").and_then(|parameters| parameters.named_child(0));
+        let Some(first) = first.and_then(|first| first.child_by_field_name("pattern")) else { return };
+        let mut pending: Vec<_> = function.child_by_field_name("body").into_iter().collect();
+        while let Some(part) = pending.pop() {
+            if part.kind() == "call_expression"
+                && code.field(part, "function") == "fetch"
+                && let Some(url) = arguments(part).first()
+            {
+                let text = code.text(*url);
+                let kind = if text == code.text(first) {
+                    Helper::ThisApp
+                } else if text.contains("://") {
+                    Helper::Elsewhere
+                } else {
+                    continue;
+                };
+                let known = self.helpers.entry(code.field(node, "name").to_owned()).or_insert(Some(kind));
+                if *known != Some(kind) {
+                    *known = None;
+                }
+            }
+            pending.extend(children(part));
         }
     }
 
@@ -314,7 +386,13 @@ impl Facts {
         let url = entry("url").or(path.filter(|_| property.is_some() && !is_route));
         if let (Some(method), Some(url)) = (method, url) {
             let url = code.url(url);
-            self.requests.push(Request { method: Some(method), url, has_base: true, location: code.at(node) });
+            self.requests.push(Request {
+                method: Some(method),
+                url,
+                has_base: true,
+                helper: None,
+                location: code.at(node),
+            });
         }
     }
 

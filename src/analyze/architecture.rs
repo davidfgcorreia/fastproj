@@ -2,10 +2,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
     bundles::Bundles,
-    facts::{Facts, HOLE},
+    facts::{Definition, Facts, HOLE, Helper},
     symbols::{Edge, Symbol, SymbolGraph},
 };
-use crate::graph::{Certainty, Graph, Hop, Link, LinkKey, LinkKind, Location, Node, NodeId, NodeKind, UnresolvedCall};
+use crate::graph::{
+    Certainty, Graph, Hop, Link, LinkKey, LinkKind, Location, Node, NodeId, NodeKind, Part, UnresolvedCall,
+};
 
 /// Something a function does directly that links it to another block.
 struct Step {
@@ -155,12 +157,18 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
     }
 
     let mut blocks = Blocks::default();
-    for table in &facts.tables {
-        let id = blocks.add(NodeKind::Table, &table.name, "sql", table.location.clone(), None);
-        let node = blocks.nodes.get_mut(&id).filter(|node| node.location == table.location);
-        if let Some(node) = node {
-            node.end = table.end;
-            node.parts = facts.python.bases(&table.location);
+    // The first definition is where the block is, and the others are parts of it.
+    for definition in [Definition::Model, Definition::Created, Definition::Altered] {
+        for table in facts.tables.iter().filter(|table| table.definition == definition) {
+            let part = Part { location: table.location.clone(), end: table.end };
+            if let Some(node) = blocks.nodes.get_mut(&NodeId::new(NodeKind::Table, &table.name)) {
+                node.parts.push(part);
+            } else if definition != Definition::Altered {
+                let id = blocks.add(NodeKind::Table, &table.name, "sql", part.location, None);
+                let node = blocks.nodes.get_mut(&id).expect("the block was just added");
+                node.end = part.end;
+                node.parts = facts.python.bases(&table.location);
+            }
         }
     }
     let mut endpoint_of_route = HashMap::<&str, NodeId>::new();
@@ -233,15 +241,24 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         }
     }
     for request in &facts.requests {
+        let helper = request.helper.as_ref().map(|name| facts.helpers.get(name).copied().flatten());
+        if helper == Some(Some(Helper::Elsewhere)) {
+            continue;
+        }
+        let is_known = matches!(helper, None | Some(Some(Helper::ThisApp)));
         let exact = request.url.path.as_ref().and_then(|path| match &request.method {
             Some(method) => blocks.endpoint(method, path),
             None => blocks.only_endpoint(path),
         });
-        let is_certain = exact.is_some() && request.method.is_some() && !request.url.is_partial;
+        let is_certain = exact.is_some() && request.method.is_some() && !request.url.is_partial && is_known;
         let endpoint = exact.or_else(|| {
             let (method, path) = (request.method.as_ref()?, request.url.path.as_ref()?);
             blocks.endpoint_below_a_base(method, path).filter(|_| request.has_base)
         });
+        // A function that is not known can take any text that looks like a path.
+        if endpoint.is_none() && !is_known {
+            continue;
+        }
         match (endpoint, functions.enclosing(&request.location)) {
             (Some(to), Some(symbol)) => {
                 let certainty = if is_certain { Certainty::Proven } else { Certainty::Guessed };
@@ -258,48 +275,65 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
 
     let mut links = BTreeMap::new();
     for (id, entry) in &blocks.entries {
-        trace(id, entry, symbols, &facts.bundles, &outgoing, &steps, &mut links);
+        links.extend(trace(id, entry, symbols, &facts.bundles, &outgoing, &steps, &HashSet::new()));
     }
-    mark_shared(&mut links);
+    let shared = shared_functions(&links);
+    let blocks_through: BTreeSet<_> =
+        links.values().filter(|link| through(link, &shared).is_some()).map(|link| link.key.from.clone()).collect();
+    // What a block does by itself as well is its own.
+    for from in blocks_through {
+        let entry = blocks.entries[&from];
+        let own = trace(&from, entry, symbols, &facts.bundles, &outgoing, &steps, &shared);
+        for link in links.values_mut().filter(|link| link.key.from == from) {
+            let Some(function) = through(link, &shared) else { continue };
+            match own.get(&link.key) {
+                Some(own) => *link = own.clone(),
+                None => link.shared = Some(function),
+            }
+        }
+    }
     Graph { nodes: blocks.nodes.into_values().collect(), links: links.into_values().collect(), unresolved }
 }
 
-/// Marks the links that come from a function which a large part of all endpoints, or of all components, go through.
-fn mark_shared(links: &mut BTreeMap<LinkKey, Link>) {
+/// The kind of a block, and the name and file of a function that many blocks of this kind go through.
+type Shared = HashSet<(String, String, String)>;
+
+/// The functions between a block and what it is linked to. A hop names the function it is in, so the first is the block.
+fn functions_of(link: &Link) -> impl Iterator<Item = (String, String, String)> {
+    let kind = link.key.from.kind();
+    link.evidence
+        .iter()
+        .skip(1)
+        .filter(|_| link.key.kind != LinkKind::Renders)
+        .map(|hop| (kind.to_owned(), hop.symbol.clone(), hop.location.file.clone()))
+}
+
+/// The first function of `shared` that a link goes through.
+fn through(link: &Link, shared: &Shared) -> Option<String> {
+    functions_of(link).find(|function| shared.contains(function)).map(|(_, name, _)| name)
+}
+
+/// Functions which a large part of all endpoints, or of all components, go through.
+fn shared_functions(links: &BTreeMap<LinkKey, Link>) -> Shared {
     const AT_LEAST: usize = 10;
     const ONE_IN: usize = 5;
-    // A hop names the function it is in, so the first one is the block itself.
-    fn functions(link: &Link) -> impl Iterator<Item = (&str, &str)> {
-        link.evidence.iter().skip(1).map(|hop| (hop.symbol.as_str(), hop.location.file.as_str()))
-    }
     let mut users = HashMap::<_, HashSet<&NodeId>>::new();
     let mut all = HashMap::<_, HashSet<&NodeId>>::new();
     for link in links.values().filter(|link| link.key.kind != LinkKind::Renders) {
-        let group = link.key.from.kind();
-        all.entry(group).or_default().insert(&link.key.from);
-        for function in functions(link) {
-            users.entry((group, function)).or_default().insert(&link.key.from);
+        all.entry(link.key.from.kind()).or_default().insert(&link.key.from);
+        for function in functions_of(link) {
+            users.entry(function).or_default().insert(&link.key.from);
         }
     }
-    let is_shared = |link: &Link, function| {
-        let group = link.key.from.kind();
-        let count = users.get(&(group, function)).map_or(0, HashSet::len);
-        count >= AT_LEAST && count * ONE_IN >= all[group].len()
+    let is_shared = |(kind, ..): &(String, String, String), users: &HashSet<&NodeId>| {
+        users.len() >= AT_LEAST && users.len() * ONE_IN >= all[kind.as_str()].len()
     };
-    let found: Vec<_> = links
-        .iter()
-        .filter(|(key, _)| key.kind != LinkKind::Renders)
-        .filter_map(|(key, link)| {
-            let (name, _) = functions(link).find(|function| is_shared(link, *function))?;
-            Some((key.clone(), name.to_owned()))
-        })
-        .collect();
-    for (key, function) in found {
-        links.get_mut(&key).expect("the key was just read").shared = Some(function);
-    }
+    users.into_iter().filter(|(function, users)| is_shared(function, users)).map(|(function, _)| function).collect()
 }
 
 /// Follows calls from the entry function of a block, and links the block to everything reached on the way.
+///
+/// Stays out of the functions in `avoided`.
 fn trace<'a>(
     from: &NodeId,
     entry: &'a Symbol,
@@ -307,8 +341,9 @@ fn trace<'a>(
     bundles: &Bundles,
     outgoing: &HashMap<&str, Vec<&'a Edge>>,
     steps: &HashMap<&str, Vec<Step>>,
-    links: &mut BTreeMap<LinkKey, Link>,
-) {
+    avoided: &Shared,
+) -> BTreeMap<LinkKey, Link> {
+    let mut links = BTreeMap::new();
     // A function counts again when another caller uses another part of it.
     let mut seen = HashSet::from([(entry.id.as_str(), BTreeSet::new())]);
     let mut queue = VecDeque::from([(entry, BTreeSet::new(), Vec::<Hop>::new())]);
@@ -337,6 +372,10 @@ fn trace<'a>(
             if !is_followed || !(is_passed_through || next.is_value()) {
                 continue;
             }
+            let is_avoided = || avoided.contains(&(from.kind().to_owned(), next.name.clone(), next.file.clone()));
+            if !avoided.is_empty() && is_avoided() {
+                continue;
+            }
             let call = Location { file: symbol.file.clone(), line: edge.line.unwrap_or(symbol.start) };
             let unused_there: BTreeSet<u32> = bundles.unused(next, &call).into_iter().collect();
             if !unused.contains(&call.line) && seen.insert((&next.id, unused_there.clone())) {
@@ -344,4 +383,5 @@ fn trace<'a>(
             }
         }
     }
+    links
 }

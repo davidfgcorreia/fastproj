@@ -2,7 +2,7 @@ use std::{fs, path::Path, process::Command};
 
 use fastproj::{
     analyze::{Analysis, analyze},
-    graph::{Certainty, LinkKey, LinkKind},
+    graph::{Certainty, Graph, LinkKey, LinkKind},
 };
 use serde::Deserialize;
 
@@ -210,4 +210,123 @@ export const routes = [
     assert_eq!(targets("/enter"), [me.clone(), login.clone()]);
     assert_eq!(targets("/exit"), [me.clone(), leave.clone()]);
     assert_eq!(targets("/all"), [me, leave, login]);
+}
+
+/// The graph of a Next.js app with these files.
+fn graph_of(files: &[(&str, &str)]) -> Graph {
+    let repo = tempfile::tempdir().unwrap();
+    let app = [("package.json", r#"{"dependencies":{"next":"15","react":"19"}}"#)];
+    for (file, text) in app.iter().chain(files) {
+        let path = repo.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(repo.path()).status().unwrap().success());
+    analyze(repo.path()).unwrap().architecture
+}
+
+/// `target certainty` for every link that starts at a block.
+fn targets(graph: &Graph, from: &str) -> Vec<String> {
+    let links = graph.links.iter().filter(|link| link.key.from.to_string() == from);
+    links.map(|link| format!("{} {:?}", link.key.to, link.certainty)).collect()
+}
+
+const PRISMA: (&str, &str) = ("prisma/schema.prisma", "model Note {\n  id Int @id\n}\n");
+
+#[test]
+fn only_a_database_makes_links_to_tables() {
+    let route = |body: &str| format!("export async function GET() {{\n  {body}\n  return Response.json({{}});\n}}\n");
+    let (bucket, sdk, tween, query) = (
+        route("await supabase.storage.from('Note').update('a.png', file);"),
+        route("await apiClient.note.create({ text: 'x' });"),
+        route("gsap.timeline().from(cards, { opacity: 0 });"),
+        route("await db.select().from(cards); await this.prisma.note.findMany();"),
+    );
+    let graph = graph_of(&[
+        PRISMA,
+        ("db/schema.ts", "export const cards = pgTable('cards', {});\n"),
+        ("app/api/bucket/route.ts", &bucket),
+        ("app/api/sdk/route.ts", &sdk),
+        ("app/api/tween/route.ts", &tween),
+        ("app/api/query/route.ts", &query),
+    ]);
+    assert!(targets(&graph, "endpoint:GET /api/bucket").is_empty());
+    assert_eq!(targets(&graph, "endpoint:GET /api/sdk"), ["table:Note Guessed"]);
+    assert!(targets(&graph, "endpoint:GET /api/tween").is_empty());
+    assert_eq!(targets(&graph, "endpoint:GET /api/query"), ["table:Note Proven", "table:cards Proven"]);
+}
+
+#[test]
+fn packages_can_use_one_name_for_different_tables() {
+    let route = "import { users } from '../../../db/schema';\nexport async function GET() {\n  return Response.json(await db.select().from(users));\n}\n";
+    let graph = graph_of(&[
+        ("apps/admin/package.json", r#"{"dependencies":{"next":"15"}}"#),
+        ("apps/shop/package.json", r#"{"dependencies":{"next":"15"}}"#),
+        ("apps/admin/db/schema.ts", "export const users = pgTable('admin_users', {});\n"),
+        ("apps/shop/db/schema.ts", "export const users = pgTable('customers', {});\n"),
+        ("apps/admin/app/api/admins/route.ts", route),
+        ("apps/shop/app/api/customers/route.ts", route),
+    ]);
+    assert_eq!(targets(&graph, "endpoint:GET /api/admins"), ["table:admin_users Guessed"]);
+    assert_eq!(targets(&graph, "endpoint:GET /api/customers"), ["table:customers Guessed"]);
+}
+
+#[test]
+fn a_helper_only_proves_a_link_when_it_requests_this_app() {
+    let page = |call: &str| format!("export default function Page() {{\n  {call};\n  return <p>x</p>;\n}}\n");
+    let graph = graph_of(&[
+        ("app/api/charges/route.ts", "export async function POST() { return Response.json({}); }\n"),
+        (
+            "lib/stripe.ts",
+            "export function stripe(path: string, init: RequestInit) { return fetch('https://api.stripe.com' + path, init); }\n",
+        ),
+        ("lib/send.ts", "export const send = async (path: string, init: RequestInit) => fetch(path, init);\n"),
+        ("app/pay/page.tsx", &page("stripe('/api/charges', { method: 'POST' })")),
+        ("app/log/page.tsx", &page("console.log('/api/charges', { method: 'POST' })")),
+        ("app/own/page.tsx", &page("send('/api/charges', { method: 'POST' })")),
+        ("app/other/page.tsx", &page("enqueue('/api/charges', { method: 'POST' })")),
+    ]);
+    assert!(targets(&graph, "page:/pay").is_empty() && targets(&graph, "page:/log").is_empty());
+    assert_eq!(targets(&graph, "page:/own"), ["endpoint:POST /api/charges Proven"]);
+    assert_eq!(targets(&graph, "page:/other"), ["endpoint:POST /api/charges Guessed"]);
+}
+
+#[test]
+fn a_table_is_where_its_model_is_and_includes_its_migrations() {
+    let graph = graph_of(&[
+        PRISMA,
+        ("prisma/migrations/1/migration.sql", "CREATE TABLE \"Note\" (\n  \"id\" INTEGER\n);\n"),
+        (
+            "prisma/migrations/2/migration.sql",
+            "ALTER TABLE \"Note\" ADD COLUMN \"text\" TEXT;\nALTER TABLE gone ADD x INT;\n",
+        ),
+    ]);
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.nodes[0].location.file, "prisma/schema.prisma");
+    let parts: Vec<_> = graph.nodes[0].parts.iter().map(|part| part.location.file.as_str()).collect();
+    assert_eq!(parts, ["prisma/migrations/1/migration.sql", "prisma/migrations/2/migration.sql"]);
+}
+
+#[test]
+fn what_a_block_does_itself_is_not_hidden_as_shared() {
+    let route = |body: &str| {
+        format!(
+            "import {{ requireUser }} from '../../../lib/auth';\nimport {{ listNotes }} from '../../../lib/notes';\nexport async function GET() {{\n  await requireUser();\n  {body}\n  return Response.json({{}});\n}}\n"
+        )
+    };
+    let (own, plain) = (route("await listNotes();"), route(""));
+    let names: Vec<_> = (0..10).map(|index| format!("app/api/t{index}/route.ts")).collect();
+    let mut files = vec![
+        PRISMA,
+        ("lib/auth.ts", "export async function requireUser() {\n  return prisma.note.findFirst();\n}\n"),
+        ("lib/notes.ts", "export async function listNotes() {\n  return prisma.note.findMany();\n}\n"),
+        ("app/api/notes/route.ts", own.as_str()),
+    ];
+    files.extend(names.iter().map(|name| (name.as_str(), plain.as_str())));
+    let graph = graph_of(&files);
+    let shared = |from: &str| {
+        graph.links.iter().find(|link| link.key.from.to_string() == from).and_then(|link| link.shared.as_deref())
+    };
+    assert_eq!(shared("endpoint:GET /api/t1"), Some("requireUser"));
+    assert_eq!(shared("endpoint:GET /api/notes"), None);
 }

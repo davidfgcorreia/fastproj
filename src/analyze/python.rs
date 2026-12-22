@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use tree_sitter::Node;
 
-use super::facts::{Code, Query, Table, arguments, children, is_string};
+use super::facts::{Code, Definition, Query, Table, arguments, children, is_string};
 use crate::graph::{Certainty, LinkKind, Location, Part};
 
 /// How far to follow a variable back to the model it holds.
@@ -133,7 +133,12 @@ impl Python {
             .or_else(|| is_django.then(|| format!("{}_{}", app(), class.to_lowercase())));
         if let Some(name) = table {
             self.models.insert(class.to_owned(), name.clone());
-            tables.push(Table { name, location: code.at(node), end: node.end_position().row as u32 + 1 });
+            tables.push(Table {
+                name,
+                definition: Definition::Model,
+                location: code.at(node),
+                end: node.end_position().row as u32 + 1,
+            });
         }
     }
 

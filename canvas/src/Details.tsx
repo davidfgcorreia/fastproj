@@ -24,6 +24,9 @@ function Diffs({ code, locations }: { code: Code; locations: Location[] }) {
 const VERB = { renders: "shows", http: "requests", reads: "reads from", writes: "writes to", imports: "uses" };
 const name = (id: string) => id.slice(id.indexOf(":") + 1);
 
+/** A table can have a long line of migrations. */
+const SHOWN_PARTS = 4;
+
 export function Details({ selection, graph, code, onSelect }: {
   selection: Extract<Selection, { type: "node" | "link" }>;
   graph: ShownGraph;
@@ -39,7 +42,8 @@ export function Details({ selection, graph, code, onSelect }: {
         <p className="kind" data-kind={node.kind}>{node.kind}{node.change && ` · ${CHANGE_WORDS[node.change]}`}</p>
         <h2>{node.label}</h2>
         <Proof code={code} title="Defined here" location={node.location} />
-        {node.parts?.map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} />)}
+        {node.parts?.slice(0, SHOWN_PARTS).map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} />)}
+        {node.parts && node.parts.length > SHOWN_PARTS && <p className="quiet">And {node.parts.length - SHOWN_PARTS} more places.</p>}
         <h3>{links.length === 0 ? "Nothing links to this block" : "Links"}</h3>
         <ul>{links.map((link) => (
           <li key={linkId(link)}>
