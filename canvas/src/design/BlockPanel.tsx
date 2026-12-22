@@ -9,7 +9,7 @@ import { connect, type DrawnKind, editBlock, idOf, linkKinds, NAMES, nameProblem
 const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
 /** A field that is saved when the user leaves it. */
-function Field({ label, hint, value, rows, isLocked, onSave, check }: {
+export function Field({ label, hint, value, rows, isLocked, onSave, check }: {
   label: string; hint?: string; value: string; rows?: number; isLocked: boolean; onSave: (value: string) => void; check?: (value: string) => string | undefined;
 }) {
   const [problem, setProblem] = useState<string>();

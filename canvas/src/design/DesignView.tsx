@@ -12,7 +12,7 @@ import { ModeSwitch } from "../ModeSwitch";
 import { go } from "../route";
 import type { Selection } from "../selection";
 import { useSimplified } from "../Simplified";
-import { BlockPanel, Links } from "./BlockPanel";
+import { BlockPanel, Field, Links } from "./BlockPanel";
 import { Composer, type Place, Transcript } from "./Chat";
 import { type FeatureStore, isDrawing, useSketches } from "./features";
 import { addBlock, changeBlock, connect, type DrawnKind, idOf, KINDS, planned } from "./model";
@@ -21,8 +21,8 @@ import { Board, NEW_TICKET, TicketPanel } from "./Tickets";
 const NO_DESIGN: Design = { title: "", goal: "", blocks: [], links: [] };
 const titleOf = (feature: Feature) => feature.design.title || feature.chat[0]?.text.slice(0, 40) || "New feature";
 
-function Head({ feature, onChange, onDeleted, onAddTicket, isBoard, onBoard }: {
-  feature: Feature; onChange: (feature: Feature) => void; onDeleted: () => void; onAddTicket: () => void; isBoard: boolean; onBoard: (isBoard: boolean) => void;
+function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, isBoard, onBoard }: {
+  feature: Feature; onDesign: (design: Design) => void; isLocked: boolean; onChange: (feature: Feature) => void; onDeleted: () => void; onAddTicket: () => void; isBoard: boolean; onBoard: (isBoard: boolean) => void;
 }) {
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
@@ -78,6 +78,12 @@ function Head({ feature, onChange, onDeleted, onAddTicket, isBoard, onBoard }: {
       )}
       {stage.name === "building" && feature.problem && <p role="alert">{feature.problem}</p>}
       {error && <p role="alert">{error}</p>}
+      {stage.name === "designing" && design.blocks.length > 0 && (
+        <details open={!design.title}><summary>Name and goal</summary>
+          <Field key={`name ${design.title}`} label="Name" value={design.title} isLocked={isLocked} onSave={(title) => onDesign({ ...design, title })} />
+          <Field key={`goal ${design.goal}`} label="Goal" hint="Who needs it, and what they can do with it" rows={3} value={design.goal} isLocked={isLocked} onSave={(goal) => onDesign({ ...design, goal })} />
+        </details>
+      )}
       <details><summary>More</summary><p>{feature.cost_usd > 0 && <>Designing cost ${feature.cost_usd.toFixed(2)}. </>}<button className="action" onClick={remove}>Delete this feature</button></p></details>
     </div>
   );
@@ -105,7 +111,13 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
   const graph = useMemo(() => planned(useful, design), [useful, key]);
   const goTo = (ids: string[]) => setTarget((old) => ({ ids, count: (old?.count ?? 0) + 1 }));
 
-  useEffect(() => { setSelection(undefined); setPlace(undefined); setTicket(undefined); setMine(undefined); setIsBoard(false); }, [id]);
+  // A feature that starts with what the user just did keeps what is selected.
+  const started = useRef<string>(undefined);
+  useEffect(() => {
+    if (id !== undefined && id === started.current) return;
+    started.current = undefined;
+    setSelection(undefined); setPlace(undefined); setTicket(undefined); setMine(undefined); setIsBoard(false);
+  }, [id]);
   // Another design is open, or Claude has drawn: show where it is.
   const blocks = (feature?.design.blocks ?? []).map(idOf).join("\n");
   const isThinking = feature?.busy === "thinking";
@@ -116,12 +128,15 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
   }, [blocks, isThinking]);
 
   /** Everything the user does starts a feature when none is open. */
-  const open = async (): Promise<Feature> => {
-    if (feature) return feature;
+  const open = async (): Promise<string> => {
+    // Right after the first change, the page does not know the new feature yet.
+    const known = feature?.id ?? started.current;
+    if (known) return known;
     const created = await createFeature();
+    started.current = created.id;
     store.replace(created);
     go({ type: "design", id: created.id });
-    return created;
+    return created.id;
   };
   const saving = useRef(Promise.resolve());
   function save(next: Design) {
@@ -129,7 +144,7 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
     setError(undefined);
     saving.current = saving.current.then(async () => {
       try {
-        store.replace(await saveDesign((await open()).id, next));
+        store.replace(await saveDesign(await open(), next));
       } catch (reason) {
         setError((reason as Error).message);
       }
@@ -197,7 +212,7 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
             ? <Details selection={selection} graph={whole} code={{ type: "repo" }} onSelect={setSelection} />
             : <p>This link is part of the design. Open one of its blocks to remove it.</p>)}
           {!chosen && !selection && (feature ? <>
-            <Head feature={feature} onChange={store.replace} isBoard={isBoard} onBoard={setIsBoard} onAddTicket={() => setTicket(0)} onDeleted={() => { store.remove(feature.id); go({ type: "design", id: undefined }); }} />
+            <Head feature={{ ...feature, design }} onDesign={save} isLocked={isLocked} onChange={store.replace} isBoard={isBoard} onBoard={setIsBoard} onAddTicket={() => setTicket(0)} onDeleted={() => { store.remove(feature.id); go({ type: "design", id: undefined }); }} />
             <Transcript feature={feature} onChange={store.replace} />
           </> : <>
             <h2>Design a feature</h2>
@@ -211,7 +226,7 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
             placeholder={about ? `What should change here?` : design.blocks.length > 0 ? "What should be different?" : "Describe the feature"}
             onSend={async (text) => {
               await saving.current;
-              const { id } = await open();
+              const id = await open();
               store.replace(await say(id, text, about?.name ?? null));
               setSelection(undefined);
             }}
