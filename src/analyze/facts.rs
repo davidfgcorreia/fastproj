@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use tree_sitter::{Node, Parser};
 
-use super::python::Python;
+use super::{orm::Orm, python::Python};
 use crate::graph::{Certainty, LinkKind, Location};
 
 /// Stands for an interpolated value inside a string literal.
@@ -20,11 +20,14 @@ pub struct Facts {
     pub requests: Vec<Request>,
     pub pages: Vec<Page>,
     pub python: Python,
+    pub orm: Orm,
 }
 
 pub struct Table {
     pub name: String,
     pub location: Location,
+    /// The last line of the definition.
+    pub end: u32,
 }
 
 pub struct Query {
@@ -56,7 +59,8 @@ pub struct Url {
     /// A segment that is only known at runtime is a single `HOLE`.
     /// `None` when a runtime value is only part of a segment, or the host is an outside service.
     pub path: Option<String>,
-    pub host_is_dynamic: bool,
+    /// The host, or the end of the path, is only known at runtime.
+    pub is_partial: bool,
 }
 
 pub struct Page {
@@ -68,6 +72,7 @@ pub struct Page {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     Sql,
+    Prisma,
     Python,
     Rust,
     TypeScript,
@@ -79,6 +84,7 @@ impl Language {
     pub fn of(file: &str) -> Option<Self> {
         Some(match Path::new(file).extension()?.to_str()? {
             "sql" => Self::Sql,
+            "prisma" => Self::Prisma,
             "py" => Self::Python,
             "rs" => Self::Rust,
             "ts" | "mts" | "cts" => Self::TypeScript,
@@ -96,6 +102,10 @@ impl Facts {
                     file: file.to_owned(),
                     line: 1 + source[..offset].matches('\n').count() as u32,
                 });
+                return Ok(());
+            }
+            Language::Prisma => {
+                self.orm.read_prisma(file, source, &mut self.tables);
                 return Ok(());
             }
             Language::Python => tree_sitter_python::LANGUAGE.into(),
@@ -123,8 +133,9 @@ impl Facts {
                         self.read_fetch(&code, node);
                         self.read_client_request(&code, node);
                         self.read_page(&code, node);
+                        self.orm.read(&code, node, &mut self.tables);
                     }
-                    Language::Sql => unreachable!("handled above"),
+                    Language::Sql | Language::Prisma => unreachable!("handled above"),
                 }
                 pending.extend(children(node).into_iter().rev());
             }
@@ -171,7 +182,12 @@ impl Facts {
             let name = clause[2].to_owned();
             let verb = clause[1].split_whitespace().next().unwrap_or_default().to_lowercase();
             match verb.as_str() {
-                "create" => self.tables.push(Table { name, location }),
+                "create" => {
+                    let start = clause.get(0).expect("group 0 always matches").start();
+                    let length = code[start..].find(';').unwrap_or(code.len() - start);
+                    let end = location.line + code[start..start + length].trim_end().matches('\n').count() as u32;
+                    self.tables.push(Table { name, location, end });
+                }
                 "update" if clause.get(3).is_none() => {}
                 "insert" | "delete" | "update" => {
                     self.queries.push(Query { table: name, access: LinkKind::Writes, certainty, location });
@@ -241,18 +257,38 @@ impl Facts {
         }
     }
 
+    /// Reads `fetch(url, options)`, `useSWR(url)` and helpers such as `send("/path", { method: "POST" })`.
     fn read_fetch(&mut self, code: &Code, node: Node) {
-        if node.kind() != "call_expression" || code.field(node, "function") != "fetch" {
+        if node.kind() != "call_expression" {
             return;
         }
         let arguments = arguments(node);
-        let Some(url) = arguments.first().filter(|url| is_string(**url)) else { return };
-        let method = match arguments.get(1) {
-            None => Some("GET".to_owned()),
-            Some(options) if options.kind() == "object" => code.method_option(*options),
-            Some(_) => None,
+        let Some(url) = arguments.first() else { return };
+        let options = arguments.get(1).filter(|options| options.kind() == "object");
+        let function = code.field(node, "function");
+        let method = match function {
+            "fetch" => match arguments.get(1) {
+                None => Some("GET".to_owned()),
+                Some(_) => options.and_then(|options| code.method_option(*options)),
+            },
+            "useSWR" | "useSWRImmutable" | "useSWRInfinite" => Some("GET".to_owned()),
+            "useSWRMutation" => None,
+            _ => {
+                let method = options.and_then(|options| code.entry(*options, "method")).map(|it| code.literal(it));
+                let Some(method) = method.filter(|method| http_method(&method.to_lowercase()).is_some()) else {
+                    return;
+                };
+                Some(method.to_uppercase())
+            }
         };
-        self.requests.push(Request { method, url: code.url(*url), has_base: false, location: code.at(node) });
+        for url in possible_strings(*url) {
+            // The key of a cache and the first argument of a helper can be any text.
+            if function == "fetch" || code.literal(url).starts_with('/') {
+                let request =
+                    Request { method: method.clone(), url: code.url(url), has_base: false, location: code.at(node) };
+                self.requests.push(request);
+            }
+        }
     }
 
     /// Reads `api.get("/path")`, `client.get({ url: "/path" })` and `request({ url: "/path", method: "GET" })`.
@@ -264,10 +300,7 @@ impl Facts {
         };
         let arguments = arguments(node);
         let entry = |name: &str| {
-            let objects = arguments.iter().filter(|argument| argument.kind() == "object");
-            let mut entries = objects.flat_map(|object| children(*object));
-            let entry = entries.find(|entry| code.field(*entry, "key") == name)?;
-            entry.child_by_field_name("value").filter(|value| is_string(*value))
+            arguments.iter().filter(|it| it.kind() == "object").find_map(|object| code.entry(*object, name))
         };
         let property = http_method(code.field(function, "property"));
         let receiver = code.field(function, "object").trim_end_matches("()");
@@ -367,6 +400,12 @@ impl<'a> Code<'a> {
             .to_owned()
     }
 
+    /// The text that an object has for `name`.
+    fn entry<'t>(&self, object: Node<'t>, name: &str) -> Option<Node<'t>> {
+        let entry = children(object).into_iter().find(|entry| self.field(*entry, "key") == name)?;
+        entry.child_by_field_name("value").filter(|value| is_string(*value))
+    }
+
     /// The `method` of a `fetch` options object, or `None` when a variable or a spread decides it.
     fn method_option(&self, options: Node) -> Option<String> {
         let entries = children(options);
@@ -388,7 +427,7 @@ impl<'a> Code<'a> {
 
     fn url(&self, node: Node) -> Url {
         let text = self.literal(node);
-        let host_is_dynamic = text.starts_with(HOLE);
+        let is_partial = text.starts_with(HOLE);
         let rest = text.trim_start_matches(HOLE);
         let (host, path) = match rest.split_once("://") {
             Some((_, rest)) => rest.split_at(rest.find('/').unwrap_or(rest.len())),
@@ -396,13 +435,18 @@ impl<'a> Code<'a> {
         };
         let name = host.split(':').next().unwrap_or_default();
         let is_outside = !matches!(name, "" | "localhost" | "127.0.0.1" | "0.0.0.0") && !name.contains(HOLE);
-        let host_is_dynamic = host_is_dynamic || host.contains(HOLE);
+        let is_partial = is_partial || host.contains(HOLE);
         let path = path.split(['?', '#']).next().unwrap_or_default();
+        // In `/logs${query}` the value is most likely what follows the `?`.
+        let (path, has_open_end) = match path.strip_suffix(HOLE).filter(|path| !path.ends_with('/')) {
+            Some(start) if !start.is_empty() => (start, true),
+            _ => (path, false),
+        };
         let is_known = path.starts_with('/') && path.split('/').all(|part| part == "\0" || !part.contains(HOLE));
         Url {
             expression: self.text(node).to_owned(),
             path: (!is_outside && is_known).then(|| path.to_owned()),
-            host_is_dynamic,
+            is_partial: is_partial || has_open_end,
         }
     }
 }
@@ -413,6 +457,24 @@ pub fn children(node: Node) -> Vec<Node> {
 
 pub fn arguments(call: Node) -> Vec<Node> {
     call.child_by_field_name("arguments").map(children).unwrap_or_default()
+}
+
+/// The strings an expression can turn out to be, such as both ends of `a ? "/x" : "/y"`.
+fn possible_strings(node: Node) -> Vec<Node> {
+    if is_string(node) {
+        return vec![node];
+    }
+    let parts: &[&str] = match node.kind() {
+        "binary_expression" => &["left", "right"],
+        "ternary_expression" => &["consequence", "alternative"],
+        "arrow_function" => &["body"],
+        // The first part of a key such as `[url, token]`.
+        "parenthesized_expression" | "as_expression" | "array" => {
+            return node.named_child(0).map(possible_strings).unwrap_or_default();
+        }
+        _ => return Vec::new(),
+    };
+    parts.iter().filter_map(|part| node.child_by_field_name(part)).flat_map(possible_strings).collect()
 }
 
 pub fn is_string(node: Node) -> bool {
@@ -437,7 +499,7 @@ mod tests {
     fn requests(source: &str) -> Vec<(Option<String>, Option<String>, bool)> {
         let mut facts = Facts::default();
         facts.read("file", source, Language::Tsx).unwrap();
-        facts.requests.into_iter().map(|r| (r.method, r.url.path, r.url.host_is_dynamic)).collect()
+        facts.requests.into_iter().map(|r| (r.method, r.url.path, r.url.is_partial)).collect()
     }
 
     #[test]

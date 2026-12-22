@@ -9,6 +9,8 @@ use serde::Deserialize;
 const SHOP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/shop");
 /// Uses file routes, a generated API client, nested routers and database models.
 const BOARD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/board");
+/// Next.js route handlers inside wrappers, `useSWR`, Prisma, Drizzle and Supabase.
+const NOTES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/notes");
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,7 +50,7 @@ fn links(analysis: &Analysis) -> Vec<LinkKey> {
 
 #[test]
 fn finds_exactly_the_links_in_the_answer_key() {
-    for repo in [SHOP, BOARD] {
+    for repo in [SHOP, BOARD, NOTES] {
         assert_eq!(links(&analyze(Path::new(repo)).unwrap()), truth_of(repo).links, "{repo}");
     }
 }

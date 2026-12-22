@@ -23,7 +23,14 @@ export type DraftBlock = {
 };
 /** `from` and `to` are the key of a draft block or the id of an existing one. */
 export type DraftLink = { from: string; to: string; kind: LinkKind };
-export type Draft = { title: string; goal: string; blocks: DraftBlock[]; links: DraftLink[] };
+export type Draft = {
+  title: string;
+  goal: string;
+  blocks: DraftBlock[];
+  links: DraftLink[];
+  /** What Claude could not know when it drew this. */
+  questions?: string[];
+};
 
 export const EMPTY: Draft = { title: "", goal: "", blocks: [], links: [] };
 export const KINDS: DrawnKind[] = ["page", "component", "endpoint", "table"];

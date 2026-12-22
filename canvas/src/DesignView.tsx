@@ -133,9 +133,9 @@ function Selected({ selection, draft, graph, onDraft, onClose }: {
 /** Describe the feature, and Claude draws it. The user can still change everything. */
 function Describe({ draft, graph, model, onDraft }: { draft: Draft; graph: Graph; model: string; onDraft: Change }) {
   const [text, setText] = useState("");
-  const [questions, setQuestions] = useState<string[]>([]);
   const [message, setMessage] = useState<{ isError: boolean; text: string }>();
   const [isDrawing, setIsDrawing] = useState(false);
+  const questions = draft.questions ?? [];
   const hasDrawn = draft.blocks.length + draft.links.length > 0;
 
   function start(event: FormEvent) {
@@ -144,8 +144,7 @@ function Describe({ draft, graph, model, onDraft }: { draft: Draft; graph: Graph
     setMessage(undefined);
     draw(text, hasDrawn ? toDesign(draft) : null, model || null).then(
       ({ design, questions, cost_usd }) => {
-        onDraft((old) => fromDesign(design, graph, old));
-        setQuestions(questions);
+        onDraft((old) => ({ ...fromDesign(design, graph, old), questions }));
         setText("");
         setMessage({ isError: false, text: `Drawn for $${cost_usd.toFixed(2)}. Click a block to check or change it.` });
       },

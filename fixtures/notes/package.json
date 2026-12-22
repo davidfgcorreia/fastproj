@@ -1,0 +1,1 @@
+{ "name": "notes", "private": true, "dependencies": { "next": "16", "react": "19", "swr": "2" } }

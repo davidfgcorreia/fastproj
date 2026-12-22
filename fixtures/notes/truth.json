@@ -1,0 +1,96 @@
+{
+  "links": [
+    {
+      "from": "page:/notes",
+      "to": "component:NoteList",
+      "kind": "renders"
+    },
+    {
+      "from": "component:NoteList",
+      "to": "endpoint:GET /api/notes",
+      "kind": "http"
+    },
+    {
+      "from": "component:NoteList",
+      "to": "endpoint:GET /api/members",
+      "kind": "http"
+    },
+    {
+      "from": "component:NoteList",
+      "to": "endpoint:POST /api/notes",
+      "kind": "http"
+    },
+    {
+      "from": "component:NoteList",
+      "to": "endpoint:PATCH /api/notes/:id",
+      "kind": "http"
+    },
+    {
+      "from": "endpoint:GET /api/notes",
+      "to": "table:Note",
+      "kind": "reads"
+    },
+    {
+      "from": "endpoint:POST /api/notes",
+      "to": "table:Note",
+      "kind": "writes"
+    },
+    {
+      "from": "endpoint:POST /api/notes",
+      "to": "table:note_tags",
+      "kind": "writes"
+    },
+    {
+      "from": "endpoint:POST /api/notes",
+      "to": "table:audit_log",
+      "kind": "writes"
+    },
+    {
+      "from": "endpoint:PATCH /api/notes/:id",
+      "to": "table:Note",
+      "kind": "writes"
+    },
+    {
+      "from": "endpoint:PUT /api/notes/:id",
+      "to": "table:Note",
+      "kind": "writes"
+    },
+    {
+      "from": "endpoint:DELETE /api/notes/:id",
+      "to": "table:Note",
+      "kind": "writes"
+    },
+    {
+      "from": "endpoint:DELETE /api/notes/:id",
+      "to": "table:audit_log",
+      "kind": "reads"
+    },
+    {
+      "from": "endpoint:GET /api/members",
+      "to": "table:members",
+      "kind": "reads"
+    },
+    {
+      "from": "endpoint:GET /api/members",
+      "to": "table:uploads",
+      "kind": "reads"
+    },
+    {
+      "from": "endpoint:DELETE /api/members",
+      "to": "table:members",
+      "kind": "writes"
+    },
+    {
+      "from": "endpoint:DELETE /api/members",
+      "to": "table:uploads",
+      "kind": "writes"
+    }
+  ],
+  "unlinked": [
+    "table:Customer"
+  ],
+  "guessed": [],
+  "mustNotAppear": [
+    "Ghost"
+  ]
+}

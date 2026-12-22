@@ -1,6 +1,7 @@
 mod architecture;
 mod facts;
 mod modules;
+mod orm;
 mod python;
 mod snapshot;
 mod symbols;
@@ -32,5 +33,6 @@ pub fn analyze(root: &Path) -> Result<Analysis> {
         }
     }
     facts.queries.extend(facts.python.queries());
+    facts.queries.extend(facts.orm.queries());
     Ok(Analysis { architecture: architecture::build(&symbols, &facts), modules: modules::build(&symbols) })
 }

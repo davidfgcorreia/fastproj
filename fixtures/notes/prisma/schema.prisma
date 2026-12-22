@@ -1,0 +1,22 @@
+datasource db {
+  provider = "postgresql"
+}
+
+model Note {
+  id    String @id
+  title String
+  tags  NoteTag[]
+}
+
+/// model Ghost is only mentioned here
+model NoteTag {
+  id     String @id
+  note   Note   @relation(fields: [noteId], references: [id])
+  noteId String
+
+  @@map("note_tags")
+}
+
+model Customer {
+  id String @id
+}

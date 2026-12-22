@@ -121,7 +121,7 @@ impl Python {
             .or_else(|| is_django.then(|| format!("{}_{}", app(), class.to_lowercase())));
         if let Some(name) = table {
             self.models.insert(class.to_owned(), name.clone());
-            tables.push(Table { name, location: code.at(node) });
+            tables.push(Table { name, location: code.at(node), end: node.end_position().row as u32 + 1 });
         }
     }
 

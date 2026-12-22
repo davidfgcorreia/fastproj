@@ -92,6 +92,8 @@ fn matches_path(pattern: &str, path: &str) -> bool {
 struct Functions<'a> {
     by_file: HashMap<&'a str, Vec<&'a Symbol>>,
     by_name: HashMap<&'a str, Vec<&'a Symbol>>,
+    /// The constants and variables of each file.
+    values: HashMap<&'a str, Vec<&'a Symbol>>,
     used_by_file: HashSet<(&'a str, &'a str)>,
 }
 
@@ -103,21 +105,26 @@ impl<'a> Functions<'a> {
             by_file.entry(symbol.file.as_str()).or_default().push(symbol);
             by_name.entry(symbol.name.as_str()).or_default().push(symbol);
         }
+        let mut values = HashMap::<_, Vec<_>>::new();
+        for symbol in symbols.sorted().into_iter().filter(|symbol| symbol.is_value()) {
+            values.entry(symbol.file.as_str()).or_default().push(symbol);
+        }
         let used_by_file = symbols
             .edges
             .iter()
             .filter_map(|edge| Some((symbols.get(&edge.source)?.file.as_str(), edge.target.as_str())))
             .collect();
-        Self { by_file, by_name, used_by_file }
+        Self { by_file, by_name, values, used_by_file }
     }
 
+    /// The innermost function around a line, or the value it belongs to, as in `const GET = withUser(async () => ...)`.
     fn enclosing(&self, location: &Location) -> Option<&'a Symbol> {
-        self.by_file
-            .get(location.file.as_str())?
-            .iter()
-            .filter(|symbol| (symbol.start..=symbol.end).contains(&location.line))
-            .min_by_key(|symbol| symbol.end - symbol.start)
-            .copied()
+        let innermost = |symbols: &HashMap<&str, Vec<&'a Symbol>>| {
+            let around = symbols.get(location.file.as_str())?.iter();
+            let around = around.filter(|symbol| (symbol.start..=symbol.end).contains(&location.line));
+            around.min_by_key(|symbol| symbol.end - symbol.start).copied()
+        };
+        innermost(&self.by_file).or_else(|| innermost(&self.values))
     }
 
     /// The function `name` as seen from `file`: defined there, then imported there, then the only one with that name.
@@ -141,7 +148,9 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
 
     let mut blocks = Blocks::default();
     for table in &facts.tables {
-        blocks.add(NodeKind::Table, &table.name, "sql", table.location.clone(), None);
+        let id = blocks.add(NodeKind::Table, &table.name, "sql", table.location.clone(), None);
+        let node = blocks.nodes.get_mut(&id).filter(|node| node.location == table.location);
+        node.into_iter().for_each(|node| node.end = table.end);
     }
     let mut endpoint_of_route = HashMap::<&str, NodeId>::new();
     let mut page_symbols = HashSet::new();
@@ -151,7 +160,7 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
             .into_iter()
             .flatten()
             .filter_map(|edge| symbols.get(&edge.target))
-            .find(|target| target.is_function());
+            .find(|target| target.is_function() || target.is_value());
         let location = Location { file: route.file.clone(), line: route.start };
         // An endpoint is named after its method and path. A page has a path only.
         let Some((method, path)) = route.name.split_once(' ') else {
@@ -217,7 +226,7 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
             Some(method) => blocks.endpoint(method, path),
             None => blocks.only_endpoint(path),
         });
-        let is_certain = exact.is_some() && request.method.is_some() && !request.url.host_is_dynamic;
+        let is_certain = exact.is_some() && request.method.is_some() && !request.url.is_partial;
         let endpoint = exact.or_else(|| {
             let (method, path) = (request.method.as_ref()?, request.url.path.as_ref()?);
             blocks.endpoint_below_a_base(method, path).filter(|_| request.has_base)
