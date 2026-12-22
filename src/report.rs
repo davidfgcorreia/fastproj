@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::{
     browser::Browser,
     checks::is_test,
-    demo::{Demo, perform},
+    demo::{Demo, STEP_LIMIT, perform},
     git::git,
     graph::NodeKind,
     review::{Change, Review},
@@ -36,6 +36,10 @@ pub struct PageSpeed {
     /// Reports from before there were pictures have none.
     #[serde(default)]
     pub look: Look,
+    /// The same after both versions did the steps of the demo. Only `Different` when there is something to compare,
+    /// which can also be a random number in the new data.
+    #[serde(default)]
+    pub filled_look: Look,
 }
 
 /// How the page looks now, compared with before.
@@ -150,9 +154,26 @@ struct Load {
     requests: Vec<(String, f64)>,
 }
 
+/// Which picture of a page.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Shot {
+    Before,
+    After,
+    /// After the steps of the demo.
+    FilledBefore,
+    FilledAfter,
+}
+
 /// The file with the picture of the page at this place in the report.
-pub fn picture_name(page: usize, is_after: bool) -> String {
-    format!("{page}-{}.jpg", if is_after { "after" } else { "before" })
+pub fn picture_name(page: usize, shot: Shot) -> String {
+    let name = match shot {
+        Shot::Before => "before",
+        Shot::After => "after",
+        Shot::FilledBefore => "filled-before",
+        Shot::FilledAfter => "filled-after",
+    };
+    format!("{page}-{name}.jpg")
 }
 
 /// Loads each page several times. The two versions take turns, so that a busy moment of the computer hits both.
@@ -160,6 +181,7 @@ pub fn measure(
     paths: &[(String, bool)],
     mut before: Option<App>,
     after: &mut App,
+    demo: Option<&Demo>,
     pictures: &Path,
 ) -> Result<Vec<PageSpeed>> {
     fs::create_dir_all(pictures)?;
@@ -178,12 +200,12 @@ pub fn measure(
             }
         }
         let new_picture = after.browser.whole_picture()?;
-        fs::write(pictures.join(picture_name(index, true)), &new_picture)?;
+        fs::write(pictures.join(picture_name(index, Shot::After)), &new_picture)?;
         let look = match &mut old {
             None => Look::Unknown,
             Some(app) => {
                 let old_picture = app.browser.whole_picture()?;
-                fs::write(pictures.join(picture_name(index, false)), &old_picture)?;
+                fs::write(pictures.join(picture_name(index, Shot::Before)), &old_picture)?;
                 if old_picture == new_picture {
                     Look::Same
                 } else {
@@ -198,9 +220,48 @@ pub fn measure(
             None if *is_new => Loaded::Absent,
             None => Loaded::Unknown,
         };
-        pages.push(PageSpeed { path: path.clone(), before, after: loaded(new_loads), look });
+        pages.push(PageSpeed {
+            path: path.clone(),
+            before,
+            after: loaded(new_loads),
+            look,
+            filled_look: Look::Unknown,
+        });
+    }
+    if let Some(demo) = demo {
+        look_filled(&mut pages, before, after, demo, pictures)?;
     }
     Ok(pages)
+}
+
+/// Many changes only show on a page that has something to list.
+fn look_filled(
+    pages: &mut [PageSpeed],
+    mut before: Option<App>,
+    after: &mut App,
+    demo: &Demo,
+    pictures: &Path,
+) -> Result<()> {
+    /// The old version has no part of what is new, and waiting for it takes time.
+    const PATIENCE: Duration = Duration::from_secs(3);
+    demo.fill(&mut after.browser, &after.url, STEP_LIMIT);
+    if let Some(app) = &mut before {
+        demo.fill(&mut app.browser, &app.url, PATIENCE);
+    }
+    for (index, page) in pages.iter_mut().enumerate() {
+        let shoot = |app: &mut App, shot| -> Result<Vec<u8>> {
+            let _ = app.load(&page.path)?;
+            let picture = app.browser.whole_picture()?;
+            fs::write(pictures.join(picture_name(index, shot)), &picture)?;
+            Ok(picture)
+        };
+        let new = shoot(after, Shot::FilledAfter)?;
+        if let Some(app) = before.as_mut().filter(|_| page.before != Loaded::Absent) {
+            let is_same = shoot(app, Shot::FilledBefore)? == new;
+            page.filled_look = if is_same { Look::Same } else { Look::Different };
+        }
+    }
+    Ok(())
 }
 
 /// One failed load is enough to distrust the page.

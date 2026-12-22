@@ -11,7 +11,7 @@ const VIEWS = { before: "Before", after: "After", difference: "Difference" };
 type View = keyof typeof VIEWS;
 
 /** Loaded when it is first shown, because every request needs the key. */
-function usePicture(runId: string, page: number, version: "before" | "after", isWanted: boolean) {
+function usePicture(runId: string, page: number, version: Parameters<typeof fetchPagePicture>[2], isWanted: boolean) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -27,19 +27,29 @@ function usePicture(runId: string, page: number, version: "before" | "after", is
   return { url, error };
 }
 
+function summary({ before, after, look = "unknown", filled_look }: PageSpeed) {
+  if (after.result === "failed") return after.problem;
+  if (before.result === "absent") return "new page";
+  return look === "same" && filled_look === "different" ? "looks different with the data of the demo" : WORDS[look];
+}
+
 function PageLook({ runId, page, index }: { runId: string; page: PageSpeed; index: number }) {
   const look = page.look ?? "unknown";
   const hasBefore = look !== "unknown";
   const [isOpen, setIsOpen] = useState(false);
   const [view, setView] = useState<View>("after");
-  const before = usePicture(runId, index, "before", isOpen && hasBefore);
-  const after = usePicture(runId, index, "after", isOpen);
+  // Reports from before there were pictures with data have none of these.
+  const hasData = page.filled_look === "same" || page.filled_look === "different";
+  const [isFilled, setIsFilled] = useState(page.filled_look === "different");
+  const prefix = isFilled && hasData ? "filled-" : "";
+  const before = usePicture(runId, index, `${prefix}before`, isOpen && hasBefore);
+  const after = usePicture(runId, index, `${prefix}after`, isOpen);
   const dialog = useRef<HTMLDialogElement>(null);
   const error = before.error ?? after.error;
   return (
     <li>
       <button onClick={() => { setIsOpen(true); dialog.current?.showModal(); }}>
-        {page.path}<small className={look === "different" ? "changed" : "quiet"}>{page.before.result === "absent" ? "new page" : WORDS[look]}</small>
+        {page.path}<small className={look === "different" || page.filled_look === "different" ? "changed" : "quiet"}>{summary(page)}</small>
       </button>
       <dialog ref={dialog} aria-label={`How ${page.path} looks`} onClose={() => setIsOpen(false)}>
         <p className="row">
@@ -47,6 +57,11 @@ function PageLook({ runId, page, index }: { runId: string; page: PageSpeed; inde
           {hasBefore && (Object.keys(VIEWS) as View[]).map((name) => (
             <button key={name} className="action" aria-pressed={view === name} onClick={() => setView(name)}>{VIEWS[name]}</button>
           ))}
+          {hasData && (
+            <label className="check">
+              <input type="checkbox" checked={isFilled} onChange={(event) => setIsFilled(event.target.checked)} /> With the data of the demo
+            </label>
+          )}
           <button className="action" onClick={() => dialog.current?.close()}>Close</button>
         </p>
         {view === "difference" && <p className="quiet">Black is the same in both.</p>}

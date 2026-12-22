@@ -158,7 +158,7 @@ fn a_demo_finds_what_is_there() {
 
 fn compare(before: Option<App>, after: &mut App) -> Vec<PageSpeed> {
     let pictures = tempfile::tempdir().unwrap();
-    measure(&[("/stats".to_owned(), false)], before, after, pictures.path()).unwrap()
+    measure(&[("/stats".to_owned(), false)], before, after, None, pictures.path()).unwrap()
 }
 
 #[test]
@@ -248,5 +248,27 @@ fn a_live_page_takes_over_the_session_of_the_demo() {
     assert!(inside.contains("At /items: Ada </script> one sid=7"), "{inside}");
     for outside in ["https://example.com/", "//example.com/"] {
         assert!(shown(&format!("{entry}?to={outside}")).starts_with(&url), "{outside}");
+    }
+}
+
+#[test]
+fn a_change_that_only_shows_with_data_is_noticed() {
+    let page = |extra: &str| -> &'static str {
+        let text = format!(
+            "<button onclick=\"localStorage.n=1;location.reload()\">Add</button><p id=o></p>
+             <script>if (localStorage.n) o.innerHTML = 'An item{extra}'</script>"
+        );
+        Box::leak(text.into_boxed_str())
+    };
+    let app = |page| App::enter(&serve("200 OK", page), None).unwrap();
+    let demo: Demo = serde_json::from_str(
+        r#"{ "steps": [{ "do": "visit", "path": "/stats" }, { "do": "click", "text": "Tags" }, { "do": "click", "text": "Add" }, { "do": "see", "text": "An item" }] }"#,
+    )
+    .unwrap();
+    for (extra, expected) in [("", Look::Same), (" <b>tag</b>", Look::Different)] {
+        let pictures = tempfile::tempdir().unwrap();
+        let paths = [("/stats".to_owned(), false)];
+        let pages = measure(&paths, Some(app(page(""))), &mut app(page(extra)), Some(&demo), pictures.path()).unwrap();
+        assert_eq!((pages[0].look, pages[0].filled_look), (Look::Same, expected));
     }
 }

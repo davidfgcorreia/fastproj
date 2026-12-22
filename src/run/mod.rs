@@ -41,7 +41,7 @@ use crate::{
     local::{self, MergePlan},
     preview::Preview,
     progress::{Progress, Step},
-    report::{self, App, PageSpeed, Report},
+    report::{self, App, PageSpeed, Report, Shot},
     review::{self, Review},
     sandbox::Purpose,
     surroundings::Surroundings,
@@ -821,7 +821,7 @@ impl RunDir {
             Ok((preview, app)) => (Some(preview), Some(app), None),
             Err(error) => (None, None, Some(format!("The app from before could not be measured: {error:#}"))),
         };
-        Ok((report::measure(&paths, old_app, &mut new_app, &self.file("pages"))?, note))
+        Ok((report::measure(&paths, old_app, &mut new_app, demo.as_ref(), &self.file("pages"))?, note))
     }
 
     /// A review that goes wrong does not hold the work back. The user sees why it is missing.
@@ -923,8 +923,8 @@ impl RunDir {
 
     /// The picture of one step of the demo.
     /// The picture of a page in the report.
-    pub fn page_picture(&self, page: usize, is_after: bool) -> Result<Vec<u8>> {
-        Ok(fs::read(self.file("pages").join(report::picture_name(page, is_after)))?)
+    pub fn page_picture(&self, page: usize, shot: Shot) -> Result<Vec<u8>> {
+        Ok(fs::read(self.file("pages").join(report::picture_name(page, shot)))?)
     }
 
     pub fn picture(&self, step: usize) -> Result<Vec<u8>> {

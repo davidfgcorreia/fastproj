@@ -30,6 +30,7 @@ use crate::{
     local::{self, MergePlan, Work},
     preview::Preview,
     progress::Step,
+    report::Shot,
     review::Review,
     run::{ActivityPage, Options, Results, Run, RunDir, Runs},
     setup::{self, Trial},
@@ -109,8 +110,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/review", get(review))
         .route("/api/runs/{id}/report", get(report))
         .route("/api/runs/{id}/demo/{step}", get(picture))
-        .route("/api/runs/{id}/pages/{page}/before", get(page_before))
-        .route("/api/runs/{id}/pages/{page}/after", get(page_after))
+        .route("/api/runs/{id}/pages/{page}/{shot}", get(page_picture))
         .route("/api/runs/{id}/preview", post(preview))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
@@ -263,20 +263,11 @@ async fn picture(
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], project.runs.get(&id)?.picture(step)?).into_response())
 }
 
-async fn page_before(project: State<Arc<Project>>, at: UrlPath<(String, usize)>) -> Result<Response, Failure> {
-    page_picture(project, at, false)
-}
-
-async fn page_after(project: State<Arc<Project>>, at: UrlPath<(String, usize)>) -> Result<Response, Failure> {
-    page_picture(project, at, true)
-}
-
-fn page_picture(
+async fn page_picture(
     State(project): State<Arc<Project>>,
-    UrlPath((id, page)): UrlPath<(String, usize)>,
-    is_after: bool,
+    UrlPath((id, page, shot)): UrlPath<(String, usize, Shot)>,
 ) -> Result<Response, Failure> {
-    let picture = project.runs.get(&id)?.page_picture(page, is_after)?;
+    let picture = project.runs.get(&id)?.page_picture(page, shot)?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], picture).into_response())
 }
 

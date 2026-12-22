@@ -79,7 +79,7 @@ export type Loaded =
   | { result: "unknown" };
 /** Whether the page looks as before. `unsteady` pages look different each time they are opened. */
 export type Look = "same" | "different" | "unsteady" | "unknown";
-export type PageSpeed = { path: string; before: Loaded; after: Loaded; look?: Look };
+export type PageSpeed = { path: string; before: Loaded; after: Loaded; look?: Look; filled_look?: Look };
 export type Report = {
   pages: PageSpeed[];
   note: string | null;
@@ -141,7 +141,7 @@ export const startRun = (design: Design, options: Run["options"]) => post<Run>("
 export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/review`);
 export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/report`);
 export const fetchPicture = async (id: string, step: number) => (await send(`/api/runs/${id}/demo/${step}`)).blob();
-export const fetchPagePicture = async (id: string, page: number, version: "before" | "after") =>
+export const fetchPagePicture = async (id: string, page: number, version: `${"" | "filled-"}${"before" | "after"}`) =>
   (await send(`/api/runs/${id}/pages/${page}/${version}`)).blob();
 export const fetchActivity = (id: string, after: number) =>
   request<ActivityPage>(`/api/runs/${id}/activity?after=${after}`);

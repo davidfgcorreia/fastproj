@@ -19,7 +19,7 @@ use crate::browser::Browser;
 pub const FOLDER: &str = ".fastproj";
 pub const FILE: &str = ".fastproj/demo.json";
 
-const STEP_LIMIT: Duration = Duration::from_secs(10);
+pub const STEP_LIMIT: Duration = Duration::from_secs(10);
 const LOOSE_AFTER: Duration = Duration::from_secs(2);
 /// Lets the page finish what a step set off, so that the picture shows the result.
 const SETTLE: Duration = Duration::from_millis(400);
@@ -100,6 +100,15 @@ impl Demo {
         let _ = self.start.iter().chain(&self.steps).try_for_each(|step| perform(browser, url, &step.action).map(drop));
     }
 
+    /// Does the steps after the start as far as this version of the app can. What an old version does not have is skipped.
+    ///
+    /// Both versions then hold data that is as similar as it can be.
+    pub fn fill(&self, browser: &mut Browser, url: &str, patience: Duration) {
+        for step in &self.steps {
+            let _ = perform_within(browser, url, &step.action, patience);
+        }
+    }
+
     /// Plays the steps against the app at `url`. Stops at the first step that fails.
     ///
     /// The picture of step 0 goes to `pictures/0.jpg`, and so on.
@@ -141,6 +150,10 @@ impl Recording {
 }
 
 pub fn perform(browser: &mut Browser, url: &str, action: &Action) -> Result<Option<(f64, f64)>> {
+    perform_within(browser, url, action, STEP_LIMIT)
+}
+
+fn perform_within(browser: &mut Browser, url: &str, action: &Action, patience: Duration) -> Result<Option<(f64, f64)>> {
     match action {
         Action::Visit { path } => {
             ensure!(path.starts_with('/') && !path.starts_with("//"), "a path starts with a single /");
@@ -148,12 +161,12 @@ pub fn perform(browser: &mut Browser, url: &str, action: &Action) -> Result<Opti
             Ok(None)
         }
         Action::Click { text } => {
-            let (x, y) = locate(browser, "click", text)?;
+            let (x, y) = locate(browser, "click", text, patience)?;
             browser.click(x, y)?;
             Ok(Some((x, y)))
         }
         Action::Fill { field, value } => {
-            let (x, y) = locate(browser, "fill", field)?;
+            let (x, y) = locate(browser, "fill", field, patience)?;
             browser.click(x, y)?;
             let is_done = browser.run("(value) => __fastproj.startFilling(value)", &[json!(value)])?;
             if let Some(problem) = is_done["problem"].as_str() {
@@ -167,14 +180,14 @@ pub fn perform(browser: &mut Browser, url: &str, action: &Action) -> Result<Opti
             Ok(Some((x, y)))
         }
         Action::See { text } => {
-            locate(browser, "see", text)?;
+            locate(browser, "see", text, patience)?;
             Ok(None)
         }
     }
 }
 
 /// Waits until the page shows something that fits, scrolls to it, and returns its middle.
-fn locate(browser: &mut Browser, purpose: &str, text: &str) -> Result<(f64, f64)> {
+fn locate(browser: &mut Browser, purpose: &str, text: &str, patience: Duration) -> Result<(f64, f64)> {
     ensure!(!text.trim().is_empty(), "the step does not say what to look for");
     let started = Instant::now();
     let mut last = None;
@@ -190,10 +203,10 @@ fn locate(browser: &mut Browser, purpose: &str, text: &str) -> Result<(f64, f64)
             return Ok(place.unwrap_or_default());
         }
         last = place;
-        if started.elapsed() > STEP_LIMIT {
+        if started.elapsed() > patience {
             let page = browser.run("() => __fastproj.summary()", &[]).context("read the page")?;
             let problem = found["problem"].as_str().unwrap_or("Nothing on the page fits.");
-            bail!("{problem} The demo waited 10 seconds. {}", page.as_str().unwrap_or_default());
+            bail!("{problem} The demo waited {} seconds. {}", patience.as_secs(), page.as_str().unwrap_or_default());
         }
         thread::sleep(Duration::from_millis(60));
     }
