@@ -375,6 +375,19 @@ pub fn fingerprint(run: &Run) -> Result<String> {
     Ok(format!("{:x}", hash.finish()))
 }
 
+/// Forgets a merge that was cut short. All work of the run was committed before it began.
+pub fn undo_merge(run: &Run) -> Result<()> {
+    if git(&run.workspace, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok() {
+        git(&run.workspace, &["reset", "--quiet", "--hard", "HEAD"])?;
+    }
+    Ok(())
+}
+
+/// Whether the run made anything of its own, also when others made the same.
+pub fn has_commits(run: &Run) -> Result<bool> {
+    Ok(git(&run.workspace, &["rev-list", "--count", &format!("{}..HEAD", run.base)])? != "0")
+}
+
 /// Files the agent added, edited or deleted, relative to the workspace.
 pub fn changed_files(run: &Run) -> Result<Vec<String>> {
     let edited = git(

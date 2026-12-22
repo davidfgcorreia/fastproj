@@ -56,13 +56,16 @@ pub enum Start<'a> {
 }
 
 pub fn start(dir: &RunDir, run: &Run, start: Start) -> Result<Process> {
+    // Claude counts the limit from zero in every turn.
+    let left = run.options.budget_usd - run.cost_usd();
+    ensure!(left > 0.0, "It has spent its limit of ${}. Raise the limit to let it go on.", run.options.budget_usd);
     let append = |name| OpenOptions::new().create(true).append(true).open(dir.file(name));
     let mut command = tokio::process::Command::new("claude");
     command
         .args(["--print", "--verbose", "--output-format", "stream-json", "--restricted", "--strict-mcp-config"])
         .args(["--permission-mode", "acceptEdits", "--permission-prompts", "none"])
         .args(["--settings", &hooks::settings(dir)?.to_string()])
-        .args(["--max-budget-usd", &run.options.budget_usd.to_string()]);
+        .args(["--max-budget-usd", &left.to_string()]);
     let team = team(run);
     let (tools, rules) = match &team {
         Some(_) => (format!("{TOOLS},Agent"), format!("{RULES}\n\n{LEAD}")),

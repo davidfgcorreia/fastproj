@@ -182,7 +182,7 @@ export type Feature = {
   problem: string | null;
   cost_usd: number;
   busy: "thinking" | "splitting" | null;
-  progress: { number: number; status: TicketStatus; reason: string | null; cost_usd: number }[];
+  progress: { number: number; status: TicketStatus; reason: string | null; cost_usd: number; is_question: boolean }[];
   spent_usd: number;
 };
 const change = <T>(method: string, url: string, body?: object) =>
@@ -194,6 +194,8 @@ export const createFeature = () => post<Feature>("/api/features");
 export const saveDesign = (id: string, design: Design) => change<Feature>("PUT", feature(id), design);
 export const deleteFeature = (id: string) => change<null>("DELETE", feature(id));
 export const say = (id: string, text: string, about: string | null) => post<Feature>(`${feature(id)}/chat`, { text, about });
+export const acceptTicket = (id: string, ticket: number) => post<Feature>(`${feature(id)}/tickets/${ticket}/accept`);
+export const raiseLimit = (run: string, budget_usd: number) => post<Run>(`/api/runs/${run}/limit`, { budget_usd });
 export const retryChat = (id: string) => post<Feature>(`${feature(id)}/retry`);
 export const drawMockup = (id: string, block: string, wish: string) =>
   send(`${feature(id)}/mockups`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ block, wish }) });

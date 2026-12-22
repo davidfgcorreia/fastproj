@@ -1,6 +1,6 @@
 //! Gives tickets to agents, and joins what they finish.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -32,6 +32,8 @@ pub struct TicketView {
     pub status: Status,
     /// Why it needs the user.
     pub reason: Option<String>,
+    /// Whether the user can say that it is right as it is.
+    pub is_question: bool,
     pub cost_usd: f64,
 }
 
@@ -51,14 +53,24 @@ impl Features {
             }
             None if is_paused && feature.stage != Stage::Planned => (Status::Paused, None),
             None => (Status::ToDo, None),
+            Some(state) if ticket.next.is_some() && !is_active(state) => {
+                (if is_paused { Status::Paused } else { Status::ToDo }, None)
+            }
+            Some(State::Ready) if is_paused => (Status::Paused, None),
             Some(State::Working { .. } | State::Queued) => (Status::Working, None),
             Some(State::Checking | State::Ready) => (Status::Review, None),
             Some(State::NeedsYou { reason }) => (Status::NeedsYou, Some(reason.clone())),
             Some(State::Cancelled) if is_paused => (Status::Paused, None),
             Some(State::Cancelled) => (Status::NeedsYou, Some("It was stopped.".to_owned())),
         };
-        let cost_usd = run.map_or(0.0, |run| run.effort.cost_usd);
-        TicketView { number: ticket.number, status, reason, cost_usd }
+        let is_question = status == Status::NeedsYou && run.as_ref().is_some_and(|run| run.is_question());
+        TicketView {
+            number: ticket.number,
+            status,
+            reason,
+            is_question,
+            cost_usd: run.map_or(0.0, |run| run.cost_usd()),
+        }
     }
 
     /// The user approves the tickets. `drive` has to follow.
@@ -84,17 +96,27 @@ impl Features {
             let (features, feature) = (self.clone(), id.clone());
             let step = tokio::task::spawn_blocking(move || features.step(&feature)).await;
             match step.map_err(anyhow::Error::from).flatten() {
-                Ok(Some(runs)) => runs.into_iter().for_each(drive_run),
+                Ok(Some(runs)) => {
+                    runs.into_iter().for_each(drive_run);
+                    if self.get(&id).is_ok_and(|feature| feature.problem.is_some()) {
+                        let _ = self.update(&id, |feature| {
+                            feature.problem = None;
+                            Ok(())
+                        });
+                    }
+                }
                 Ok(None) => break,
                 Err(error) => {
                     let text = format!("{error:#}");
-                    let save = self.update(&id, |feature| {
-                        feature.problem = Some(text);
-                        Ok(())
-                    });
-                    // The feature was deleted, or cannot be saved.
-                    if save.is_err() {
+                    if !self.exists(&id) {
                         break;
+                    }
+                    // When it cannot be saved, for example because the disk is full, the next round tries again.
+                    if let Err(error) = self.update(&id, |feature| {
+                        feature.problem = Some(text.clone());
+                        Ok(())
+                    }) {
+                        eprintln!("could not save a feature: {text}: {error:#}");
                     }
                 }
             }
@@ -105,6 +127,8 @@ impl Features {
 
     /// Does what can be done now, and returns the runs that go on. `None` when there is nothing left to give out.
     fn step(&self, id: &str) -> Result<Option<Vec<RunDir>>> {
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
         let feature = self.get(id)?;
         let Stage::Building { base, branch, whole, paused } = &feature.stage else { return Ok(None) };
         if whole.is_some() {
@@ -118,94 +142,147 @@ impl Features {
             return self.finish(&feature, base, &tip).map(|run| Some(vec![run]));
         }
 
-        let mut active = 0;
+        // Finished work keeps the place of its agent until it is joined, because that can need the agent again.
+        let mut busy = 0;
         let mut ready = Vec::new();
+        let mut waiting = Vec::new();
         // Another ticket that already took in the newest work goes first.
         let mut is_joining = false;
         for ticket in feature.tickets.iter().filter(|ticket| !ticket.is_joined && ticket.problem.is_none()) {
             let Some(dir) = ticket.run.as_ref().and_then(|run| self.runs.get(run).ok()) else { continue };
             let run = dir.run()?;
             if is_active(&run.state) || !dir.is_still()? {
-                active += 1;
-                is_joining |= run.base == tip && tip != *base;
-            } else if run.state == State::Ready && !ticket.is_paused {
+                busy += 1;
+                is_joining |= run.incoming.is_some() || run.taken_in.as_ref() == Some(&tip);
+            } else if ticket.is_paused {
+            } else if let Some(next) = &ticket.next {
+                waiting.push((ticket.number, dir, next));
+            } else if run.state == State::Ready {
                 ready.push((ticket, dir, run));
             }
         }
+        ready.sort_by_key(|(_, _, run)| run.base != tip);
 
         let mut going = Vec::new();
         for (ticket, dir, run) in ready {
-            let done = (|| -> Result<Option<RunDir>> {
+            let is_free = busy < AGENTS;
+            busy += 1;
+            let mut work = || -> Result<Next> {
+                let commit = self.runs.finished_commit(&run.id)?;
+                // The branch can have moved without this being noted. Others can also have made the same change.
+                if is_part_of(self.runs.repo(), &commit, &tip)? {
+                    return Ok(Next::Joined);
+                }
                 let serious = dir.serious_findings();
                 if !ticket.is_corrected && !serious.is_empty() {
-                    self.update(id, |feature| {
-                        feature.ticket_mut(ticket.number)?.is_corrected = true;
-                        Ok(())
-                    })?;
+                    if !is_free {
+                        return Ok(Next::Wait);
+                    }
+                    self.change(id, ticket.number, |ticket| ticket.is_corrected = true)?;
                     dir.fix(&serious, "")?;
-                    return Ok(Some(dir));
+                    return Ok(Next::Goes);
                 }
                 if run.base == tip {
-                    let commit = self.runs.finished_commit(&run.id)?;
+                    self.ensure_not_open(branch)?;
                     // Names the old commit too, so that the branch only moves from where it was.
                     git(self.runs.repo(), &["update-ref", &format!("refs/heads/{branch}"), &commit, &tip])?;
-                    self.update(id, |feature| {
-                        feature.ticket_mut(ticket.number)?.is_joined = true;
-                        Ok(())
-                    })?;
-                    return Ok(None);
+                    return Ok(Next::Joined);
                 }
-                if is_joining {
-                    return Ok(None);
+                if is_joining || !is_free {
+                    return Ok(Next::Wait);
                 }
                 self.runs.catch_up(&run.id, &tip)?;
-                Ok(Some(dir))
-            })();
-            match done {
-                Ok(Some(run)) => {
-                    is_joining = true;
-                    going.push(run);
+                is_joining = true;
+                Ok(Next::Goes)
+            };
+            match work() {
+                Ok(Next::Goes) => going.push(dir),
+                Ok(Next::Wait) => {}
+                Ok(Next::Joined) => {
+                    self.change(id, ticket.number, |ticket| ticket.is_joined = true)?;
+                    // The branch has moved, so the others are looked at again.
+                    return Ok(Some(going));
                 }
-                Ok(None) if run.base == tip => return Ok(Some(going)),
-                Ok(None) => {}
-                Err(error) => self.update(id, |feature| {
-                    feature.ticket_mut(ticket.number)?.problem = Some(format!("{error:#}"));
-                    Ok(())
-                })?,
+                Err(error) => self.change(id, ticket.number, |ticket| ticket.problem = Some(format!("{error:#}")))?,
             }
         }
 
-        active += going.len();
+        for (number, dir, next) in waiting {
+            if busy >= AGENTS {
+                break;
+            }
+            let start = if next.is_empty() { dir.try_again() } else { dir.resume(next) };
+            self.change(id, number, |ticket| {
+                ticket.next = None;
+                ticket.problem = start.as_ref().err().map(|error| format!("{error:#}"));
+            })?;
+            if start.is_ok() {
+                going.push(dir);
+                busy += 1;
+            }
+        }
+
         for ticket in &feature.tickets {
             let is_free = ticket.waits_for.iter().all(|other| feature.ticket(*other).is_ok_and(|it| it.is_joined));
-            if active < AGENTS && ticket.run.is_none() && !ticket.is_paused && ticket.problem.is_none() && is_free {
+            if busy < AGENTS && ticket.run.is_none() && !ticket.is_paused && ticket.problem.is_none() && is_free {
                 match self.give_out(&feature, ticket, &tip) {
                     Ok(run) => going.push(run),
-                    Err(error) => self.update(id, |feature| {
-                        feature.ticket_mut(ticket.number)?.problem = Some(format!("{error:#}"));
-                        Ok(())
-                    })?,
+                    Err(error) => {
+                        self.change(id, ticket.number, |ticket| ticket.problem = Some(format!("{error:#}")))?
+                    }
                 }
-                active += 1;
+                busy += 1;
             }
         }
         Ok(Some(going))
     }
 
-    fn give_out(&self, feature: &Feature, ticket: &Ticket, tip: &str) -> Result<RunDir> {
-        let run = self.runs.assign(Assignment {
-            design: feature.brief(ticket),
-            options: Options { model: ticket.model.clone(), budget_usd: ticket.budget_usd, team: false, review: true },
-            part: PartOf { feature: feature.id.clone(), ticket: Some(ticket.number) },
-            commit: tip.to_owned(),
-            base: tip.to_owned(),
-            mockups: self.pages(feature, &ticket.blocks)?,
-        })?;
-        let name = run.run()?.id;
-        self.update(&feature.id, |feature| {
-            feature.ticket_mut(ticket.number)?.run = Some(name);
+    fn change(&self, id: &str, number: u32, change: impl FnOnce(&mut Ticket)) -> Result<()> {
+        self.update(id, |feature| {
+            change(feature.ticket_mut(number)?);
             Ok(())
-        })?;
+        })
+    }
+
+    /// Moving a branch that is open in a folder would make its files look changed there.
+    fn ensure_not_open(&self, branch: &str) -> Result<()> {
+        let folders = git(self.runs.repo(), &["worktree", "list", "--porcelain"])?;
+        let is_this = |part: &&str| part.lines().any(|line| line == format!("branch refs/heads/{branch}"));
+        let open = folders.split("\n\n").find(is_this).and_then(|part| part.lines().next());
+        let folder = open.map(|line| line.trim_start_matches("worktree ")).unwrap_or_default();
+        ensure!(
+            open.is_none(),
+            "the branch {branch} is open in {folder}. Switch to another branch there, then try again"
+        );
+        Ok(())
+    }
+
+    /// The run that already has this part of the feature, when fastproj stopped before that was noted.
+    fn existing(&self, part: &PartOf) -> Result<Option<RunDir>> {
+        let runs = self.runs.list()?.into_iter();
+        Ok(runs.filter(|dir| dir.run().is_ok_and(|run| run.part.as_ref() == Some(part))).next_back())
+    }
+
+    fn give_out(&self, feature: &Feature, ticket: &Ticket, tip: &str) -> Result<RunDir> {
+        let part = PartOf { feature: feature.id.clone(), ticket: Some(ticket.number) };
+        let run = match self.existing(&part)? {
+            Some(run) => run,
+            None => self.runs.assign(Assignment {
+                design: feature.brief(ticket),
+                options: Options {
+                    model: ticket.model.clone(),
+                    budget_usd: ticket.budget_usd,
+                    team: false,
+                    review: true,
+                },
+                part,
+                commit: tip.to_owned(),
+                base: tip.to_owned(),
+                mockups: self.pages(feature, &ticket.blocks)?,
+            })?,
+        };
+        let name = run.run()?.id;
+        self.change(&feature.id, ticket.number, |ticket| ticket.run = Some(name))?;
         Ok(run)
     }
 
@@ -216,14 +293,18 @@ impl Features {
 
     /// One agent reads everything together, and the whole feature is tested, shown and measured.
     fn finish(&self, feature: &Feature, base: &str, tip: &str) -> Result<RunDir> {
-        let run = self.runs.assign(Assignment {
-            design: feature.design.clone(),
-            options: Options::default(),
-            part: PartOf { feature: feature.id.clone(), ticket: None },
-            commit: tip.to_owned(),
-            base: base.to_owned(),
-            mockups: Vec::new(),
-        })?;
+        let part = PartOf { feature: feature.id.clone(), ticket: None };
+        let run = match self.existing(&part)? {
+            Some(run) => run,
+            None => self.runs.assign(Assignment {
+                design: feature.design.clone(),
+                options: Options::default(),
+                part,
+                commit: tip.to_owned(),
+                base: base.to_owned(),
+                mockups: Vec::new(),
+            })?,
+        };
         let name = run.run()?.id;
         self.update(&feature.id, |feature| {
             if let Stage::Building { whole, .. } = &mut feature.stage {
@@ -236,6 +317,8 @@ impl Features {
 
     /// Stops one ticket, or all of them, until `resume`.
     pub fn pause(&self, id: &str, number: Option<u32>) -> Result<()> {
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
         self.set_paused(id, number, true)?;
         let feature = self.get(id)?;
         let whole = match &feature.stage {
@@ -245,7 +328,10 @@ impl Features {
         let tickets =
             feature.tickets.iter().filter(|ticket| !ticket.is_joined && number.is_none_or(|it| it == ticket.number));
         for run in tickets.filter_map(|ticket| ticket.run.clone()).chain(whole) {
-            self.runs.get(&run)?.cancel()?;
+            // One whose folder is gone has nothing to stop.
+            if let Ok(run) = self.runs.get(&run) {
+                run.cancel()?;
+            }
         }
         Ok(())
     }
@@ -263,63 +349,98 @@ impl Features {
         })
     }
 
-    /// Lets paused tickets go on, and tries again what went wrong. Returns the runs that go on.
-    pub fn resume(&self, id: &str, number: Option<u32>) -> Result<Vec<RunDir>> {
+    /// Lets paused tickets go on, and tries again what went wrong. Tickets go on in `drive`, which has to follow.
+    /// Returns the run of the whole feature when that goes on.
+    pub fn resume(&self, id: &str, number: Option<u32>) -> Result<Option<RunDir>> {
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
         self.set_paused(id, number, false)?;
+        self.update(id, |feature| {
+            let is_meant = |ticket: &&mut Ticket| {
+                !ticket.is_joined && number.map_or(!ticket.is_paused, |number| number == ticket.number)
+            };
+            for ticket in feature.tickets.iter_mut().filter(is_meant) {
+                let run = ticket.run.as_ref().and_then(|run| self.runs.get(run).and_then(|run| run.run()).ok());
+                match run {
+                    None => ticket.run = None,
+                    // Work that is finished only has to be joined. All together, only what was stopped goes on.
+                    Some(run) if run.state != State::Ready && (number.is_some() || run.state == State::Cancelled) => {
+                        ticket.next.get_or_insert_default();
+                    }
+                    Some(_) => {}
+                }
+                ticket.problem = None;
+            }
+            Ok(())
+        })?;
         let feature = self.get(id)?;
-        let is_meant =
-            |ticket: &&Ticket| !ticket.is_joined && number.map_or(!ticket.is_paused, |number| number == ticket.number);
-        let mut started = Vec::new();
-        for ticket in feature.tickets.iter().filter(is_meant) {
-            let dir = ticket.run.as_ref().and_then(|run| self.runs.get(run).ok());
-            let going = dir.as_ref().map_or(Ok(false), go_on);
+        let (Stage::Building { whole: Some(run), .. }, None) = (&feature.stage, number) else { return Ok(None) };
+        let Ok(run) = self.runs.get(run) else {
+            // Without it, `drive` makes another one.
             self.update(id, |feature| {
-                let ticket = feature.ticket_mut(ticket.number)?;
-                // One that cannot go on must not hold back the others.
-                ticket.problem = going.as_ref().err().map(|error| format!("{error:#}"));
-                if dir.is_none() {
-                    ticket.run = None;
+                if let Stage::Building { whole, .. } = &mut feature.stage {
+                    *whole = None;
                 }
                 Ok(())
             })?;
-            started.extend(dir.filter(|_| going.is_ok_and(|going| going)));
+            return Ok(None);
+        };
+        if run.run()?.state != State::Cancelled {
+            return Ok(None);
         }
-        if let (Stage::Building { whole: Some(run), .. }, None) = (&feature.stage, number) {
-            let dir = self.runs.get(run)?;
-            if go_on(&dir)? {
-                started.push(dir);
-            }
-        }
-        Ok(started)
+        run.try_again()?;
+        Ok(Some(run))
     }
 
-    /// Tells the agent of a ticket something. A ticket without an agent keeps it for later.
+    /// Tells the agent of a ticket something. One that works stops and reads it. Another hears it when it may work again,
+    /// and a ticket without an agent keeps it for later. Returns the run when it goes on right away.
     pub fn tell(&self, id: &str, number: u32, message: &str) -> Result<Option<RunDir>> {
-        ensure!(!message.trim().is_empty(), "write a message first");
+        let message = message.trim();
+        ensure!(!message.is_empty(), "write a message first");
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
         let feature = self.get(id)?;
         let ticket = feature.ticket(number)?;
         ensure!(!ticket.is_joined, "this ticket is done. Add a ticket, or tell the agent that finishes the feature");
         let run = ticket.run.as_ref().map(|run| self.runs.get(run)).transpose()?;
-        self.update(id, |feature| {
-            let ticket = feature.ticket_mut(number)?;
+        let working = match run.clone() {
+            Some(run) if is_active(&run.run()?.state) => Some(run),
+            _ => None,
+        };
+        self.change(id, number, |ticket| {
             ticket.problem = None;
-            match &run {
-                Some(_) => ticket.is_paused = false,
-                None => ticket.description += &format!("\n\n{}", message.trim()),
+            if run.is_none() {
+                ticket.description += &format!("\n\n{message}");
+                return;
             }
-            Ok(())
+            ticket.is_paused = false;
+            if working.is_none() {
+                let earlier = ticket.next.take().filter(|text| !text.is_empty());
+                ticket.next = Some(earlier.map_or(message.to_owned(), |text| format!("{text}\n\n{message}")));
+            }
         })?;
-        if let Some(run) = &run {
+        if let Some(run) = &working {
             run.interrupt(message)?;
         }
+        Ok(working)
+    }
+
+    /// The user says that a ticket is right as it is. Returns its run, which is checked again.
+    pub fn accept(&self, id: &str, number: u32) -> Result<RunDir> {
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
+        let feature = self.get(id)?;
+        let run = self.runs.get(feature.ticket(number)?.run.as_ref().context("nobody works on this ticket yet")?)?;
+        run.accept()?;
         Ok(run)
     }
 
     /// Removes the runs and the branch of a feature.
     pub(super) fn clean_up(&self, feature: &Feature) -> Result<()> {
-        let Stage::Building { branch, whole, .. } = &feature.stage else { return Ok(()) };
-        let runs = feature.tickets.iter().filter_map(|ticket| ticket.run.as_ref()).chain(whole);
-        let runs: Vec<_> = runs.filter_map(|run| self.runs.get(run).ok()).collect();
+        let Stage::Building { branch, .. } = &feature.stage else { return Ok(()) };
+        self.ensure_not_open(branch)?;
+        let is_own = |dir: &RunDir| dir.run().is_ok_and(|run| run.part.is_some_and(|part| part.feature == feature.id));
+        let runs: Vec<_> = self.runs.list()?.into_iter().filter(is_own).collect();
         for run in &runs {
             ensure!(run.is_still()?, "pause the feature before you delete it");
         }
@@ -334,13 +455,17 @@ impl Features {
     }
 }
 
-/// Continues a run that was stopped. Returns whether it was.
-fn go_on(run: &RunDir) -> Result<bool> {
-    let is_stopped = run.run()?.state == State::Cancelled;
-    if is_stopped {
-        run.go_on("Continue where you stopped.")?;
-    }
-    Ok(is_stopped)
+enum Next {
+    /// Its work is on the branch of the feature.
+    Joined,
+    /// Its run goes on.
+    Goes,
+    /// Another ticket goes first.
+    Wait,
+}
+
+fn is_part_of(repo: &Path, commit: &str, tip: &str) -> Result<bool> {
+    Ok(git(repo, &["rev-list", "--count", &format!("{tip}..{commit}")])? == "0")
 }
 
 /// Moves a run forward in the background.

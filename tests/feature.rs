@@ -57,6 +57,17 @@ fn sh(directory: &Path, script: &str) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// Waits at the first command that contains the text in the file `hold` of the lab, until that file is gone.
+const GIT: &str = r#"#!/bin/sh
+lab=$PWD
+while [ "$lab" != / ] && [ ! -f "$lab/hold" ]; do lab=$(dirname "$lab"); done
+if [ "$lab" != / ]; then
+  want=$(cat "$lab/hold" 2>/dev/null)
+  case "$*" in *"$want"*) if mkdir "$lab/held" 2>/dev/null; then while [ -f "$lab/hold" ]; do sleep 0.05; done; fi;; esac
+fi
+PATH=${PATH#*:} exec git "$@"
+"#;
+
 /// A repo whose only check fails while there is a `bad.txt`, or both an `x.txt` and a `y.txt`.
 fn lab() -> Lab {
     static FAKE_AGENT: Once = Once::new();
@@ -65,6 +76,8 @@ fn lab() -> Lab {
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("claude"), AGENT).unwrap();
         fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(bin.join("git"), GIT).unwrap();
+        fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
         let path = env::join_paths([bin].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap()))).unwrap();
         // SAFETY: every test calls this before it does anything else, and nothing changes the environment later.
         unsafe { env::set_var("PATH", path) };
@@ -116,7 +129,7 @@ impl Lab {
     }
 
     async fn until(&self, id: &str, is_reached: impl Fn(&Value) -> bool) {
-        for _ in 0..600 {
+        for _ in 0..1200 {
             if is_reached(&self.view(id)) {
                 return;
             }
@@ -135,6 +148,50 @@ impl Lab {
         .await;
         let Stage::Building { whole: Some(run), .. } = self.features.get(id).unwrap().stage else { panic!() };
         self.runs.get(&run).unwrap().run().unwrap()
+    }
+
+    /// Stops fastproj's work at a git command, which makes a race happen every time.
+    fn hold(&self, command: &str) {
+        fs::write(self.dir.path().join("hold"), command).unwrap();
+    }
+
+    async fn until_held(&self) {
+        for _ in 0..600 {
+            if self.dir.path().join("held").exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the command never ran");
+    }
+
+    fn release(&self) {
+        fs::remove_file(self.dir.path().join("hold")).unwrap();
+        fs::remove_dir(self.dir.path().join("held")).unwrap();
+    }
+
+    /// Does something while fastproj is held at a command, and lets it go on.
+    async fn meanwhile<T: Send + 'static>(&self, work: impl FnOnce(&Features) -> T + Send + 'static) -> T {
+        self.until_held().await;
+        let features = self.features.clone();
+        let done = tokio::task::spawn_blocking(move || work(&features));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        self.release();
+        done.await.unwrap()
+    }
+
+    fn resume(&self, id: &str, number: Option<u32>) {
+        self.features.resume(id, number).unwrap().into_iter().for_each(drive_run);
+        tokio::spawn(self.features.clone().drive(id.to_owned()));
+    }
+
+    async fn until_status(&self, id: &str, number: usize, status: &str) {
+        self.until(id, |view| view["progress"][number - 1]["status"] == status).await;
+    }
+
+    fn active(&self) -> usize {
+        let is_active = |state| matches!(state, State::Working { .. } | State::Queued | State::Checking);
+        self.runs.list().unwrap().iter().filter(|run| is_active(run.run().unwrap().state)).count()
     }
 
     fn on_branch(&self, id: &str) -> String {
@@ -358,4 +415,318 @@ async fn a_deleted_feature_leaves_nothing_behind() {
     lab.features.delete(&id).unwrap();
     assert_eq!(sh(&lab.repo, "git branch --list 'fastproj/*'"), "");
     assert!(lab.runs.list().unwrap().is_empty() && lab.features.list().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_whose_change_others_already_made_is_done() {
+    let lab = lab();
+    let same = "echo same > same.txt";
+    let id = lab.planned(vec![ticket(1, same, &[]), ticket(2, same, &[]), ticket(3, "echo c > c.txt", &[2])]);
+    lab.build(&id);
+    assert_eq!(lab.until_whole(&id).await.state, State::Ready);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_accepts_what_only_a_person_can_judge() {
+    let lab = lab();
+    let id = lab.planned(vec![
+        ticket(1, "echo '{}' > vitest.config.ts", &[]),
+        ticket(2, "touch bad.txt", &[]),
+        ticket(3, "true", &[]),
+    ]);
+    lab.build(&id);
+    for number in 1..=3 {
+        lab.until_status(&id, number, "needs-you").await;
+    }
+    let is_question = |number: usize| lab.view(&id)["progress"][number - 1]["is_question"] == true;
+    assert_eq!([1, 2, 3].map(is_question), [true, false, true]);
+    assert!(lab.features.accept(&id, 2).is_err(), "failing tests were accepted");
+    for number in [1, 3] {
+        drive_run(lab.features.accept(&id, number).unwrap());
+        lab.until_status(&id, number as usize, "done").await;
+    }
+    assert!(lab.on_branch(&id).contains("vitest.config.ts"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_counts_only_for_what_the_user_saw() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo '{}' > vitest.config.ts", &[]), ticket(2, "touch bad.txt", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    let run = lab.run_of(&id, 1);
+    run.accept().unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    run.resume("sh:echo '{ weaker }' > vitest.config.ts").unwrap();
+    run.drive().await.unwrap();
+    assert!(matches!(run.run().unwrap().state, State::NeedsYou { .. }), "a later change was accepted unseen");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_died_is_started_again() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt; kill -9 $PPID", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    lab.resume(&id, Some(1));
+    lab.until_status(&id, 1, "done").await;
+    assert!(lab.on_branch(&id).contains("continued.txt"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resumed_tickets_and_messages_wait_for_a_free_agent() {
+    let lab = lab();
+    let mut tickets: Vec<_> = (1..=5).map(|number| ticket(number, "sleep 60", &[])).collect();
+    tickets.insert(0, ticket(6, "touch bad.txt", &[]));
+    let id = lab.planned(tickets);
+    lab.build(&id);
+    lab.until(&id, |view| view["progress"][0]["status"] == "needs-you").await;
+    let three = |view: &Value| {
+        view["progress"].as_array().unwrap().iter().filter(|ticket| ticket["status"] == "working").count() == 3
+    };
+    lab.until(&id, three).await;
+    let first =
+        lab.features.get(&id).unwrap().tickets.iter().find(|it| it.run.is_some() && it.number != 6).unwrap().number;
+    lab.features.pause(&id, Some(first)).unwrap();
+    lab.until(&id, three).await;
+    lab.resume(&id, Some(first));
+    assert!(lab.features.tell(&id, 6, "sh:rm bad.txt; echo told > told.txt").unwrap().is_none());
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(lab.active() <= 3, "{} agents work at once", lab.active());
+    }
+    // The message is not lost while it waits.
+    let others: Vec<_> =
+        lab.features.get(&id).unwrap().tickets.iter().map(|it| it.number).filter(|it| *it != 6).collect();
+    for number in others {
+        lab.features.pause(&id, Some(number)).unwrap();
+    }
+    lab.until(&id, |view| view["progress"][0]["status"] == "done").await;
+    assert!(lab.on_branch(&id).contains("told.txt"));
+    lab.features.pause(&id, None).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_does_while_a_ticket_is_given_out_counts() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "sleep 60", &[])]);
+    lab.hold("worktree add");
+    lab.build(&id);
+    let feature = id.clone();
+    lab.meanwhile(move |features| features.tell(&feature, 1, "Leave the billing alone").map(|_| ())).await.unwrap();
+    lab.until(&id, |_| lab.run_of(&id, 1).run().unwrap().messages == ["Leave the billing alone"]).await;
+    lab.features.pause(&id, None).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_while_a_ticket_is_given_out_stops_it() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    lab.hold("worktree add");
+    lab.build(&id);
+    let feature = id.clone();
+    lab.meanwhile(move |features| features.pause(&feature, None)).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!((lab.statuses(&id), lab.active()), (vec![json!("paused")], 0));
+    lab.resume(&id, None);
+    assert_eq!(lab.until_whole(&id).await.state, State::Ready);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_while_a_ticket_takes_in_the_others_keeps_its_agent_still() {
+    let lab = lab();
+    let id =
+        lab.planned(vec![ticket(1, "echo one > shared.txt", &[]), ticket(2, "sleep 2; echo two > shared.txt", &[])]);
+    lab.hold("rerere.enabled=false merge");
+    lab.build(&id);
+    let feature = id.clone();
+    lab.meanwhile(move |features| features.pause(&feature, Some(2))).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let run = lab.run_of(&id, 2);
+    assert_eq!((run.run().unwrap().effort.turns, lab.statuses(&id)[1].clone()), (2, json!("paused")));
+    lab.resume(&id, Some(2));
+    lab.until_whole(&id).await;
+    assert!(!sh(&lab.repo, &format!("git show fastproj/feature-{id}:shared.txt")).contains("<<<"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feature_deleted_while_a_ticket_is_given_out_leaves_no_agent() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "sleep 60", &[])]);
+    lab.hold("worktree add");
+    lab.build(&id);
+    let feature = id.clone();
+    let deleted = lab.meanwhile(move |features| features.delete(&feature)).await;
+    assert!(deleted.unwrap_err().to_string().contains("pause the feature"));
+    lab.features.pause(&id, None).unwrap();
+    lab.until(&id, |_| lab.run_of(&id, 1).is_still().unwrap()).await;
+    lab.features.delete(&id).unwrap();
+    assert!(lab.runs.list().unwrap().is_empty() && lab.features.list().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_while_its_ticket_is_joined_is_refused() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[]), ticket(2, "sleep 60", &[])]);
+    lab.features.build(&id).unwrap();
+    lab.hold("update-ref");
+    tokio::spawn(lab.features.clone().drive(id.clone()));
+    let feature = id.clone();
+    let told = lab.meanwhile(move |features| features.tell(&feature, 1, "Also this").map(|_| ())).await;
+    assert!(told.unwrap_err().to_string().contains("this ticket is done"));
+    lab.features.pause(&id, None).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_added_while_the_last_agent_starts_is_refused() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+    lab.hold("fastproj/whole-");
+    lab.build(&id);
+    let (feature, extra) = (id.clone(), serde_json::from_value(ticket(0, "echo c > c.txt", &[])).unwrap());
+    let added = lab.meanwhile(move |features| features.write_ticket(&feature, extra)).await;
+    assert!(added.unwrap_err().to_string().contains("all tickets are done"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_could_not_be_saved_is_found_again() {
+    for command in ["update-ref", "worktree add"] {
+        let lab = lab();
+        let id = lab.planned(vec![ticket(1, "echo a > a.txt", &[])]);
+        lab.features.build(&id).unwrap();
+        lab.hold(command);
+        tokio::spawn(lab.features.clone().drive(id.clone()));
+        lab.until_held().await;
+        let folder = lab.runs.folder().join("features").join(&id);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        lab.release();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(lab.until_whole(&id).await.state, State::Ready);
+        assert_eq!(lab.runs.list().unwrap().len(), 2, "a ticket got two agents");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_ticket_does_not_wait_for_an_unrelated_one() {
+    let lab = lab();
+    let id = lab.planned(vec![
+        ticket(1, "echo a > a.txt", &[]),
+        ticket(2, "sleep 4; echo b > b.txt", &[]),
+        ticket(3, "sleep 60", &[1]),
+    ]);
+    lab.build(&id);
+    lab.until_status(&id, 2, "done").await;
+    assert_eq!(lab.statuses(&id)[2], "working");
+    lab.features.pause(&id, None).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_branch_that_is_open_in_a_folder_is_not_moved() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "sleep 1; echo a > a.txt", &[])]);
+    lab.build(&id);
+    sh(&lab.repo, &format!("git checkout -q fastproj/feature-{id}"));
+    lab.until_status(&id, 1, "needs-you").await;
+    assert_eq!(sh(&lab.repo, "git status --short"), "");
+    assert!(lab.view(&id)["progress"][0]["reason"].as_str().unwrap().contains("is open in"));
+    assert!(lab.features.delete(&id).is_err());
+    sh(&lab.repo, "git checkout -q -");
+    lab.resume(&id, Some(1));
+    assert_eq!(lab.until_whole(&id).await.state, State::Ready);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_dollar_counts_towards_the_limit() {
+    let lab = lab();
+    let mut small = ticket(1, "touch bad.txt", &[]);
+    small["budget_usd"] = json!(0.5);
+    let id = lab.planned(vec![small]);
+    let mut limited = lab.features.get(&id).unwrap().tickets[0].clone();
+    limited.budget_usd = 0.5;
+    lab.features.write_ticket(&id, limited).unwrap();
+    lab.build(&id);
+    lab.until_status(&id, 1, "needs-you").await;
+    lab.features.tell(&id, 1, "sh:rm bad.txt; echo a > a.txt").unwrap();
+    lab.until(&id, |view| view["progress"][0]["reason"].as_str().is_some_and(|it| it.contains("limit of $0.5"))).await;
+    let run = lab.run_of(&id, 1);
+    run.raise_limit(5.0).unwrap();
+    lab.features.tell(&id, 1, "sh:rm bad.txt; echo a > a.txt").unwrap();
+    lab.until_status(&id, 1, "done").await;
+    // The review costs money too.
+    assert_eq!(lab.view(&id)["progress"][0]["cost_usd"], 0.6);
+}
+
+struct Server(std::process::Child);
+
+impl Server {
+    fn start(folder: &Path) -> Self {
+        let program = env!("CARGO_BIN_EXE_fastproj");
+        let mut command = Command::new(program);
+        command.args(["open", "repo", "--port", "0"]).current_dir(folder).env("FASTPROJ_DATA", folder.join("data"));
+        Self(command.stdout(std::process::Stdio::null()).spawn().unwrap())
+    }
+
+    /// What Ctrl+C does.
+    fn stop(mut self) {
+        sh(Path::new("/"), &format!("kill -INT {}", self.0.id()));
+        self.0.wait().unwrap();
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_a_ticket_takes_in_the_others_starts_that_again() {
+    // The second one is after the merge, and before its conflicts are noted.
+    for (command, ours, theirs) in [
+        ("rerere.enabled=false merge", "echo x > x.txt", "echo y > y.txt"),
+        ("conflict-marker-size", "echo one > shared.txt", "echo two > shared.txt"),
+        ("add --all :/", "echo x > x.txt", "echo y > y.txt"),
+    ] {
+        let lab = lab();
+        let id = lab.planned(vec![ticket(1, ours, &[]), ticket(2, &format!("sleep 2; {theirs}"), &[])]);
+        lab.features.build(&id).unwrap();
+        lab.hold(command);
+        let Lab { features, runs, repo, dir } = lab;
+        let data = runs.folder().to_owned();
+        drop((features, runs));
+        let server = Server::start(dir.path());
+        for _ in 0..600 {
+            if dir.path().join("held").exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(dir.path().join("held").exists(), "{command} never ran");
+        server.stop();
+        fs::remove_file(dir.path().join("hold")).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _server = Server::start(dir.path());
+        let ticket = || {
+            let text = fs::read(data.join("features").join(&id).join("feature.json")).unwrap();
+            let feature: Value = serde_json::from_slice(&text).unwrap();
+            let run = data.join(feature["tickets"][1]["run"].as_str().unwrap()).join("run.json");
+            let run: Run = serde_json::from_slice(&fs::read(run).unwrap()).unwrap();
+            (feature["tickets"][1]["is_joined"] == true, run.state)
+        };
+        for _ in 0..600 {
+            if matches!(ticket(), (true, _) | (_, State::NeedsYou { .. })) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let branch = sh(&repo, &format!("git archive fastproj/feature-{id} | tar xO"));
+        assert!(!branch.contains("<<<<<<<"), "conflicts were joined after a stop at {command}");
+        let files = sh(&repo, &format!("git ls-tree --name-only fastproj/feature-{id}"));
+        assert!(!(files.contains("x.txt") && files.contains("y.txt")), "unchecked work was joined after {command}");
+        // Files that fail together are for the user, and settled conflicts are joined.
+        assert_eq!(ticket().0, command == "conflict-marker-size", "{command}: {:?}", ticket().1);
+    }
 }

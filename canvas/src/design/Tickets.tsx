@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type Feature, pauseFeature, resumeFeature, tellTicket, type Ticket, type TicketStatus, writeTicket } from "../api";
+import { type Feature, pauseFeature, acceptTicket, raiseLimit, resumeFeature, tellTicket, type Ticket, type TicketStatus, writeTicket } from "../api";
 import { Prose } from "../Prose";
 import { go } from "../route";
 import { Composer } from "./Chat";
@@ -109,6 +109,12 @@ export function TicketPanel({ feature, ticket, onChange, onBlock, onClose }: {
           {isStopped ? <button className="action" disabled={isBusy} onClick={() => act(resumeFeature(feature.id, ticket.number))}>Resume</button>
             : <button className="action" disabled={isBusy} onClick={() => act(pauseFeature(feature.id, ticket.number))}>Pause</button>}
           {view?.status === "needs-you" && !isStopped && <button className="action" disabled={isBusy} onClick={() => act(resumeFeature(feature.id, ticket.number))}>Try again</button>}
+          {view?.is_question && <button className="action primary" disabled={isBusy} onClick={() => act(acceptTicket(feature.id, ticket.number))}>It is right as it is</button>}
+          {ticket.run && view?.reason?.includes("Raise the limit") && (
+            <button className="action primary" disabled={isBusy} onClick={() => ticket.run && act(
+              raiseLimit(ticket.run, Math.ceil(view.cost_usd) + 10).then(() => resumeFeature(feature.id, ticket.number)),
+            )}>Allow ${Math.ceil(view.cost_usd) + 10} in total</button>
+          )}
           {ticket.run && <button className="action" onClick={() => ticket.run && go({ type: "run", id: ticket.run })}>See its work</button>}
         </p>
       )}

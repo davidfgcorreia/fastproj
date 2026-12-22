@@ -35,6 +35,8 @@ pub struct Features {
     /// Features whose tickets are being given out.
     pub(super) driven: Mutex<BTreeSet<String>>,
     writer: Mutex<()>,
+    /// One for each feature. Held by everything that gives out, stops or joins work, so that they never overlap.
+    turns: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -80,6 +82,7 @@ impl Features {
             busy: Mutex::default(),
             driven: Mutex::default(),
             writer: Mutex::default(),
+            turns: Mutex::default(),
         };
         for feature in features.list()? {
             // Nobody draws these any more.
@@ -112,6 +115,14 @@ impl Features {
         Ok(found)
     }
 
+    pub(super) fn turn(&self, id: &str) -> Arc<Mutex<()>> {
+        lock(&self.turns).entry(id.to_owned()).or_default().clone()
+    }
+
+    pub(super) fn exists(&self, id: &str) -> bool {
+        self.file(id).exists()
+    }
+
     pub fn get(&self, id: &str) -> Result<Feature> {
         ensure!(id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "invalid feature id");
         let text = fs::read(self.file(id)).with_context(|| format!("there is no feature {id}"))?;
@@ -126,7 +137,7 @@ impl Features {
             _ => None,
         };
         let spent_usd =
-            progress.iter().map(|ticket| ticket.cost_usd).sum::<f64>() + whole.map_or(0.0, |run| run.effort.cost_usd);
+            progress.iter().map(|ticket| ticket.cost_usd).sum::<f64>() + whole.map_or(0.0, |run| run.cost_usd());
         Ok(View { busy: lock(&self.busy).get(id).copied(), feature, progress, spent_usd })
     }
 
@@ -196,6 +207,8 @@ impl Features {
 
     pub fn delete(&self, id: &str) -> Result<()> {
         ensure!(!lock(&self.busy).contains_key(id), "wait until Claude has answered");
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
         let feature = self.get(id)?;
         self.clean_up(&feature)?;
         fs::remove_dir_all(self.dir.join(&feature.id)).context("remove the feature")
@@ -382,6 +395,8 @@ impl Features {
 
     /// Saves a ticket that has not started. One with a new number is added.
     pub fn write_ticket(&self, id: &str, ticket: Ticket) -> Result<()> {
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
         self.update(id, |feature| {
             let whole = match &feature.stage {
                 Stage::Designing => anyhow::bail!("create the tickets first"),
@@ -390,8 +405,15 @@ impl Features {
             };
             ensure!(whole.is_none(), "all tickets are done. Tell the agent that finishes the feature instead");
             // Only what the user can decide is taken from the request.
-            let ticket =
-                Ticket { run: None, is_joined: false, is_paused: false, is_corrected: false, problem: None, ..ticket };
+            let ticket = Ticket {
+                run: None,
+                is_joined: false,
+                is_paused: false,
+                is_corrected: false,
+                next: None,
+                problem: None,
+                ..ticket
+            };
             match feature.ticket_mut(ticket.number) {
                 Ok(old) => {
                     ensure!(old.run.is_none(), "an agent already works on this ticket. Write to it instead");

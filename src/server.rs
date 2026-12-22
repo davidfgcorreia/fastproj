@@ -157,6 +157,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/features/{id}/mockups/{file}", get(mockup))
         .route("/api/features/{id}/tickets", post(create_tickets).put(write_ticket).delete(unplan))
         .route("/api/features/{id}/tickets/{number}/message", post(tell))
+        .route("/api/features/{id}/tickets/{number}/accept", post(accept_ticket))
         .route("/api/features/{id}/build", post(build))
         .route("/api/features/{id}/pause", post(pause))
         .route("/api/features/{id}/resume", post(resume_feature))
@@ -167,6 +168,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/merge", get(merge_plan).post(merge))
         .route("/api/runs/{id}/resolve", post(resolve))
         .route("/api/runs/{id}/delete", post(delete_run))
+        .route("/api/runs/{id}/limit", post(raise_limit))
         .route("/api/runs/{id}/fix", post(fix_findings))
         .route("/api/runs/{id}/findings/{index}", post(mark_finding))
         .route("/api/runs/{id}/check", post(check_run))
@@ -495,6 +497,21 @@ async fn resume_run(
 }
 
 #[derive(Deserialize)]
+struct Limit {
+    budget_usd: f64,
+}
+
+async fn raise_limit(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(limit): Json<Limit>,
+) -> Result<Json<RunView>, Failure> {
+    let run = project.runs.get(&id)?;
+    run.raise_limit(limit.budget_usd)?;
+    Ok(Json(RunView::of(&run)?))
+}
+
+#[derive(Deserialize)]
 struct Fix {
     findings: Vec<usize>,
     #[serde(default)]
@@ -718,6 +735,15 @@ async fn tell(
     let (features, feature) = (project.features.clone(), id.clone());
     let run = tokio::task::spawn_blocking(move || features.tell(&feature, number, &said.text)).await??;
     run.into_iter().for_each(drive);
+    Ok(Json(project.features.view(&id)?))
+}
+
+async fn accept_ticket(
+    State(project): State<Arc<Project>>,
+    UrlPath((id, number)): UrlPath<(String, u32)>,
+) -> Result<Json<View>, Failure> {
+    let (features, feature) = (project.features.clone(), id.clone());
+    drive(tokio::task::spawn_blocking(move || features.accept(&feature, number)).await??);
     Ok(Json(project.features.view(&id)?))
 }
 

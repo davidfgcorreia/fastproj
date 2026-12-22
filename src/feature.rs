@@ -129,6 +129,9 @@ pub struct Ticket {
     /// Whether its agent was already sent back with what the review found.
     #[serde(default)]
     pub is_corrected: bool,
+    /// What its agent hears as soon as it may work again. Empty when it only has to try again.
+    #[serde(default)]
+    pub next: Option<String>,
     /// Why it cannot go on, when that is not about its own run.
     #[serde(default)]
     pub problem: Option<String>,
