@@ -52,6 +52,20 @@ test("a block that both drew is one block", () => {
   expect(after.links).toEqual([{ from: "new-mine", to: "new-1", kind: "http" }]);
 });
 
+test("a block that both named the same is one block", () => {
+  const sums = { ...totals, label: "GET /api/sums" };
+  const after = answered(toDesign({ ...sent, blocks: [sums] }), { ...sent, blocks: [sums] });
+  expect(after.blocks.map(({ key, label }) => [key, label])).toEqual([["new-1", "GET /api/sums"]]);
+});
+
+test("Claude describes a block from the code that the user only added", () => {
+  const page = { ...block("page:/orders", "page", "/orders"), isNew: false };
+  const graph = { ...NOTHING, nodes: [{ id: "page:/orders" }] } as Graph;
+  const design = toDesign({ ...sent, blocks: [totals, { ...page, purpose: "Shows totals" }] });
+  const after = merge(fromDesign(design, graph, sent), sent, { ...sent, blocks: [totals, page] });
+  expect(labels(after)).toEqual(["GET /api/totals: first", "/orders: Shows totals"]);
+});
+
 test("blocks without a name stay two blocks", () => {
   const draft = { ...EMPTY, blocks: [block("new-1", "endpoint", ""), block("new-2", "endpoint", "")] };
   expect(named(draft).blocks).toEqual([]);

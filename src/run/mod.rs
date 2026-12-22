@@ -219,7 +219,12 @@ impl RunDir {
         let before = worktree::base_code(&run, &self.bases()?)?;
         let graph = analyze(&before)?.architecture;
         let packages = checks::detect(&before)?;
+        // What nobody decided the last time is still open.
+        let earlier = self.conflicts()?.into_iter().filter(|conflict| conflict.is_undecided(&run)).collect::<Vec<_>>();
         let conflicts = worktree::bring_in(&run, commit)?;
+        let is_known = |file: &str| conflicts.iter().any(|conflict| conflict.file == file);
+        let earlier = earlier.into_iter().filter(|conflict| !is_known(&conflict.file));
+        let conflicts: Vec<_> = earlier.chain(conflicts.iter().cloned()).collect();
         self.write(CONFLICTS, &conflicts)?;
         self.update(|run| run.base = commit.to_owned())?;
         self.write(BASE_GRAPH, &graph)?;
@@ -240,8 +245,11 @@ impl RunDir {
     }
 
     fn unsettled(&self, run: &Run) -> Result<Unsettled> {
-        let conflicts: Vec<Conflict> = if self.file(CONFLICTS).exists() { self.read(CONFLICTS)? } else { Vec::new() };
-        worktree::unsettled(run, &conflicts)
+        worktree::unsettled(run, &self.conflicts()?)
+    }
+
+    fn conflicts(&self) -> Result<Vec<Conflict>> {
+        if self.file(CONFLICTS).exists() { self.read(CONFLICTS) } else { Ok(Vec::new()) }
     }
 
     fn save_base_graph(&self, code: &Path) -> Result<()> {
@@ -663,7 +671,7 @@ impl RunDir {
         }
         if !unsettled.undecided.is_empty() {
             let files = unsettled.undecided.join("\n");
-            let text = format!("Your branch changed these files too. Only the version of this run is left:\n{files}");
+            let text = format!("Both sides changed these files, and git could not show both versions in one:\n{files}");
             result("nothing of your branch is lost", false, text);
         }
         let problems = run.design.problems(&self.base_graph(run)?, &analyze(&run.workspace)?.architecture);

@@ -150,13 +150,13 @@ export function merge(reply: Draft, sent: Draft, now: Draft): Draft {
   return combine(answer, sent, mine);
 }
 
-/** When both drew a new block with the same name, it is one block. What the user left empty comes from the answer. */
+/** When both added a block with the same name, or renamed one to it, it is one block. What the user left empty comes from the answer. */
 function share(answer: Draft, sent: Draft, now: Draft): { answer: Draft; now: Draft } {
   const wasSent = new Set(sent.blocks.map((block) => block.key));
-  const theirs = new Map(answer.blocks.filter((block) => block.isNew && !wasSent.has(block.key)).map((block) => [idOf(block), block]));
+  const theirs = new Map(answer.blocks.filter((block) => !wasSent.has(block.key)).map((block) => [idOf(block), block]));
   const keys = new Map<string, string>();
   const blocks = now.blocks.map((block) => {
-    const same = block.isNew && !wasSent.has(block.key) ? theirs.get(idOf(block)) : undefined;
+    const same = theirs.get(idOf(block));
     if (!same) return block;
     theirs.delete(idOf(block));
     keys.set(same.key, block.key);

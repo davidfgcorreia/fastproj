@@ -22,6 +22,22 @@ const PAGE_SCRIPT: &str = include_str!("page.js");
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 800;
 
+#[derive(PartialEq, Eq)]
+pub struct Appearance {
+    /// A JPEG.
+    pub picture: Vec<u8>,
+    text: String,
+}
+
+/// How high the window has to be so that nothing in it scrolls.
+const SCROLLED_HEIGHT: &str = r#"() => {
+  const page = document.scrollingElement;
+  const hidden = [...document.querySelectorAll("*")]
+    .filter((element) => element !== page && ["auto", "scroll"].includes(getComputedStyle(element).overflowY))
+    .map((element) => element.scrollHeight - element.clientHeight);
+  return Math.max(page.scrollHeight, innerHeight + Math.max(0, ...hidden));
+}"#;
+
 pub struct Browser {
     process: Child,
     socket: WebSocket<TcpStream>,
@@ -166,16 +182,28 @@ impl Browser {
         Ok(BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?)
     }
 
-    /// A JPEG of the page from top to bottom, also the part that does not fit in the window.
-    pub fn whole_picture(&mut self) -> Result<Vec<u8>> {
-        /// A page can be endless.
-        const HIGHEST: f64 = 4000.0;
+    /// What the whole page looks like, also the parts that one has to scroll to.
+    pub fn appearance(&mut self) -> Result<Appearance> {
+        /// A page can be endless. Its text still tells whether the rest changed.
+        const MOST: f64 = 8000.0;
+        let resize = |browser: &mut Self, height: f64| {
+            let size = json!({ "width": WIDTH, "height": height, "deviceScaleFactor": 1, "mobile": false });
+            browser.call("Emulation.setDeviceMetricsOverride", size)
+        };
+        // Many apps scroll inside of an element that is as high as the window, so the window has to grow.
+        let height = self.run(SCROLLED_HEIGHT, &[])?.as_f64().unwrap_or_default().clamp(HEIGHT.into(), MOST);
+        resize(self, height.ceil())?;
+        thread::sleep(Duration::from_millis(150));
         let size = self.call("Page.getLayoutMetrics", json!({}))?;
-        let height = size["cssContentSize"]["height"].as_f64().unwrap_or_default().clamp(HEIGHT.into(), HIGHEST);
-        let clip = json!({ "x": 0, "y": 0, "width": WIDTH, "height": height, "scale": 1 });
+        let [width, height] = ["width", "height"].map(|side| size["cssContentSize"][side].as_f64().unwrap_or_default());
+        let (width, height) = (width.clamp(WIDTH.into(), MOST), height.clamp(HEIGHT.into(), MOST));
+        let clip = json!({ "x": 0, "y": 0, "width": width, "height": height, "scale": 1 });
         let options = json!({ "format": "jpeg", "quality": 80, "clip": clip, "captureBeyondViewport": true });
         let reply = self.call("Page.captureScreenshot", options)?;
-        Ok(BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?)
+        let picture = BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?;
+        let text = self.run("() => document.body.innerText", &[])?;
+        resize(self, HEIGHT.into())?;
+        Ok(Appearance { picture, text: text.as_str().unwrap_or_default().to_owned() })
     }
 
     pub fn take_errors(&mut self) -> Vec<String> {

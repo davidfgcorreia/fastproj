@@ -168,6 +168,16 @@ fn a_page_that_looks_different_is_noticed_also_below_the_window() {
     let page = "<h1>Stats</h1><div style='height:1500px'></div><p>Old words</p>";
     assert_eq!(look(page, page), Look::Same);
     assert_eq!(look(page, "<h1>Stats</h1><div style='height:1500px'></div><p>New words</p>"), Look::Different);
+    let app_layout = |words: &str| -> &'static str {
+        let main = "<main style='height:100vh;overflow:auto'><h1>Stats</h1><div style='height:1500px'></div>";
+        Box::leak(format!("<body style='margin:0'>{main}{words}</main>").into_boxed_str())
+    };
+    assert_eq!(look(app_layout("old"), app_layout("old")), Look::Same);
+    assert_eq!(look(app_layout("old"), app_layout("new")), Look::Different);
+    let endless = |words: &str| -> &'static str {
+        Box::leak(format!("<h1>Stats</h1><div style='height:9500px'></div>{words}").into_boxed_str())
+    };
+    assert_eq!(look(endless("old"), endless("new")), Look::Different);
     let clock = "<h1></h1><script>document.querySelector('h1').textContent = Math.random()</script>";
     assert_eq!(look(clock, clock), Look::Unsteady);
     assert_eq!(compare(None, &mut app(page))[0].look, Look::Unknown);

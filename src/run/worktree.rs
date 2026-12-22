@@ -195,7 +195,8 @@ pub struct Conflict {
 pub struct Unsettled {
     /// Files in which a conflict is still marked.
     pub marked: Vec<String>,
-    /// Files without marks that are still as git left them. Keeping them so can be right, but nobody can tell.
+    /// Files without marks that are still as git left them, and what that is. Keeping them so can be right, but nobody
+    /// can tell.
     pub undecided: Vec<String>,
 }
 
@@ -214,11 +215,12 @@ pub fn bring_in(run: &Run, commit: &str) -> Result<Vec<Conflict>> {
         let conflicts = files.into_iter().map(|file| {
             let inside = file.strip_prefix(&prefix);
             let file = inside.with_context(|| format!("{file} has a conflict, and is outside of this project"))?;
-            let content = fs::read(run.workspace.join(file)).ok();
-            let is_marked = content.as_deref().is_some_and(has_marks);
-            Ok(Conflict { file: file.to_owned(), is_marked, content: hash(&content) })
+            // Both sides moved the file away, each to another place. Those places are in the list too.
+            let Ok(content) = fs::read(run.workspace.join(file)) else { return Ok(None) };
+            let is_marked = MARKS.iter().any(|mark| has_mark(&content, *mark));
+            Ok(Some(Conflict { file: file.to_owned(), is_marked, content: hash(&Some(content)) }))
         });
-        let conflicts = conflicts.collect::<Result<_>>()?;
+        let conflicts = conflicts.filter_map(Result::transpose).collect::<Result<_>>()?;
         // The agent settles the conflicts in the files. For git they are settled now.
         git(&run.workspace, &["add", "--all", ":/"])?;
         Ok(conflicts)
@@ -234,18 +236,44 @@ pub fn unsettled(run: &Run, conflicts: &[Conflict]) -> Result<Unsettled> {
         return Ok(Unsettled::default());
     }
     let read = |file: &str| fs::read(run.workspace.join(file)).ok();
-    // The agent can have moved the code to another file, with the marks.
-    let is_marked = |file: &String| read(file).as_deref().is_some_and(has_marks);
-    let is_undecided = |conflict: &&Conflict| !conflict.is_marked && hash(&read(&conflict.file)) == conflict.content;
+    let of_user = |file: &str| {
+        let found = output(&run.workspace, None, &["show", &format!("{}:./{file}", run.base)]);
+        found.ok().filter(|found| found.status.success()).map(|found| found.stdout)
+    };
+    let is_marked = |file: &String| {
+        let content = read(file).unwrap_or_default();
+        let count = MARKS.iter().filter(|mark| has_mark(&content, **mark)).count();
+        // A half-removed conflict is not settled. The agent can also have moved the code to another file.
+        let is_known = conflicts.iter().any(|conflict| conflict.is_marked && conflict.file == *file);
+        let has_divider = |content: &[u8]| has_mark(content, b'=');
+        count == 2
+            || is_known && (count > 0 || has_divider(&content) && !of_user(file).is_some_and(|it| has_divider(&it)))
+    };
+    let undecided = conflicts.iter().filter(|conflict| conflict.is_undecided(run)).map(|conflict| {
+        let is_of_user = read(&conflict.file) == of_user(&conflict.file);
+        format!("{} (now as on {})", conflict.file, if is_of_user { "your branch" } else { "the branch of this run" })
+    });
     Ok(Unsettled {
         marked: changed_files(run)?.into_iter().filter(is_marked).collect(),
-        undecided: conflicts.iter().filter(is_undecided).map(|conflict| conflict.file.clone()).collect(),
+        undecided: undecided.collect(),
     })
 }
 
-fn has_marks(content: &[u8]) -> bool {
-    let has = |mark: &[u8]| content.split(|byte| *byte == b'\n').any(|line| line.starts_with(mark));
-    has(b"<<<<<<< ") && has(b"=======") && has(b">>>>>>> ")
+impl Conflict {
+    pub fn is_undecided(&self, run: &Run) -> bool {
+        !self.is_marked && hash(&fs::read(run.workspace.join(&self.file)).ok()) == self.content
+    }
+}
+
+/// The marks around a conflict. A project can make them longer than seven characters.
+const MARKS: [u8; 2] = *b"<>";
+
+fn has_mark(content: &[u8], mark: u8) -> bool {
+    content.split(|byte| *byte == b'\n').any(|line| {
+        let length = line.iter().take_while(|byte| **byte == mark).count();
+        let is_divider = mark == b'=' && matches!(line[length..], [] | [b'\r']);
+        length >= 7 && (is_divider || line.get(length) == Some(&b' '))
+    })
 }
 
 fn hash(content: &Option<Vec<u8>>) -> u64 {

@@ -1008,13 +1008,10 @@ async fn the_users_git_settings_do_not_change_a_merge() {
     sh(&lab.repo, &format!("git branch -M main; echo 1 > s.txt; {COMMIT_ALL} s; git config merge.autoStash true"));
     let (_, run) = ended(&lab).await;
     sh(&lab.repo, "echo staged > s.txt; git add s.txt; echo unstaged >> s.txt; echo mine > ok.txt");
-    refuses_to_merge(&lab, &run, "git merge: error: Your local changes");
-    // Git merges next to what is not staged, but not next to what is.
-    sh(&lab.repo, "git checkout ok.txt");
-    refuses_to_merge(&lab, &run, "s.txt");
-    sh(&lab.repo, "git reset -q; git config branch.main.mergeOptions '--no-commit --autostash'");
+    refuses_to_merge(&lab, &run, "overwrite ok.txt");
+    sh(&lab.repo, "git checkout ok.txt; git config branch.main.mergeOptions '--no-commit --autostash'");
     assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
-    assert_eq!(sh(&lab.repo, "git status --short; git stash list"), " M s.txt\n");
+    assert_eq!(sh(&lab.repo, "git status --short; git stash list; git show :s.txt"), "MM s.txt\nstaged\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1059,7 +1056,13 @@ async fn unsettled_conflicts_are_never_merged() {
     run.drive().await.unwrap();
     // Nobody can see whether the agent looked at the picture, so the user has to.
     assert!(reason(&run).contains("nothing of your branch is lost"), "{}", reason(&run));
-    assert_eq!(lab.runs.plan_merge(&state.id).unwrap().undecided, ["pic.bin"]);
+    let undecided = ["pic.bin (now as on the branch of this run)"];
+    assert_eq!(lab.runs.plan_merge(&state.id).unwrap().undecided, undecided);
+    // It stays open when the branch is brought in again for something else.
+    sh(&lab.repo, &format!("echo more > more.txt; {COMMIT_ALL} more"));
+    lab.runs.resolve(&state.id).unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(lab.runs.plan_merge(&state.id).unwrap().undecided, undecided);
     run.resume("sh:printf 'B\\0oth' > pic.bin").unwrap();
     run.drive().await.unwrap();
     assert_eq!(run.run().unwrap().state, State::Ready);
@@ -1146,4 +1149,78 @@ async fn files_that_git_was_told_not_to_look_at_stay_out_of_a_review() {
     sh(&lab.repo, script);
     let (_, files) = reviewed(&lab.runs, &lab.repo, None).await;
     assert_eq!(files, ["a.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_that_is_refused_or_fails_leaves_no_trace() {
+    let lab = lab("sh:echo agent > ok.txt; echo agent > ro/a.txt; mkdir new; echo a > new/aa.txt; rm gone.txt");
+    let start = format!(
+        "git branch -M main; mkdir ro; echo 1 > ro/a.txt; echo 1 > local.cfg; echo 1 > gone.txt; {COMMIT_ALL} s"
+    );
+    sh(&lab.repo, &start);
+    let (_, run) = ended(&lab).await;
+    // Git does not show changes in this file, and a failed `git merge` throws them away.
+    sh(&lab.repo, "git update-index --assume-unchanged local.cfg; echo secret > local.cfg; echo mine > ok.txt");
+    refuses_to_merge(&lab, &run, "ok.txt");
+    sh(&lab.repo, "git checkout ok.txt; chmod 555 ro");
+    refuses_to_merge(&lab, &run, "nothing was merged");
+    assert_eq!(
+        sh(&lab.repo, "cat local.cfg ok.txt; ls gone.txt; ls new 2> /dev/null || true"),
+        "secret\nokgone.txt\n"
+    );
+    sh(&lab.repo, "chmod 755 ro");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+    assert_eq!(
+        sh(&lab.repo, "cat local.cfg ok.txt ro/a.txt new/aa.txt; git status --short"),
+        "secret\nagent\nagent\na\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_never_takes_ignored_files_along_with_their_folder() {
+    let lab = lab("sh:rm -r conf; echo file > conf; mkdir -p old; echo agent > old/new.txt; echo agent > flagged.txt");
+    let files = "mkdir conf old; echo 1 > conf/a.txt; echo 1 > old/o.txt; echo 1 > flagged.txt";
+    sh(
+        &lab.repo,
+        &format!("git branch -M main; {files}; printf '.env\\nnew.txt\\n' > .git/info/exclude; {COMMIT_ALL} s"),
+    );
+    let (_, run) = ended(&lab).await;
+    sh(&lab.repo, "echo secret > conf/.env");
+    refuses_to_merge(&lab, &run, "conf/.env");
+    sh(&lab.repo, "rm conf/.env; git update-index --assume-unchanged flagged.txt; echo secret > flagged.txt");
+    refuses_to_merge(&lab, &run, "flagged.txt");
+    sh(&lab.repo, "git update-index --no-assume-unchanged flagged.txt; git checkout flagged.txt");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+    assert_eq!(sh(&lab.repo, "cat conf; git status --short"), "file\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn half_removed_conflict_marks_are_not_settled() {
+    let lab = lab("sh:echo agent > both.txt; rm old.txt");
+    sh(&lab.repo, &format!("git branch -M main; echo 1 > old.txt; {COMMIT_ALL} s"));
+    let (run, state) = ended(&lab).await;
+    sh(&lab.repo, &format!("echo user > both.txt; echo user > old.txt; {COMMIT_ALL} mine"));
+    lab.runs.resolve(&state.id).unwrap();
+    run.drive().await.unwrap();
+    for text in ["<<<<<<< HEAD\\nagent\\n=======\\nuser", "agent\\n=======\\nuser"] {
+        run.resume(&format!("sh:printf '{text}\\n' > both.txt")).unwrap();
+        run.drive().await.unwrap();
+        refuses_to_merge(&lab, &state, "not settled yet in both.txt");
+    }
+    run.resume("sh:echo both > both.txt").unwrap();
+    run.drive().await.unwrap();
+    // The run deleted this file and the user edited it, so git kept it.
+    assert_eq!(lab.runs.plan_merge(&state.id).unwrap().undecided, ["old.txt (now as on your branch)"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_git_no_longer_follows_is_deleted_in_the_review() {
+    let lab = lab("x");
+    let script = format!(
+        "echo 1 > .env; echo 1 > hidden.cfg; echo .env > .gitignore; git add -f .env; {COMMIT_ALL} s; git rm -q --cached .env
+         git update-index --skip-worktree hidden.cfg; rm hidden.cfg"
+    );
+    sh(&lab.repo, &script);
+    let (_, files) = reviewed(&lab.runs, &lab.repo, None).await;
+    assert_eq!(files, [".env"]);
 }

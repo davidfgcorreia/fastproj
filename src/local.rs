@@ -1,6 +1,10 @@
 //! Work that is already in the user's repo: branches, and changes that are not committed.
 
-use std::path::Path;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -96,11 +100,19 @@ fn snapshot(repo: &Path, parent: &str) -> Result<String> {
     for file in staged.split('\0').filter(|file| repo.join(file).is_file()) {
         run(&["--literal-pathspecs", "add", "--force", "--", file])?;
     }
-    // Git was told not to look at what the user did to these, for example to a file with passwords.
+    // The user can stop following a file that git ignores from now on, and keep it.
+    let staged =
+        git(repo, &["diff", "--cached", "--relative", "--name-only", "--no-renames", "--diff-filter=D", "-z", "."])?;
+    for file in staged.split('\0').filter(|file| !file.is_empty() && repo.join(file).is_file()) {
+        if git(repo, &["check-ignore", "--quiet", "--", file]).is_ok() {
+            run(&["--literal-pathspecs", "rm", "--cached", "--quiet", "--", file])?;
+        }
+    }
     let flagged = git(repo, &["ls-files", "-v", "-z", "."])?;
     let flagged = flagged.split('\0').filter_map(|line| line.split_once(' '));
-    let is_hidden = |tag: &str| tag == "S" || tag.starts_with(char::is_lowercase);
-    for (_, file) in flagged.filter(|(tag, file)| is_hidden(tag) && repo.join(file).exists()) {
+    let hidden: BTreeSet<_> = flagged.filter(|(tag, _)| is_hidden(tag)).map(|(_, file)| file).collect();
+    let changed = run(&["diff", "--cached", "--relative", "--name-only", "--no-renames", "-z", parent, "--", "."])?;
+    for file in changed.split('\0').filter(|file| hidden.contains(file)) {
         run(&["--literal-pathspecs", "reset", "--quiet", parent, "--", file])?;
     }
     let tree = run(&["write-tree"])?;
@@ -161,7 +173,7 @@ pub struct MergePlan {
     /// The branch the user is on.
     pub into: String,
     pub outcome: Outcome,
-    /// Files that both sides changed and that cannot show a conflict. Only the version of the run is left of them.
+    /// Files that both sides changed and that cannot show a conflict, with the version that is there now.
     pub undecided: Vec<String>,
 }
 
@@ -179,11 +191,17 @@ pub enum Outcome {
 
 /// Changes nothing. `base` is the commit that the work on `branch` began from.
 pub fn plan_merge(repo: &Path, branch: &str, base: &str) -> Result<MergePlan> {
+    Ok(try_merge(repo, branch, base)?.0)
+}
+
+/// Also returns the merged tree, when there is something to merge and nothing in the way.
+fn try_merge(repo: &Path, branch: &str, base: &str) -> Result<(MergePlan, Option<String>)> {
     let into = git(repo, &["branch", "--show-current"])?;
     ensure!(!into.is_empty(), "your folder is not on a branch, so there is nothing to merge into");
+    let plan = |into, outcome| MergePlan { into, outcome, undecided: Vec::new() };
     let branch = format!("refs/heads/{branch}");
     if git(repo, &["merge-base", "--is-ancestor", &branch, "HEAD"]).is_ok() {
-        return Ok(MergePlan { into, outcome: Outcome::Merged, undecided: Vec::new() });
+        return Ok((plan(into, Outcome::Merged), None));
     }
     // Merging would bring along commits that nobody saw in the review.
     if git(repo, &["merge-base", "--is-ancestor", base, "HEAD"]).is_err() {
@@ -193,47 +211,49 @@ pub fn plan_merge(repo: &Path, branch: &str, base: &str) -> Result<MergePlan> {
     let options = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", &branch];
     let merged = output(repo, None, &options)?;
     let text = String::from_utf8(merged.stdout)?;
-    let outcome = match merged.status.code() {
-        Some(0) => Outcome::Clean,
-        // The first entry is the merged tree.
-        Some(1) => Outcome::Conflicts {
-            files: text.split('\0').skip(1).filter(|file| !file.is_empty()).map(str::to_owned).collect(),
-        },
+    let mut parts = text.split('\0').filter(|part| !part.is_empty()).map(str::to_owned);
+    let tree = parts.next();
+    match merged.status.code() {
+        Some(0) => Ok((plan(into, Outcome::Clean), tree)),
+        Some(1) => Ok((plan(into, Outcome::Conflicts { files: parts.collect() }), None)),
         _ => bail!("git merge-tree: {}", String::from_utf8_lossy(&merged.stderr).trim()),
-    };
-    Ok(MergePlan { into, outcome, undecided: Vec::new() })
+    }
 }
 
 /// Merges a run into the branch the user is on, as one commit that can be undone.
 ///
-/// Refuses when that would overwrite something that is not committed.
+/// `git merge` would follow the user's settings, overwrite ignored files, and leave traces when it fails. So this only
+/// writes the files that differ, after checking that each of them is as it was committed.
 pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<MergePlan> {
-    let plan = plan_merge(repo, branch, base)?;
-    match &plan.outcome {
-        Outcome::Merged => return Ok(plan),
-        Outcome::Conflicts { files } => {
-            bail!("{} changed in the same places as this run: {}", plan.into, files.join(", "))
-        }
-        Outcome::Clean => {}
-    }
+    let (plan, tree) = try_merge(repo, branch, base)?;
+    let Some(tree) = tree else {
+        return match plan.outcome {
+            Outcome::Conflicts { files } => {
+                bail!("{} changed in the same places as this run: {}", plan.into, files.join(", "))
+            }
+            _ => Ok(plan),
+        };
+    };
     refuse_half_done_work(repo)?;
-    let branch_name = format!("refs/heads/{branch}");
-    refuse_to_overwrite(repo, &branch_name)?;
-    // The user's own options for merges could stash their work, or stop before the commit.
-    let no_options = format!("branch.{}.mergeOptions=", plan.into);
-    let settings = ["-c", "commit.gpgSign=false", "-c", &no_options, "merge", "--quiet", "--no-edit", "-m", title];
-    let options = ["--no-ff", "--commit", "--no-squash", "--no-autostash", &branch_name];
-    if let Err(error) = git(repo, &[settings.as_slice(), &options].concat()) {
-        // Does nothing when git refused before it began.
-        let _ = git(repo, &["merge", "--abort"]);
-        return Err(error);
+    let top = &worktree_of(repo)?;
+    let old = git(top, &["rev-parse", "--verify", "HEAD"])?;
+    let touched = Touched::between(top, &old, &tree)?;
+    touched.refuse_lost_work(top)?;
+    let settings = ["-c", "commit.gpgSign=false", "commit-tree", &tree, "-m", title];
+    let new = git(top, &[settings.as_slice(), &["-p", &old, "-p", &format!("refs/heads/{branch}")]].concat())?;
+    if let Err(error) = git(top, &["read-tree", "-m", "-u", &old, &new]) {
+        touched.restore(top, &old)?;
+        return Err(error.context("nothing was merged"));
     }
-    let plan = plan_merge(repo, branch, base)?;
-    ensure!(plan.outcome == Outcome::Merged, "git did not finish the merge. Look at `git status` in your folder.");
-    Ok(plan)
+    let into = format!("refs/heads/{}", plan.into);
+    if let Err(error) = git(top, &["update-ref", "-m", &format!("merge {branch}"), &into, &new, &old]) {
+        git(top, &["read-tree", "-m", "-u", &new, &old])?;
+        return Err(error.context("nothing was merged"));
+    }
+    plan_merge(repo, branch, base)
 }
 
-/// Cleaning up after a failed merge must never end what the user began, and moving their branch breaks `--abort`.
+/// Moving the branch in the middle of these breaks their `--continue` and `--abort`.
 fn refuse_half_done_work(repo: &Path) -> Result<()> {
     for (name, work) in [
         ("MERGE_HEAD", "merge"),
@@ -249,31 +269,102 @@ fn refuse_half_done_work(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Git asks nobody before it overwrites a file that it was told to ignore.
-fn refuse_to_overwrite(repo: &Path, branch: &str) -> Result<()> {
-    let top = worktree_of(repo)?;
-    let list = |filter| -> Result<Vec<String>> {
-        let options = ["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all", filter];
-        let files = git(repo, &[options.as_slice(), &[&format!("HEAD...{branch}")]].concat())?;
-        Ok(files.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
-    };
-    let is_tracked = |file: &Path| {
-        let file = format!(":(top,literal){}", file.display());
-        git(repo, &["ls-files", "--error-unmatch", "--", &file]).is_ok()
-    };
-    for file in list("--diff-filter=A")? {
-        let file = Path::new(&file);
-        // A file can also be in the way of a folder.
-        let in_the_way = file.ancestors().filter(|part| !part.as_os_str().is_empty()).find(|part| {
-            let Ok(found) = top.join(part).symlink_metadata() else { return false };
-            (*part == file || !found.is_dir()) && !is_tracked(part)
-        });
-        if let Some(part) = in_the_way {
+/// The files that a merge writes or deletes, relative to the top of the repo.
+struct Touched {
+    added: BTreeSet<PathBuf>,
+    edited: BTreeSet<PathBuf>,
+    deleted: BTreeSet<PathBuf>,
+}
+
+impl Touched {
+    fn between(top: &Path, old: &str, new: &str) -> Result<Self> {
+        let list = |filter| paths(top, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", filter, old, new]);
+        Ok(Self {
+            added: list("--diff-filter=A")?,
+            edited: list("--diff-filter=ad")?,
+            deleted: list("--diff-filter=D")?,
+        })
+    }
+
+    fn contains(&self, file: &Path) -> bool {
+        [&self.added, &self.edited, &self.deleted].iter().any(|files| files.contains(file))
+    }
+
+    /// Refuses when one of the files, or something in their way, is not exactly as it was committed.
+    fn refuse_lost_work(&self, top: &Path) -> Result<()> {
+        let refuse = |file: &Path| -> Result<()> {
+            let file = file.display();
             bail!(
-                "Merging would overwrite {} in your folder, which is not committed. Move it away first.",
-                part.display()
-            );
+                "Merging would overwrite {file} in your folder, which is not committed. Commit it or move it away first."
+            )
+        };
+        // Git says nothing about changes in files with these flags.
+        let flagged = git(top, &["ls-files", "-v", "-z"])?;
+        for (tag, file) in flagged.split('\0').filter_map(|line| line.split_once(' ')) {
+            if is_hidden(tag) && self.contains(Path::new(file)) && top.join(file).symlink_metadata().is_ok() {
+                bail!("The run changed {file}, and you told git not to look at your version of it. Merge it yourself.");
+            }
+        }
+        let diff = ["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all", "HEAD"];
+        let unstaged = paths(top, &diff)?;
+        let staged = paths(top, &[diff.as_slice(), &["--cached"]].concat())?;
+        if let Some(file) = unstaged.iter().chain(&staged).find(|file| self.contains(file)) {
+            refuse(file)?;
+        }
+        for file in &self.added {
+            for part in file.ancestors().filter(|part| !part.as_os_str().is_empty()) {
+                let Ok(found) = top.join(part).symlink_metadata() else { continue };
+                // The merge takes away what was committed, but the rest is only here.
+                if !found.is_dir() && !self.deleted.contains(part) {
+                    refuse(part)?;
+                } else if found.is_dir()
+                    && part == file
+                    && let Some(kept) = files_below(top, part)?.iter().find(|file| !self.deleted.contains(*file))
+                {
+                    refuse(kept)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes back a merge that stopped halfway. Everything it touched was as committed before.
+    fn restore(&self, top: &Path, commit: &str) -> Result<()> {
+        for file in &self.added {
+            let _ = fs::remove_file(top.join(file));
+            // Only works for folders that are empty now, which git would not have kept.
+            for folder in file.ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty()) {
+                let _ = fs::remove_dir(top.join(folder));
+            }
+        }
+        let diff = ["diff", "-z", "--name-only", "--no-relative", "--no-renames", "--ignore-submodules=all", commit];
+        for file in paths(top, &diff)?.iter().filter(|file| self.edited.contains(*file) || self.deleted.contains(*file))
+        {
+            let file = file.to_str().context("the name of a file is not valid text")?;
+            git(top, &["--literal-pathspecs", "restore", "--worktree", "--source", commit, "--", file])?;
+        }
+        Ok(())
+    }
+}
+
+fn paths(repo: &Path, command: &[&str]) -> Result<BTreeSet<PathBuf>> {
+    Ok(git(repo, command)?.split('\0').filter(|file| !file.is_empty()).map(PathBuf::from).collect())
+}
+
+fn files_below(top: &Path, folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let mut pending = vec![folder.to_owned()];
+    while let Some(folder) = pending.pop() {
+        for entry in fs::read_dir(top.join(&folder))? {
+            let entry = entry?;
+            let path = folder.join(entry.file_name());
+            if entry.file_type()?.is_dir() { pending.push(path) } else { found.push(path) }
         }
     }
-    Ok(())
+    Ok(found)
+}
+
+/// Whether `git ls-files -v` says that git does not look at the file, for example because it holds passwords.
+fn is_hidden(tag: &str) -> bool {
+    tag == "S" || tag.starts_with(char::is_lowercase)
 }

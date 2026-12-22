@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    browser::Browser,
+    browser::{Appearance, Browser},
     checks::is_test,
     demo::{Demo, STEP_LIMIT, perform},
     git::git,
@@ -199,19 +199,19 @@ pub fn measure(
                 break;
             }
         }
-        let new_picture = after.browser.whole_picture()?;
-        fs::write(pictures.join(picture_name(index, Shot::After)), &new_picture)?;
+        let new_picture = after.browser.appearance()?;
+        fs::write(pictures.join(picture_name(index, Shot::After)), &new_picture.picture)?;
         let look = match &mut old {
             None => Look::Unknown,
             Some(app) => {
-                let old_picture = app.browser.whole_picture()?;
-                fs::write(pictures.join(picture_name(index, Shot::Before)), &old_picture)?;
+                let old_picture = app.browser.appearance()?;
+                fs::write(pictures.join(picture_name(index, Shot::Before)), &old_picture.picture)?;
                 if old_picture == new_picture {
                     Look::Same
                 } else {
                     // The change is only to blame when the page looks the same every time without it.
                     let _ = app.load(path)?;
-                    if app.browser.whole_picture()? == old_picture { Look::Different } else { Look::Unsteady }
+                    if app.browser.appearance()? == old_picture { Look::Different } else { Look::Unsteady }
                 }
             }
         };
@@ -249,10 +249,10 @@ fn look_filled(
         demo.fill(&mut app.browser, &app.url, PATIENCE);
     }
     for (index, page) in pages.iter_mut().enumerate() {
-        let shoot = |app: &mut App, shot| -> Result<Vec<u8>> {
+        let shoot = |app: &mut App, shot| -> Result<Appearance> {
             let _ = app.load(&page.path)?;
-            let picture = app.browser.whole_picture()?;
-            fs::write(pictures.join(picture_name(index, shot)), &picture)?;
+            let picture = app.browser.appearance()?;
+            fs::write(pictures.join(picture_name(index, shot)), &picture.picture)?;
             Ok(picture)
         };
         let new = shoot(after, Shot::FilledAfter)?;
