@@ -27,6 +27,8 @@ const START_LIMIT: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub struct Surroundings {
     containers: Vec<Running>,
+    /// Folders that belong to somebody else's containers.
+    borrowed: Vec<PathBuf>,
     /// What placeholders such as `{db}` stand for: the folder with the sockets of that container.
     pub values: BTreeMap<String, String>,
     pub variables: BTreeMap<String, String>,
@@ -84,7 +86,20 @@ impl Surroundings {
 
     /// The folders that a sandbox has to see.
     pub fn shared(&self) -> impl Iterator<Item = PathBuf> {
-        self.containers.iter().map(|container| container.sockets.path().to_owned())
+        self.containers.iter().map(|container| container.sockets.path().to_owned()).chain(self.borrowed.clone())
+    }
+
+    /// The same surroundings for somebody who does not decide when they end.
+    ///
+    /// `values` are all that placeholders can stand for, and `env` adds variables that use them.
+    pub fn lend(&self, values: &BTreeMap<String, String>, env: &BTreeMap<String, String>) -> Self {
+        let variables = self.variables.iter().chain(env).map(|(name, value)| (name.clone(), fill(value, values)));
+        Self {
+            containers: Vec::new(),
+            borrowed: self.shared().collect(),
+            values: values.clone(),
+            variables: variables.collect(),
+        }
     }
 }
 

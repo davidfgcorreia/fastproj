@@ -55,6 +55,12 @@ dir = "frontend"
 command = "pnpm exec vite --host 127.0.0.1 --port {port} --strictPort"
 env = { VITE_API_URL = "{api}" }
 pages = true          # on exactly one service: the one that serves the pages
+
+# Only if the repository has tests that need the whole app, such as Playwright. They run against a fresh app.
+[[browser_tests]]
+dir = "frontend"
+command = "pnpm run test:e2e"
+env = { PLAYWRIGHT_BASE_URL = "{web}" }   # whatever variable the tests read their address from
 ```
 
 `{port}` is the free port of the service itself. `{api}` is the address of the service `api`, such as http://127.0.0.1:41234. `{db}` is the folder on the computer with the socket of the container `db`. `{data}` is an empty folder for each preview, for file databases and uploads.

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use tree_sitter::{Node, Parser};
 
-use super::{orm::Orm, python::Python};
+use super::{bundles::Bundles, orm::Orm, python::Python};
 use crate::graph::{Certainty, LinkKind, Location};
 
 /// Stands for an interpolated value inside a string literal.
@@ -21,6 +21,7 @@ pub struct Facts {
     pub pages: Vec<Page>,
     pub python: Python,
     pub orm: Orm,
+    pub bundles: Bundles,
 }
 
 pub struct Table {
@@ -134,6 +135,7 @@ impl Facts {
                         self.read_client_request(&code, node);
                         self.read_page(&code, node);
                         self.orm.read(&code, node, &mut self.tables);
+                        self.bundles.read(&code, node);
                     }
                     Language::Sql | Language::Prisma => unreachable!("handled above"),
                 }

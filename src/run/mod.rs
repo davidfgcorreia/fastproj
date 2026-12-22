@@ -29,7 +29,7 @@ use crate::{
     analyze::analyze,
     browser::Browser,
     checks::{self, CheckResult, Outcome, Package, Place, Round},
-    config::Config,
+    config::{BrowserTest, Config},
     demo::{self, Demo, Recording},
     design::Design,
     findings::{self, Findings, Status, Subject},
@@ -486,9 +486,12 @@ impl RunDir {
 
     /// Runs every finish check and compares the code with the design.
     fn check(&self, run: &Run) -> Result<Vec<CheckResult>> {
-        let (packages, mut edited) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
+        let (mut packages, mut edited) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
         let changed = worktree::changed_files(run)?;
         let config = Config::read_at(&run.workspace, &run.base)?;
+        for test in &config.browser_tests {
+            packages.iter_mut().for_each(|package| package.leave_out(&test.dir, &test.command));
+        }
         let progress = Progress::new(self.file(PROGRESS));
         let surroundings = progress.follow("start the containers", || Surroundings::start(&config), Result::is_ok)?;
         let round = Round {
@@ -498,6 +501,7 @@ impl RunDir {
                 is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
                 progress: &progress,
             },
+            purpose: Purpose::Check,
             before: &|package, command| self.check_before(run, package, command),
         };
         let prepare = || surroundings.prepare(&config, &run.workspace, Purpose::Check, None);
@@ -541,6 +545,12 @@ impl RunDir {
         }
         // An app that does not build has nothing to show yet.
         let is_broken = results.iter().any(|result| result.is_blocking() && result.is_for_agent);
+        if !is_broken && !changed.is_empty() {
+            for test in &config.browser_tests {
+                let work = || self.browser_test(run, test, &progress);
+                results.extend(worktree::without_traces(run, &self.file(IGNORED), work)?);
+            }
+        }
         if !is_broken && hooks::needs_demo(run)? {
             let show = || self.show(run).unwrap_or_else(|error| Some(format!("{error:#}")));
             let problem = progress.follow("play the demo", show, Option::is_none);
@@ -553,6 +563,46 @@ impl RunDir {
             });
         }
         Ok(results)
+    }
+
+    /// Runs tests that need the whole app against one that nobody has used yet.
+    fn browser_test(&self, run: &Run, test: &BrowserTest, progress: &Progress) -> Vec<CheckResult> {
+        let package = Package::of_command(&test.dir, &test.command);
+        let start = || self.fresh_app(&run.workspace, run, "test-app");
+        let app = match progress.follow("start the app for the browser tests", start, Result::is_ok) {
+            Ok(app) => app,
+            Err(error) => {
+                return vec![CheckResult {
+                    name: "the app starts for the browser tests".to_owned(),
+                    passed: false,
+                    failed_before: false,
+                    is_for_agent: true,
+                    output: format!("{error:#}"),
+                }];
+            }
+        };
+        let round = Round {
+            place: Place {
+                root: &run.workspace,
+                surroundings: &app.surroundings.lend(&app.surroundings.values, &test.env),
+                is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
+                progress,
+            },
+            purpose: Purpose::Serve,
+            before: &|package, command| {
+                self.answer_before(run, &format!("{} with the app", package.name(command)), |workspace| {
+                    let app = self.fresh_app(workspace, run, "old-test-app")?;
+                    let place = Place {
+                        root: workspace,
+                        surroundings: &app.surroundings.lend(&app.surroundings.values, &test.env),
+                        is_cancelled: &|| false,
+                        progress: &Progress::default(),
+                    };
+                    Ok(package.run_for(Purpose::Serve, &place, command))
+                })
+            },
+        };
+        checks::finish_checks(&round, &[&package])
     }
 
     /// Plays the demo on a fresh copy of the app, and returns what went wrong.
@@ -730,33 +780,36 @@ impl RunDir {
         self.read(PROGRESS).unwrap_or_default()
     }
 
-    /// Runs a check on the code from before the run. The answer is kept for every run from the same commit.
+    /// Runs a check on the code from before the run.
     fn check_before(&self, run: &Run, package: &Package, command: &[String]) -> Result<Outcome> {
+        self.answer_before(run, &package.name(command), |workspace| {
+            // The work of the agent can have changed what is in the containers, so the old code gets its own.
+            let config = Config::read_at(workspace, &run.base)?;
+            let surroundings = Surroundings::start(&config)?;
+            surroundings.prepare(&config, workspace, Purpose::Check, None)?;
+            let place = Place {
+                root: workspace,
+                surroundings: &surroundings,
+                is_cancelled: &|| false,
+                progress: &Progress::default(),
+            };
+            Ok(package.run(&place, command))
+        })
+    }
+
+    /// What a check says about the code from before the run. The answer is kept for every run from the same commit.
+    fn answer_before(&self, run: &Run, check: &str, work: impl FnOnce(&Path) -> Result<Outcome>) -> Result<Outcome> {
         let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
-        let name: String =
-            package.name(command).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let name: String = check.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         let answer = RunDir(bases.join(&run.base));
         // Different names can become the same after replacing characters.
         let mut hash = DefaultHasher::new();
-        package.name(command).hash(&mut hash);
+        check.hash(&mut hash);
         let file = format!("{name}-{:x}.json", hash.finish());
         if let Ok(known) = answer.read(&file) {
             return Ok(known);
         }
-        let workspace = worktree::base(run, &bases)?;
-        // The work of the agent can have changed what is in the containers, so the old code gets its own.
-        let config = Config::read_at(&workspace, &run.base)?;
-        let surroundings = Surroundings::start(&config)?;
-        surroundings.prepare(&config, &workspace, Purpose::Check, None)?;
-        let outcome = package.run(
-            &Place {
-                root: &workspace,
-                surroundings: &surroundings,
-                is_cancelled: &|| false,
-                progress: &Progress::default(),
-            },
-            command,
-        );
+        let outcome = work(&worktree::base(run, &bases)?)?;
         answer.write(&file, &outcome)?;
         Ok(outcome)
     }

@@ -686,3 +686,48 @@ async fn a_deleted_run_leaves_nothing_behind() {
     assert!(!sh(&lab.repo, "git branch").contains("fastproj/") && sh(&lab.repo, "git branch").contains("keep"));
     assert!(lab.runs.delete(&state.id).is_err());
 }
+
+/// A repo whose only check opens the app, which is a plain file server.
+fn lab_with_browser_test(behaviour: &str) -> Lab {
+    let lab = lab_with(behaviour, r#"curl -sf "$SITE/page.html" | grep good"#);
+    fs::write(lab.repo.join("page.html"), "good").unwrap();
+    let config = "
+        [[services]]
+        name = 'web'
+        pages = true
+        command = 'python3 -m http.server --bind 127.0.0.1 {port}'
+        [[browser_tests]]
+        command = 'npm run test'
+        env = { SITE = '{web}' }";
+    fs::write(lab.repo.join("fastproj.toml"), config).unwrap();
+    sh(&lab.repo, "git add -A; git commit -qm app");
+    lab
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browser_tests_get_an_app_to_open() {
+    let lab = lab_with_browser_test("work");
+    let (_, run) = ended(&lab).await;
+    assert_eq!(run.state, State::Ready, "{:?}", run.checks);
+    // It runs with the app, and not a second time without one.
+    assert_eq!(run.checks.iter().filter(|check| check.name == "npm run test").count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_the_agent_broke_fails_its_browser_test() {
+    let lab = lab_with_browser_test("sh:echo bad > page.html");
+    let (_, run) = ended(&lab).await;
+    let check = run.checks.iter().find(|check| check.name == "npm run test").unwrap();
+    assert!(check.is_blocking() && check.is_for_agent, "{check:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_test_that_never_passed_does_not_hold_work_back() {
+    let lab = lab_with_browser_test("work");
+    fs::write(lab.repo.join("page.html"), "bad").unwrap();
+    sh(&lab.repo, "git commit -qam broken");
+    let (_, run) = ended(&lab).await;
+    let check = run.checks.iter().find(|check| check.name == "npm run test").unwrap();
+    assert!(!check.passed && check.failed_before, "{check:?}");
+    assert_eq!(run.state, State::Ready);
+}

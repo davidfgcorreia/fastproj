@@ -1,6 +1,7 @@
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
+    bundles::Bundles,
     facts::{Facts, HOLE},
     symbols::{Edge, Symbol, SymbolGraph},
 };
@@ -257,7 +258,7 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
 
     let mut links = BTreeMap::new();
     for (id, entry) in &blocks.entries {
-        trace(id, entry, symbols, &outgoing, &steps, &mut links);
+        trace(id, entry, symbols, &facts.bundles, &outgoing, &steps, &mut links);
     }
     mark_shared(&mut links);
     Graph { nodes: blocks.nodes.into_values().collect(), links: links.into_values().collect(), unresolved }
@@ -303,19 +304,24 @@ fn trace<'a>(
     from: &NodeId,
     entry: &'a Symbol,
     symbols: &'a SymbolGraph,
+    bundles: &Bundles,
     outgoing: &HashMap<&str, Vec<&'a Edge>>,
     steps: &HashMap<&str, Vec<Step>>,
     links: &mut BTreeMap<LinkKey, Link>,
 ) {
-    let mut seen = HashSet::from([entry.id.as_str()]);
-    let mut queue = VecDeque::from([(entry, Vec::<Hop>::new())]);
-    while let Some((symbol, trail)) = queue.pop_front() {
+    // A function counts again when another caller uses another part of it.
+    let mut seen = HashSet::from([(entry.id.as_str(), BTreeSet::new())]);
+    let mut queue = VecDeque::from([(entry, BTreeSet::new(), Vec::<Hop>::new())]);
+    while let Some((symbol, unused, trail)) = queue.pop_front() {
         let extended = |location: Location| {
             let mut trail = trail.clone();
             trail.push(Hop { symbol: symbol.name.clone(), location });
             trail
         };
         for step in steps.get(symbol.id.as_str()).into_iter().flatten().filter(|step| step.to != *from) {
+            if unused.contains(&step.location.line) && step.location.file == symbol.file {
+                continue;
+            }
             let key = LinkKey { from: from.clone(), to: step.to.clone(), kind: step.kind };
             links.entry(key.clone()).or_insert_with(|| Link {
                 key,
@@ -328,9 +334,13 @@ fn trace<'a>(
             let Some(next) = symbols.get(&edge.target) else { continue };
             let is_followed = !edge.is_render() && matches!(edge.kind.as_str(), "calls" | "references");
             let is_passed_through = next.is_function() && !(symbol.is_value() && next.is_component());
-            if is_followed && (is_passed_through || next.is_value()) && seen.insert(&next.id) {
-                let line = edge.line.unwrap_or(symbol.start);
-                queue.push_back((next, extended(Location { file: symbol.file.clone(), line })));
+            if !is_followed || !(is_passed_through || next.is_value()) {
+                continue;
+            }
+            let call = Location { file: symbol.file.clone(), line: edge.line.unwrap_or(symbol.start) };
+            let unused_there: BTreeSet<u32> = bundles.unused(next, &call).into_iter().collect();
+            if !unused.contains(&call.line) && seen.insert((&next.id, unused_there.clone())) {
+                queue.push_back((next, unused_there, extended(call)));
             }
         }
     }

@@ -51,9 +51,10 @@ export function ReviewStart({ onStarted }: { onStarted: (run: Run) => void }) {
       <h2>Open pull requests</h2>
       {requests.error && <p className="quiet">{requests.error}</p>}
       {!requests.value && !requests.error && <p className="quiet">Asking GitHub…</p>}
+      {requests.value && requests.value.length > 0 && <p className="quiet">Nothing is sent to GitHub until you say so.</p>}
       {requests.value?.length === 0 && <p className="quiet">There are none.</p>}
       <ul className="requests">{requests.value?.map(({ number, title, author, isDraft }) => (
-        row(`request ${number}`, title, `#${number} by ${author.login}${isDraft ? ", draft" : ""}. Nothing is sent to GitHub until you say so.`, () => takeIn(number))
+        row(`request ${number}`, title, `#${number} by ${author.login}${isDraft ? ", draft" : ""}`, () => takeIn(number))
       ))}</ul>
     </main>
   );

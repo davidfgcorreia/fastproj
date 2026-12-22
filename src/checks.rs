@@ -89,6 +89,8 @@ pub struct Place<'a> {
 /// One round of checks on the work of an agent.
 pub struct Round<'a> {
     pub place: Place<'a>,
+    /// `Check`, or `Serve` for tests that open the app.
+    pub purpose: Purpose,
     /// Runs a check on the untouched code. Only needed when it fails now, to know whether the failure is new.
     pub before: &'a (dyn Fn(&Package, &[String]) -> Result<Outcome> + Sync),
 }
@@ -261,13 +263,39 @@ fn javascript(dir: &str, manifest: &Value, manager: &str, owns_lockfile: bool) -
 }
 
 impl Package {
+    /// Stands for a single shell command in a folder.
+    pub fn of_command(dir: &str, command: &str) -> Self {
+        Self {
+            dir: dir.to_owned(),
+            is_new: false,
+            uses: Vec::new(),
+            extensions: Vec::new(),
+            setup: None,
+            format: None,
+            scripts: BTreeMap::new(),
+            on_edit: Vec::new(),
+            on_finish: vec![["sh", "-c", command].map(str::to_owned).to_vec()],
+        }
+    }
+
+    /// Takes out a check that runs elsewhere.
+    pub fn leave_out(&mut self, dir: &str, command: &str) {
+        if self.dir == dir {
+            self.on_finish.retain(|known| *known != words(command));
+        }
+    }
+
     fn owns(&self, file: &str) -> bool {
         is_inside(file, &self.dir) && self.extensions.iter().any(|extension| file.ends_with(&format!(".{extension}")))
     }
 
     pub fn name(&self, command: &[String]) -> String {
         let place = if self.dir.is_empty() { String::new() } else { format!(" ({})", self.dir) };
-        format!("{}{place}", command.join(" "))
+        let command = match command {
+            [shell, flag, script] if shell == "sh" && flag == "-c" => script.clone(),
+            words => words.join(" "),
+        };
+        format!("{command}{place}")
     }
 
     /// Runs a command on code an agent may have written.
@@ -275,7 +303,7 @@ impl Package {
         self.run_for(Purpose::Check, place, command)
     }
 
-    fn run_for(&self, purpose: Purpose, place: &Place, command: &[String]) -> Outcome {
+    pub fn run_for(&self, purpose: Purpose, place: &Place, command: &[String]) -> Outcome {
         let is_offline = if purpose == Purpose::Check { "true" } else { "false" };
         let sandbox = Sandbox {
             purpose,
@@ -483,20 +511,28 @@ pub fn before_finish(round: &Round, packages: &[Package], changed: &[String]) ->
             was_followed.then(|| run(package, &format.apply).result)
         })
         .collect();
-    let results = for_each_package(affected.iter().copied(), |package| {
+    formatted.into_iter().chain(finish_checks(round, &affected)).collect()
+}
+
+/// Runs the finish checks of these packages, whether they changed or not.
+pub fn finish_checks(round: &Round, packages: &[&Package]) -> Vec<CheckResult> {
+    let run = |package: &Package, command: &[String]| package.run_for(round.purpose, &round.place, command);
+    let results = for_each_package(packages.iter().copied(), |package| {
         let commands = package.on_finish.iter();
         commands.map(|command| excuse_old_failure(round, package, command, run(package, command))).collect()
     });
     // One package can need what another one builds, and some tests fail by chance. Now everything is built.
-    let commands = affected.iter().flat_map(|package| package.on_finish.iter().map(move |command| (package, command)));
+    let commands = packages.iter().flat_map(|package| package.on_finish.iter().map(move |command| (package, command)));
     let settled = commands.zip(results).map(|((package, command), outcome)| {
-        if !outcome.result.is_blocking() || (round.place.is_cancelled)() {
+        // Browser tests repeat what fails by themselves, and the app is not fresh any more.
+        let is_final = round.purpose == Purpose::Serve;
+        if !outcome.result.is_blocking() || is_final || (round.place.is_cancelled)() {
             return outcome.result;
         }
         let again = run(package, command).result;
         if again.passed { again } else { outcome.result }
     });
-    formatted.into_iter().chain(settled).collect()
+    settled.collect()
 }
 
 /// Marks a failure that the untouched code has as well, so that it does not hold the work back.

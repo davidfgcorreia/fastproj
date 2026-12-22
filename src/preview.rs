@@ -1,7 +1,7 @@
 //! Runs the app of a worktree so its pages can be shown live.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File},
     iter,
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -34,6 +34,8 @@ const QUIET_LIMIT: Duration = Duration::from_secs(45);
 /// A running app. Dropping it stops the app.
 pub struct Preview {
     pub url: String,
+    /// What a program needs to use this app from outside, with the address of each service.
+    pub surroundings: Surroundings,
     front: Front,
     /// The sandbox of a service ends with the thread that started it, so one thread lives as long as the preview.
     /// Closing this channel ends that thread.
@@ -42,7 +44,8 @@ pub struct Preview {
 }
 
 struct Services {
-    front: Option<Front>,
+    /// How to reach the app. The preview takes this.
+    access: Option<(Front, Surroundings)>,
     /// Stops before the containers it uses.
     running: Vec<Running>,
     _surroundings: Surroundings,
@@ -73,15 +76,16 @@ impl Preview {
         let (started, result) = mpsc::channel();
         let thread = thread::spawn(move || {
             let mut services = Services::start(&workspace, &data, &logs, containers);
-            let front = services.as_mut().map(|services| services.front.take()).map_err(|error| format!("{error:#}"));
-            if started.send(front).is_ok() && services.is_ok() {
+            let access = services.as_mut().map(|services| services.access.take()).map_err(|error| format!("{error:#}"));
+            if started.send(access).is_ok() && services.is_ok() {
                 // Returns when the preview is dropped.
                 let _ = closed.recv();
             }
         });
-        let front = result.recv().context("the preview thread ended")?.map_err(anyhow::Error::msg)?;
-        let front = front.context("the app has no address")?;
-        Ok(Self { url: format!("http://127.0.0.1:{}", front.port), front, keeper: Some(keeper), thread: Some(thread) })
+        let access = result.recv().context("the preview thread ended")?.map_err(anyhow::Error::msg)?;
+        let (front, surroundings) = access.context("the app has no address")?;
+        let url = format!("http://127.0.0.1:{}", front.port);
+        Ok(Self { url, surroundings, front, keeper: Some(keeper), thread: Some(thread) })
     }
 
     pub fn is_running(&self) -> bool {
@@ -146,6 +150,8 @@ impl Services {
             (name.clone(), format!("http://127.0.0.1:{port}"))
         }));
 
+        let lent = surroundings.lend(&values, &BTreeMap::new());
+
         let mut running = Vec::new();
         for service in &config.services {
             let port = ports[&service.name];
@@ -174,7 +180,7 @@ impl Services {
                 .with_context(|| format!("start {}", service.name))?;
             running.push(Running { name: service.name.clone(), port, child });
         }
-        let mut services = Self { front: Some(front), running, _surroundings: surroundings };
+        let mut services = Self { access: Some((front, lent)), running, _surroundings: surroundings };
         services.wait(logs)?;
         Ok(services)
     }

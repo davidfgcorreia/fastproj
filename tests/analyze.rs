@@ -156,3 +156,58 @@ fn a_table_includes_the_classes_its_columns_come_from() {
     // `ItemCreate` only describes what a request holds.
     assert_eq!(parts, [("models.py", 3, 4), ("base.py", 3, 4)]);
 }
+
+#[test]
+fn a_page_is_only_linked_to_what_it_takes_from_a_hook() {
+    let repo = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(repo.path().join(file), text).unwrap();
+    write(
+        "api.py",
+        "from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/me')\ndef me():\n    pass\n\n@app.post('/login')\ndef login():\n    pass\n\n@app.post('/leave')\ndef leave():\n    pass\n",
+    );
+    write(
+        "useAuth.ts",
+        "export const useAuth = () => {
+  const user = useQuery({ queryFn: () => fetch('/me') });
+  const login = async () => {
+    await fetch('/login', { method: 'POST' });
+  };
+  const loginMutation = useMutation({
+    mutationFn: login,
+  });
+  return {
+    user,
+    loginMutation,
+    leave: () => fetch('/leave', { method: 'POST' }),
+  };
+};
+",
+    );
+    write(
+        "app.tsx",
+        "import { useAuth } from './useAuth';
+function Home() { const { user } = useAuth(); return <p>{user}</p>; }
+function Enter() { const { loginMutation: enter } = useAuth(); return <p>{enter}</p>; }
+function Exit() { const { leave } = useAuth(); return <p>{leave}</p>; }
+function Everything() { const auth = useAuth(); return <p>{auth}</p>; }
+export const routes = [
+  { path: '/', component: Home },
+  { path: '/enter', component: Enter },
+  { path: '/exit', component: Exit },
+  { path: '/all', component: Everything },
+];
+",
+    );
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(repo.path()).status().unwrap().success());
+    let found = links(&analyze(repo.path()).unwrap());
+    let targets = |page: &str| {
+        let from = format!("page:{page}");
+        found.iter().filter(|link| link.from.to_string() == from).map(|link| link.to.to_string()).collect::<Vec<_>>()
+    };
+    let [me, login, leave] = ["GET /me", "POST /login", "POST /leave"].map(|label| format!("endpoint:{label}"));
+    // The query runs on every page that calls the hook.
+    assert_eq!(targets("/"), std::slice::from_ref(&me));
+    assert_eq!(targets("/enter"), [me.clone(), login.clone()]);
+    assert_eq!(targets("/exit"), [me.clone(), leave.clone()]);
+    assert_eq!(targets("/all"), [me, leave, login]);
+}

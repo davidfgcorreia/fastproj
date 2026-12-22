@@ -1,4 +1,5 @@
 mod architecture;
+mod bundles;
 mod facts;
 mod modules;
 mod orm;

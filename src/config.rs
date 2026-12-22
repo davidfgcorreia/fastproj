@@ -18,6 +18,8 @@ pub struct Config {
     pub containers: Vec<Container>,
     /// Commands that fill those, such as migrations. They run in order, before the tests and before the app.
     pub prepare: Vec<Step>,
+    /// Tests that need the whole app. They run against a fresh one, after all other checks.
+    pub browser_tests: Vec<BrowserTest>,
     /// Variables for the tests, the app and the prepare commands.
     pub env: BTreeMap<String, String>,
 }
@@ -58,6 +60,17 @@ pub struct Step {
     #[serde(default)]
     pub dir: String,
     pub command: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserTest {
+    #[serde(default)]
+    pub dir: String,
+    pub command: String,
+    /// Can name the services, such as `{web}`.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 impl Config {

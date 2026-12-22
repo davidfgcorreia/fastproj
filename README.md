@@ -48,6 +48,7 @@ To write it yourself, start from [fixtures/shop/fastproj.toml](fixtures/shop/fas
 | `[[services]]` | A program to start: `name`, `command`, and optionally `dir` and `env`. The one that serves the pages has `pages = true`. |
 | `[[containers]]` | A database or similar, started with podman or docker for each check and preview: `name`, `image`, `env`, `sockets` and `ready`. |
 | `[[prepare]]` | Commands that run before checks and previews, such as migrations: `command`, and optionally `dir`. |
+| `[[browser_tests]]` | Tests that need the whole app, such as Playwright: `command`, and optionally `dir` and `env`. They run against a fresh app after the other checks, and a check with the same command does not run a second time. They have network access, like live pages. |
 | `[env]` | Variables for checks, services and prepare commands. |
 
 In commands and variables, `{port}` is a free port for the service, `{data}` is an empty folder for this preview, and the name of a service or container is its address or socket folder.
