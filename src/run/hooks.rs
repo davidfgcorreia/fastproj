@@ -179,6 +179,9 @@ fn brief(run: &Run) -> Result<String> {
 
 /// A feature that people can see is shown, if the repo said how to run the app before the agent could change that.
 pub fn needs_demo(run: &Run) -> Result<bool> {
+    if run.is_ticket() {
+        return Ok(false);
+    }
     let is_visible = run.design.blocks.iter().any(|block| matches!(block.kind, NodeKind::Page | NodeKind::Component));
     let runs = Config::read_at(&run.workspace, &run.base)?.services.iter().any(|service| service.pages);
     Ok(runs && (is_visible || run.workspace.join(demo::FILE).exists()))

@@ -23,9 +23,10 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
     analyze::{Analysis, analyze},
-    assistant::{self, Answer},
+    assistant::Answer,
     config::Config,
     design::Design,
+    feature::{Features, Ticket, View, drive_run as drive},
     findings::Status,
     gallery::{self, Pictures},
     github::{self, OpenRequest, Order, Plan, PullRequest},
@@ -50,7 +51,8 @@ struct Canvas;
 pub struct Project {
     root: PathBuf,
     data: PathBuf,
-    runs: Runs,
+    runs: Arc<Runs>,
+    features: Arc<Features>,
     /// By run id. Starting one holds that run's lock, so a run never gets two.
     previews: Mutex<HashMap<String, Arc<Mutex<Option<Preview>>>>>,
     /// Only one trial at a time, because they share a checkout.
@@ -72,8 +74,10 @@ enum Tour {
 impl Project {
     pub fn open(root: &Path, data: &Path) -> Result<Self> {
         let root = root.canonicalize().with_context(|| format!("open {}", root.display()))?;
+        let runs = Arc::new(Runs::open(&root, data)?);
         Ok(Self {
-            runs: Runs::open(&root, data)?,
+            features: Arc::new(Features::open(&root, runs.clone())?),
+            runs,
             previews: Mutex::default(),
             setup: Mutex::default(),
             graph: Mutex::default(),
@@ -100,6 +104,9 @@ pub async fn serve(project: Project, port: u16) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(address).await.with_context(|| format!("listen on {address}"))?;
     for run in project.runs.list()? {
         drive(run);
+    }
+    for feature in project.features.list()? {
+        tokio::spawn(project.features.clone().drive(feature.id));
     }
     let key = project.key()?;
     println!("Open http://{}/#key={key}", listener.local_addr()?);
@@ -128,7 +135,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/gallery", get(show_gallery).post(make_gallery))
         .route("/api/gallery/{file}", get(gallery_picture))
         .route("/api/preview", post(repo_preview))
-        .route("/api/runs", get(list_runs).post(start_run))
+        .route("/api/runs", get(list_runs))
         .route("/api/runs/{id}", get(show_run))
         .route("/api/runs/{id}/activity", get(activity))
         .route("/api/runs/{id}/review", get(review))
@@ -142,7 +149,17 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/setup", get(read_setup).post(save_setup))
         .route("/api/setup/draft", post(draft_setup))
         .route("/api/setup/trial", post(try_setup))
-        .route("/api/drawing", post(draw))
+        .route("/api/features", get(list_features).post(create_feature))
+        .route("/api/features/{id}", get(show_feature).put(redesign).delete(delete_feature))
+        .route("/api/features/{id}/chat", post(say))
+        .route("/api/features/{id}/retry", post(retry))
+        .route("/api/features/{id}/mockups", post(draw_mockup))
+        .route("/api/features/{id}/mockups/{file}", get(mockup))
+        .route("/api/features/{id}/tickets", post(create_tickets).put(write_ticket).delete(unplan))
+        .route("/api/features/{id}/tickets/{number}/message", post(tell))
+        .route("/api/features/{id}/build", post(build))
+        .route("/api/features/{id}/pause", post(pause))
+        .route("/api/features/{id}/resume", post(resume_feature))
         .route("/api/work", get(work).post(take_in_work))
         .route("/api/pull-requests", get(pull_requests))
         .route("/api/pull-requests/{number}", post(take_in))
@@ -300,15 +317,6 @@ async fn gallery_picture(
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], picture).into_response())
 }
 
-/// Moves a run forward in the background. A run that already waits for a person is left as it is.
-fn drive(run: RunDir) {
-    tokio::spawn(async move {
-        if let Err(error) = run.drive().await {
-            eprintln!("could not save a run: {error:#}");
-        }
-    });
-}
-
 #[derive(Serialize)]
 struct RunView {
     #[serde(flatten)]
@@ -324,19 +332,6 @@ impl RunView {
 
 async fn list_runs(State(project): State<Arc<Project>>) -> Result<Json<Vec<RunView>>, Failure> {
     Ok(Json(project.runs.list()?.iter().map(RunView::of).collect::<Result<_>>()?))
-}
-
-#[derive(Deserialize)]
-struct StartRun {
-    design: Design,
-    #[serde(flatten)]
-    options: Options,
-}
-
-async fn start_run(State(project): State<Arc<Project>>, Json(start): Json<StartRun>) -> Result<Json<RunView>, Failure> {
-    let run = project.runs.create(start.design, start.options)?;
-    drive(run.clone());
-    Ok(Json(RunView::of(&run)?))
 }
 
 async fn show_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<RunView>, Failure> {
@@ -564,22 +559,166 @@ async fn try_setup(State(project): State<Arc<Project>>, Json(text): Json<SetupTe
     Ok(Json(tokio::task::spawn_blocking(attempt).await??))
 }
 
-#[derive(Deserialize)]
-struct Draw {
-    request: String,
-    /// What the user has drawn so far.
-    current: Option<Design>,
-    model: Option<String>,
+async fn list_features(State(project): State<Arc<Project>>) -> Result<Json<Vec<View>>, Failure> {
+    let features = &project.features;
+    Ok(Json(features.list()?.iter().map(|feature| features.view(&feature.id)).collect::<Result<_>>()?))
 }
 
-async fn draw(State(project): State<Arc<Project>>, Json(draw): Json<Draw>) -> Result<Json<serde_json::Value>, Failure> {
-    let draw = move || {
-        let graph = analyze(&project.root)?.architecture;
-        assistant::draw(&project.root, &graph, &draw.request, draw.current.as_ref(), draw.model.as_deref())
+async fn create_feature(State(project): State<Arc<Project>>) -> Result<Json<View>, Failure> {
+    Ok(Json(project.features.view(&project.features.create()?.id)?))
+}
+
+async fn show_feature(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<View>, Failure> {
+    Ok(Json(project.features.view(&id)?))
+}
+
+async fn redesign(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(design): Json<Design>,
+) -> Result<Json<View>, Failure> {
+    project.features.redesign(&id, design)?;
+    Ok(Json(project.features.view(&id)?))
+}
+
+async fn delete_feature(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<()>, Failure> {
+    Ok(Json(tokio::task::spawn_blocking(move || project.features.delete(&id)).await??))
+}
+
+/// Does something slow for a feature. What goes wrong is kept in the feature, where the user sees it.
+fn in_background(project: &Arc<Project>, work: impl FnOnce(&Features) -> Result<()> + Send + 'static) {
+    let project = project.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = work(&project.features) {
+            eprintln!("could not save a feature: {error:#}");
+        }
+    });
+}
+
+#[derive(Deserialize)]
+struct Said {
+    text: String,
+    #[serde(default)]
+    about: Option<String>,
+}
+
+async fn say(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(said): Json<Said>,
+) -> Result<Json<View>, Failure> {
+    project.features.say(&id, &said.text, said.about)?;
+    let view = project.features.view(&id)?;
+    in_background(&project, move |features| features.think(&id));
+    Ok(Json(view))
+}
+
+async fn retry(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<View>, Failure> {
+    project.features.retry(&id)?;
+    let view = project.features.view(&id)?;
+    in_background(&project, move |features| features.think(&id));
+    Ok(Json(view))
+}
+
+#[derive(Deserialize)]
+struct Drawn {
+    block: NodeId,
+    #[serde(default)]
+    wish: String,
+}
+
+async fn draw_mockup(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(Drawn { block, wish }): Json<Drawn>,
+) -> StatusCode {
+    in_background(&project, move |features| features.draw(&id, &[block], &wish));
+    StatusCode::ACCEPTED
+}
+
+async fn mockup(
+    State(project): State<Arc<Project>>,
+    UrlPath((id, file)): UrlPath<(String, u64)>,
+) -> Result<Response, Failure> {
+    // As text, so that opening it by its address never runs it.
+    Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], project.features.mockup(&id, file)?).into_response())
+}
+
+async fn create_tickets(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<View>, Failure> {
+    project.features.start_split(&id)?;
+    let view = project.features.view(&id)?;
+    in_background(&project, move |features| features.split(&id));
+    Ok(Json(view))
+}
+
+async fn write_ticket(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(ticket): Json<Ticket>,
+) -> Result<Json<View>, Failure> {
+    project.features.write_ticket(&id, ticket)?;
+    Ok(Json(project.features.view(&id)?))
+}
+
+async fn unplan(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<View>, Failure> {
+    project.features.unplan(&id)?;
+    Ok(Json(project.features.view(&id)?))
+}
+
+async fn build(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<View>, Failure> {
+    project.features.build(&id)?;
+    tokio::spawn(project.features.clone().drive(id.clone()));
+    Ok(Json(project.features.view(&id)?))
+}
+
+#[derive(Deserialize)]
+struct Which {
+    /// All tickets when absent.
+    ticket: Option<u32>,
+}
+
+async fn pause(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(which): Json<Which>,
+) -> Result<Json<View>, Failure> {
+    let work = move || {
+        project.features.pause(&id, which.ticket)?;
+        project.features.view(&id)
     };
-    let Answer { mut value, cost_usd } = tokio::task::spawn_blocking(draw).await??;
-    value["cost_usd"] = cost_usd.into();
-    Ok(Json(value))
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
+async fn resume_feature(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(which): Json<Which>,
+) -> Result<Json<View>, Failure> {
+    let (features, feature) = (project.features.clone(), id.clone());
+    let runs = tokio::task::spawn_blocking(move || features.resume(&feature, which.ticket)).await??;
+    runs.into_iter().for_each(drive);
+    tokio::spawn(project.features.clone().drive(id.clone()));
+    Ok(Json(project.features.view(&id)?))
+}
+
+async fn tell(
+    State(project): State<Arc<Project>>,
+    UrlPath((id, number)): UrlPath<(String, u32)>,
+    Json(said): Json<Said>,
+) -> Result<Json<View>, Failure> {
+    let (features, feature) = (project.features.clone(), id.clone());
+    let run = tokio::task::spawn_blocking(move || features.tell(&feature, number, &said.text)).await??;
+    run.into_iter().for_each(drive);
+    Ok(Json(project.features.view(&id)?))
 }
 
 async fn pull_requests(State(project): State<Arc<Project>>) -> Result<Json<Vec<OpenRequest>>, Failure> {

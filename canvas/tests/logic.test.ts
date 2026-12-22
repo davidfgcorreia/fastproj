@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Activity, Design, Graph, GraphLink, GraphNode, NodeKind } from "../src/api";
-import { type Draft, type DraftBlock, EMPTY, fromDesign, merge, named, toDesign } from "../src/draft";
+import { addBlock, changeBlock, connect, editBlock, nameProblem, planned, removeBlock } from "../src/design/model";
 import { flows } from "../src/flows";
 import { matrix } from "../src/matrix";
 import { instruction } from "../src/notes";
@@ -8,77 +8,47 @@ import { plan, presence } from "../src/presence";
 import { visualOnly, without, withoutShared } from "../src/simplify";
 
 const NOTHING: Graph = { nodes: [], links: [], unresolved: [] };
-const block = (key: string, kind: DraftBlock["kind"], label: string, purpose = ""): DraftBlock => (
-  { key, isNew: key.startsWith("new-"), kind, label, purpose, inputs: "", outputs: "", rules: "", acceptance: "", x: 500, y: 60 }
-);
-const totals = block("new-1", "endpoint", "GET /api/totals", "first");
-const sent: Draft = { title: "", goal: "", blocks: [totals], links: [] };
-const labels = (draft: Draft) => draft.blocks.map((block) => `${block.label}: ${block.purpose}`);
+const inCode = (kind: NodeKind, label: string): GraphNode => ({ id: `${kind}:${label}`, kind, label, language: "ts", location: { file: "a.ts", line: 1 }, end: 2 });
+const CODE: Graph = { ...NOTHING, nodes: [inCode("table", "orders"), inCode("endpoint", "GET /orders")] };
+const EMPTY: Design = { title: "", goal: "", blocks: [], links: [] };
 
-/** What the canvas holds after Claude answered `design` while the user went from `sent` to `now`. */
-const answered = (design: Design, now: Draft) => merge(fromDesign(design, NOTHING, sent), sent, now);
-
-test("what the user draws while Claude draws is kept", () => {
-  const now = { ...sent, title: "Totals", blocks: [{ ...totals, purpose: "typed" }, block("new-2", "page", "/totals")] };
-  const after = answered({ ...toDesign(sent), title: "Other", goal: "Goal" }, now);
-  expect(labels(after)).toEqual(["GET /api/totals: typed", "/totals: "]);
-  expect([after.title, after.goal]).toEqual(["Totals", "Goal"]);
+test("a new name reaches the links of a block, and has to be free", () => {
+  const { design, id } = addBlock(EMPTY, CODE, "endpoint", "Orders");
+  const linked = connect(design, CODE, "table:orders", id);
+  const renamed = editBlock(linked, id, { label: "GET /totals" });
+  expect(renamed.links).toEqual([{ from: "endpoint:GET /totals", to: "table:orders", kind: "reads" }]);
+  expect(nameProblem(renamed, CODE, "endpoint:GET /totals", "GET /orders")).toContain("already");
+  expect(nameProblem(renamed, CODE, "endpoint:GET /totals", "totals")).toContain("such as");
+  expect(nameProblem(renamed, CODE, "endpoint:GET /totals", "GET /totals")).toBeUndefined();
 });
 
-test("a block that the user removed while Claude draws does not come back", () => {
-  const design = toDesign({ ...sent, links: [{ from: "page:/x", to: "new-1", kind: "http" }] });
-  const after = answered(design, { ...sent, blocks: [] });
-  expect([after.blocks, after.links]).toEqual([[], []]);
+test("two new blocks never get the same name", () => {
+  const first = addBlock(EMPTY, CODE, "page", "");
+  const second = addBlock(first.design, CODE, "page", "");
+  expect(new Set(second.design.blocks.map((block) => block.label)).size).toBe(2);
 });
 
-test("Claude can change and remove what the user left alone", () => {
-  const design = toDesign({ ...sent, blocks: [{ ...totals, purpose: "better" }] });
-  expect(labels(answered(design, sent))).toEqual(["GET /api/totals: better"]);
-  expect(labels(answered({ ...design, blocks: [] }, sent))).toEqual([]);
+test("only links that can exist are drawn", () => {
+  const { design, id } = addBlock(EMPTY, CODE, "page", "");
+  expect(connect(design, CODE, id, "table:orders").links).toEqual([]);
+  const once = connect(design, CODE, id, "endpoint:GET /orders");
+  expect(connect(once, CODE, "endpoint:GET /orders", id).links).toHaveLength(1);
 });
 
-test("a block that the user connected stays when Claude replaces it", () => {
-  const orders = block("new-3", "table", "orders");
-  const link = { from: "new-1", to: "new-3", kind: "reads" as const };
-  const design = { ...toDesign(sent), blocks: toDesign({ ...sent, blocks: [{ ...totals, label: "GET /api/sums" }] }).blocks };
-  const after = answered(design, { ...sent, blocks: [totals, orders], links: [link] });
-  expect(labels(after)).toEqual(["GET /api/sums: first", "GET /api/totals: first", "orders: "]);
-  expect(after.links).toEqual([link]);
+test("leaving a block of the code as it is keeps the links of others to it", () => {
+  const { design, id } = addBlock(EMPTY, CODE, "page", "");
+  const changed = connect(changeBlock(design, CODE.nodes[1] as GraphNode), CODE, id, "endpoint:GET /orders");
+  expect(removeBlock(changed, CODE, "endpoint:GET /orders").links).toHaveLength(1);
+  expect(removeBlock(changed, CODE, id).links).toHaveLength(0);
 });
 
-test("a block that both drew is one block", () => {
-  const page = block("new-2", "page", "/totals");
-  const design = toDesign({ ...sent, blocks: [totals, { ...page, purpose: "by Claude" }], links: [{ from: "new-2", to: "new-1", kind: "http" }] });
-  const after = answered(design, { ...sent, blocks: [totals, { ...page, key: "new-mine", rules: "mine" }] });
-  expect(labels(after)).toEqual(["GET /api/totals: first", "/totals: by Claude"]);
-  expect(after.blocks[1]?.rules).toBe("mine");
-  expect(after.links).toEqual([{ from: "new-mine", to: "new-1", kind: "http" }]);
-});
-
-test("a block that both named the same is one block", () => {
-  const sums = { ...totals, label: "GET /api/sums" };
-  const after = answered(toDesign({ ...sent, blocks: [sums] }), { ...sent, blocks: [sums] });
-  expect(after.blocks.map(({ key, label }) => [key, label])).toEqual([["new-1", "GET /api/sums"]]);
-});
-
-test("a new block takes the name that the user gave another one", () => {
-  const sums = block("new-7", "endpoint", "GET /api/sums");
-  const after = answered(toDesign({ ...sent, blocks: [totals, sums] }), { ...sent, blocks: [{ ...totals, label: "GET /api/sums" }] });
-  expect(after.blocks.map(({ key, label }) => [key, label])).toEqual([["new-1", "GET /api/sums"]]);
-});
-
-test("Claude describes a block from the code that the user only added", () => {
-  const page = { ...block("page:/orders", "page", "/orders"), isNew: false };
-  const graph = { ...NOTHING, nodes: [{ id: "page:/orders" }] } as Graph;
-  const design = toDesign({ ...sent, blocks: [totals, { ...page, purpose: "Shows totals" }] });
-  const after = merge(fromDesign(design, graph, sent), sent, { ...sent, blocks: [totals, page] });
-  expect(labels(after)).toEqual(["GET /api/totals: first", "/orders: Shows totals"]);
-});
-
-test("blocks without a name stay two blocks", () => {
-  const draft = { ...EMPTY, blocks: [block("new-1", "endpoint", ""), block("new-2", "endpoint", "")] };
-  expect(named(draft).blocks).toEqual([]);
-  expect(merge(fromDesign(toDesign(named(draft)), NOTHING, named(draft)), named(draft), draft).blocks.map((b) => b.key)).toEqual(["new-1", "new-2"]);
+test("the map shows what a design adds and changes, in the row it was put in", async () => {
+  const added = addBlock(changeBlock(EMPTY, CODE.nodes[1] as GraphNode), CODE, "component", "order");
+  const graph = planned(CODE, added.design);
+  expect(graph.nodes.map((node) => node.change)).toEqual([undefined, "to-change", "to-add"]);
+  expect(flows(graph).get(added.id)).toBe("Orders");
+  const { cells } = await matrix(graph, () => ({ width: 100, height: 50 }), true);
+  expect(cells.map((cell) => cell.count)).toEqual([0, 1, 1, 1]);
 });
 
 const node = (id: string) => ({

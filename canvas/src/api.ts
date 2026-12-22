@@ -1,7 +1,7 @@
 export type NodeKind = "page" | "component" | "endpoint" | "table" | "module";
 export type LinkKind = "renders" | "http" | "reads" | "writes" | "imports";
 export type Location = { file: string; line: number };
-export type GraphNode = { id: string; kind: NodeKind; label: string; language: string; location: Location; end: number; /** Code elsewhere that belongs to the block, such as a base class of a table. */ parts?: (Location & { end: number })[] };
+export type GraphNode = { id: string; kind: NodeKind; label: string; language: string; location: Location; end: number; /** The row of the map it was put in by hand. */ flow?: string; /** Code elsewhere that belongs to the block, such as a base class of a table. */ parts?: (Location & { end: number })[] };
 export type Hop = Location & { symbol: string };
 export type GraphLink = { from: string; to: string; kind: LinkKind; certainty: "proven" | "guessed"; evidence: Hop[]; /** The function behind it, when many blocks go through that. */ shared?: string };
 export type Graph = { nodes: GraphNode[]; links: GraphLink[]; unresolved: (Location & { expression: string })[] };
@@ -28,12 +28,15 @@ export type State =
   | { name: "needs-you"; reason: string }
   | { name: "cancelled" };
 
+export type DesignBlock = {
+  kind: NodeKind; label: string; purpose: string; inputs: string; outputs: string; rules: string[]; acceptance: string[];
+  /** The row of the map it belongs to, when that was chosen. */
+  flow: string;
+};
 export type Design = {
   title: string;
   goal: string;
-  blocks: {
-    kind: NodeKind; label: string; purpose: string; inputs: string; outputs: string; rules: string[]; acceptance: string[];
-  }[];
+  blocks: DesignBlock[];
   links: { from: string; to: string; kind: LinkKind }[];
 };
 
@@ -59,6 +62,8 @@ export type Run = {
   };
   /** Where finished code came from. Null when an agent builds a design. */
   source: ({ type: "pull-request" } & OpenRequest) | { type: "local"; branch: string | null } | null;
+  /** The feature it belongs to. Without a ticket it finishes the whole feature. */
+  part?: { feature: string; ticket: number | null } | null;
   progress: Step[];
   checks: CheckResult[];
 };
@@ -143,7 +148,6 @@ export const fetchExcerpt = ({ file, line }: Location) =>
   request<Excerpt>(`/api/source?${new URLSearchParams({ file, line: String(line) })}`);
 export const fetchReach = (block: string) => request<Reached[]>(`/api/reach?${new URLSearchParams({ block })}`);
 export const fetchRuns = () => request<Run[]>("/api/runs");
-export const startRun = (design: Design, options: Run["options"]) => post<Run>("/api/runs", { design, ...options });
 export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/review`);
 export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/report`);
 export const fetchPicture = async (id: string, step: number) => (await send(`/api/runs/${id}/demo/${step}`)).blob();
@@ -156,9 +160,52 @@ export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
 export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
 export const fetchPlan = (id: string) => request<Plan>(`/api/runs/${id}/pull-request`);
 export const publish = (id: string, order: Order) => post<PullRequest>(`/api/runs/${id}/pull-request`, order);
-export type Drawing = { design: Design; questions: string[]; cost_usd: number };
-export const draw = (request: string, current: Design | null, model: string | null) =>
-  post<Drawing>("/api/drawing", { request, current, model });
+
+export type Choice = { label: string; description: string };
+export type Question = { text: string; options: Choice[]; takes_several: boolean };
+export type Message = { is_user: boolean; text: string; about: string | null; questions: Question[] };
+export type Mockup = { name: "drawing" } | { name: "ready"; file: number } | { name: "failed"; problem: string };
+export type Ticket = {
+  number: number; title: string; description: string; blocks: string[]; files: string[]; done_when: string[]; waits_for: number[];
+  model: string | null; budget_usd: number; run: string | null; is_paused?: boolean;
+};
+export type TicketStatus = "to-do" | "working" | "review" | "needs-you" | "paused" | "done";
+export type Feature = {
+  id: string;
+  created_at: number;
+  design: Design;
+  chat: Message[];
+  mockups: Record<string, Mockup>;
+  tickets: Ticket[];
+  agreements: { name: string; format: string; tickets: number[] }[];
+  stage: { name: "designing" } | { name: "planned" } | { name: "building"; branch: string; whole: string | null; paused: boolean };
+  problem: string | null;
+  cost_usd: number;
+  busy: "thinking" | "splitting" | null;
+  progress: { number: number; status: TicketStatus; reason: string | null; cost_usd: number }[];
+  spent_usd: number;
+};
+const change = <T>(method: string, url: string, body?: object) =>
+  request<T>(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+const feature = (id: string) => `/api/features/${id}`;
+export const fetchFeatures = () => request<Feature[]>("/api/features");
+export const fetchFeature = (id: string) => request<Feature>(feature(id));
+export const createFeature = () => post<Feature>("/api/features");
+export const saveDesign = (id: string, design: Design) => change<Feature>("PUT", feature(id), design);
+export const deleteFeature = (id: string) => change<null>("DELETE", feature(id));
+export const say = (id: string, text: string, about: string | null) => post<Feature>(`${feature(id)}/chat`, { text, about });
+export const retryChat = (id: string) => post<Feature>(`${feature(id)}/retry`);
+export const drawMockup = (id: string, block: string, wish: string) =>
+  send(`${feature(id)}/mockups`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ block, wish }) });
+export const fetchMockup = async (id: string, file: number) => (await send(`${feature(id)}/mockups/${file}`)).text();
+export const createTickets = (id: string) => post<Feature>(`${feature(id)}/tickets`);
+export const writeTicket = (id: string, ticket: Ticket) => change<Feature>("PUT", `${feature(id)}/tickets`, ticket);
+export const unplanFeature = (id: string) => change<Feature>("DELETE", `${feature(id)}/tickets`);
+export const buildFeature = (id: string) => post<Feature>(`${feature(id)}/build`);
+export const pauseFeature = (id: string, ticket: number | null) => post<Feature>(`${feature(id)}/pause`, { ticket });
+export const resumeFeature = (id: string, ticket: number | null) => post<Feature>(`${feature(id)}/resume`, { ticket });
+export const tellTicket = (id: string, ticket: number, text: string) => post<Feature>(`${feature(id)}/tickets/${ticket}/message`, { text });
+
 export type Trial = { path: string; picture: string };
 export const fetchSetup = () => request<{ toml: string }>("/api/setup");
 export const saveSetup = (toml: string) => post<null>("/api/setup", { toml });

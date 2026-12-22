@@ -5,6 +5,7 @@ pub mod checks;
 pub mod config;
 pub mod demo;
 pub mod design;
+pub mod feature;
 pub mod findings;
 pub mod front;
 pub mod gallery;

@@ -26,6 +26,9 @@ pub struct Block {
     pub rules: Vec<String>,
     #[serde(default)]
     pub acceptance: Vec<String>,
+    /// The row of the map that the user wants it in. Otherwise the map decides.
+    #[serde(default)]
+    pub flow: String,
 }
 
 impl Block {
@@ -117,7 +120,7 @@ fn has_link(graph: &Graph, key: &LinkKey) -> bool {
     false
 }
 
-fn describe(key: &LinkKey) -> String {
+pub fn describe(key: &LinkKey) -> String {
     format!("{} {} {}", key.from, key.kind.verb(), key.to)
 }
 

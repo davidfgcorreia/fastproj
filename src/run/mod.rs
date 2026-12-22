@@ -57,6 +57,9 @@ const ANALYZER: &str = "analyzer.json";
 const EARLIER_FINDINGS: &str = "earlier-findings.json";
 const PULL_REQUEST: &str = "pull-request.json";
 const BUILD: &str = "Build the feature described in your brief.";
+const FINISH: &str = "The tickets of this feature are built, and their work is joined in your folder. \
+    Read it as a whole against your brief. Connect what is missing, fix what does not fit together, and write the demo. \
+    Do not build again what is there.";
 const PROGRESS: &str = "progress.json";
 const REPORT: &str = "report.json";
 /// The steps that get into the app. It lies next to the runs.
@@ -66,6 +69,8 @@ const CONFLICTS: &str = "conflicts.json";
 const RECORDING: &str = "recording.json";
 const POLL: Duration = Duration::from_millis(300);
 const SAVE_LIMIT: Duration = Duration::from_secs(5);
+/// Checks that are stopped end their programs and containers first.
+const STOP_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", rename_all = "kebab-case")]
@@ -129,6 +134,34 @@ pub enum Source {
     },
 }
 
+/// The feature that a run belongs to, and the ticket it builds. Without a ticket it finishes the whole feature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartOf {
+    pub feature: String,
+    pub ticket: Option<u32>,
+}
+
+/// Work on a feature that several agents build.
+pub struct Assignment {
+    pub design: Design,
+    pub options: Options,
+    pub part: PartOf,
+    /// The commit it starts from.
+    pub commit: String,
+    /// The commit it is compared with.
+    pub base: String,
+    /// File names and pages that show how the result has to look.
+    pub mockups: Vec<(String, String)>,
+}
+
+/// Where a new run starts.
+struct Origin {
+    commit: String,
+    base: Option<String>,
+    source: Option<Source>,
+    part: Option<PartOf>,
+}
+
 /// Finished code to check and review. Its commits are in the user's repository.
 pub struct TakenIn {
     pub title: String,
@@ -154,12 +187,26 @@ pub struct Run {
     /// Where finished code came from. `None` when an agent builds a design.
     #[serde(default)]
     pub source: Option<Source>,
+    #[serde(default)]
+    pub part: Option<PartOf>,
     /// What the user told the agent after the design, in their own words.
     #[serde(default)]
     pub messages: Vec<String>,
     #[serde(default)]
     pub effort: Effort,
     pub checks: Vec<CheckResult>,
+}
+
+impl Run {
+    /// One ticket of a feature cannot be shown or measured on its own yet.
+    pub fn is_ticket(&self) -> bool {
+        self.part.as_ref().is_some_and(|part| part.ticket.is_some())
+    }
+
+    /// Whether it finishes a feature that tickets have built.
+    fn is_whole(&self) -> bool {
+        self.part.as_ref().is_some_and(|part| part.ticket.is_none())
+    }
 }
 
 /// What the user sees of a finished run, next to the review.
@@ -337,6 +384,10 @@ impl Runs {
         })
     }
 
+    pub fn repo(&self) -> &Path {
+        &self.repo
+    }
+
     pub fn folder(&self) -> &Path {
         &self.dir
     }
@@ -395,8 +446,13 @@ impl Runs {
         let run = self.mergeable(id)?;
         let into = local::plan_merge(&self.repo, &run.branch, &run.base)?.into;
         let commit = git(&self.repo, &["rev-parse", "--verify", "HEAD"])?;
+        self.settle(id, &commit, &into)
+    }
+
+    /// `into` is the name of the branch that `commit` is from.
+    fn settle(&self, id: &str, commit: &str, into: &str) -> Result<()> {
         let dir = self.get(id)?;
-        let conflicts = dir.bring_in(&commit)?;
+        let conflicts = dir.bring_in(commit)?;
         if conflicts.is_empty() {
             return dir.check_again();
         }
@@ -424,6 +480,11 @@ impl Runs {
 
     /// A run that stands still, with all of its work on its branch.
     fn mergeable(&self, id: &str) -> Result<Run> {
+        ensure!(!self.get(id)?.run()?.is_ticket(), "this is one ticket of a feature. Merge the whole feature instead");
+        self.standing_still(id)
+    }
+
+    fn standing_still(&self, id: &str) -> Result<Run> {
         let dir = self.get(id)?;
         let run = dir.run()?;
         ensure!(is_waiting(&run.state) && !Driver::is_active(&dir.0), "wait until the run has stopped");
@@ -436,16 +497,43 @@ impl Runs {
     }
 
     pub fn create(&self, design: Design, options: Options) -> Result<RunDir> {
-        self.add(design, options, None)
+        self.add(design, options, Origin { commit: "HEAD".to_owned(), base: None, source: None, part: None })
+    }
+
+    pub fn assign(&self, assignment: Assignment) -> Result<RunDir> {
+        let Assignment { design, options, part, commit, base, mockups } = assignment;
+        let dir = self.add(design, options, Origin { commit, base: Some(base), source: None, part: Some(part) })?;
+        if !mockups.is_empty() {
+            let folder = dir.run()?.workspace.join(demo::FOLDER).join("mockups");
+            fs::create_dir_all(&folder)?;
+            for (name, page) in mockups {
+                fs::write(folder.join(name), page)?;
+            }
+        }
+        Ok(dir)
+    }
+
+    /// Brings what other tickets made into the run of a ticket.
+    pub fn catch_up(&self, id: &str, commit: &str) -> Result<()> {
+        self.standing_still(id)?;
+        self.settle(id, commit, "of the feature")
+    }
+
+    /// The commit with all work of a run that is ready.
+    pub fn finished_commit(&self, id: &str) -> Result<String> {
+        let run = self.standing_still(id)?;
+        ensure!(run.state == State::Ready, "the run is not ready");
+        git(&run.workspace, &["rev-parse", "HEAD"])
     }
 
     /// Checks and reviews finished code like the work of an agent.
     pub fn take_in(&self, taken: TakenIn, options: Options) -> Result<RunDir> {
         let (title, goal) = (taken.title.clone(), taken.goal.clone());
-        self.add(Design { title, goal, blocks: Vec::new(), links: Vec::new() }, options, Some(taken))
+        let origin = Origin { commit: taken.head, base: Some(taken.base), source: Some(taken.source), part: None };
+        self.add(Design { title, goal, blocks: Vec::new(), links: Vec::new() }, options, origin)
     }
 
-    fn add(&self, design: Design, options: Options, taken: Option<TakenIn>) -> Result<RunDir> {
+    fn add(&self, design: Design, options: Options, origin: Origin) -> Result<RunDir> {
         ensure!(options.budget_usd > 0.0, "the spending limit must be above zero");
         let created_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
         let id = format!("{}-{created_at}", slug(&design.title));
@@ -453,8 +541,7 @@ impl Runs {
         fs::create_dir(&dir.0)?;
         let branch = format!("fastproj/{id}");
         fs::write(dir.file(IGNORED), format!("{}\n{}/\n", worktree::ignored_everywhere(&self.repo), demo::FOLDER))?;
-        let commit = taken.as_ref().map_or("HEAD", |taken| &taken.head);
-        let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch, commit)?;
+        let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch, &origin.commit)?;
         dir.save(&Run {
             id,
             design,
@@ -463,8 +550,9 @@ impl Runs {
             created_at,
             workspace: worktree.workspace,
             branch,
-            base: taken.as_ref().map_or(worktree.base, |taken| taken.base.clone()),
-            source: taken.map(|taken| taken.source),
+            base: origin.base.unwrap_or(worktree.base),
+            source: origin.source,
+            part: origin.part,
             session: uuid::Uuid::new_v4().to_string(),
             messages: Vec::new(),
             effort: Effort::default(),
@@ -535,7 +623,8 @@ impl RunDir {
                         })?;
                         continue;
                     }
-                    self.begin(claude::Start::New(BUILD), |state| *state == State::Queued)?;
+                    let task = if self.run()?.is_whole() { FINISH } else { BUILD };
+                    self.begin(claude::Start::New(task), |state| *state == State::Queued)?;
                 }
                 State::Working { process, from } => {
                     // Without a process, the server stopped while it was starting the agent.
@@ -571,10 +660,12 @@ impl RunDir {
                         };
                         // The formatter may have changed files, and the numbers count what is saved.
                         worktree::commit(&run)?;
-                        let measure = || dir.measure(&run);
-                        let report =
-                            Progress::new(dir.file(PROGRESS)).follow("measure the app", measure, Result::is_ok)?;
-                        dir.write(REPORT, &report)?;
+                        if !run.is_ticket() {
+                            let measure = || dir.measure(&run);
+                            let report =
+                                Progress::new(dir.file(PROGRESS)).follow("measure the app", measure, Result::is_ok)?;
+                            dir.write(REPORT, &report)?;
+                        }
                         // An agent is sent back when a check fails, but a person wants to hear everything at once.
                         let is_worth_reading = run.source.is_some() || !checks.iter().any(CheckResult::is_blocking);
                         if run.options.review && is_worth_reading {
@@ -606,9 +697,11 @@ impl RunDir {
         if run.source.is_some() {
             return self.prepare_untrusted(run);
         }
-        self.save_base_graph(&run.workspace)?;
-        let packages = checks::detect(&run.workspace)?;
-        for step in checks::set_up(&run.workspace, &packages) {
+        // The tickets have already changed the code of a whole feature.
+        let before = if run.is_whole() { worktree::base_code(run, &self.bases()?)? } else { run.workspace.clone() };
+        self.save_base_graph(&before)?;
+        let packages = checks::detect(&before)?;
+        for step in checks::set_up(&run.workspace, &checks::detect(&run.workspace)?) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
         }
         self.write("packages.json", &packages)
@@ -703,7 +796,8 @@ impl RunDir {
         }
         // An app that does not build has nothing to show yet.
         let is_broken = results.iter().any(|result| result.is_blocking() && result.is_for_agent);
-        if !is_broken && !changed.is_empty() {
+        // One ticket is only a part of the app, so the whole feature is what these open.
+        if !is_broken && !changed.is_empty() && !run.is_ticket() {
             for test in &config.browser_tests {
                 let work = || self.browser_test(run, test, &progress);
                 results.extend(worktree::without_traces(run, &self.file(IGNORED), false, work)?);
@@ -1012,11 +1106,21 @@ impl RunDir {
             process.stop()?;
         }
         // The driver now saves what the agent did, and the review needs that.
-        let deadline = Instant::now() + SAVE_LIMIT;
+        self.wait_for_driver(SAVE_LIMIT);
+        Ok(())
+    }
+
+    fn wait_for_driver(&self, patience: Duration) {
+        let deadline = Instant::now() + patience;
         while Driver::is_active(&self.0) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
         }
-        Ok(())
+    }
+
+    /// Goes on after a stop, also when that stop is not completely over yet.
+    pub fn go_on(&self, message: &str) -> Result<()> {
+        self.wait_for_driver(STOP_LIMIT);
+        self.carry_on(message)
     }
 
     /// Runs the checks again, for example after the user changed something in the worktree.
@@ -1037,6 +1141,28 @@ impl RunDir {
     pub fn resume(&self, message: &str) -> Result<()> {
         self.carry_on(message)?;
         self.remember(message)
+    }
+
+    /// Tells the agent something right away. What it was doing is stopped, and it knows how far it got.
+    pub fn interrupt(&self, message: &str) -> Result<()> {
+        ensure!(!message.trim().is_empty(), "write a message first");
+        self.cancel()?;
+        self.go_on(message)?;
+        self.remember(message)
+    }
+
+    /// Whether it waits, and nothing works on it any more.
+    pub fn is_still(&self) -> Result<bool> {
+        Ok(is_waiting(&self.run()?.state) && !Driver::is_active(&self.0))
+    }
+
+    /// The findings that say the code does the wrong thing, or can.
+    pub fn serious_findings(&self) -> Vec<usize> {
+        let findings: Findings = self.read(FINDINGS).unwrap_or_default();
+        let is_serious = |finding: &findings::Finding| {
+            finding.status == Status::Open && finding.severity != findings::Severity::Suggestion
+        };
+        (0..).zip(&findings.items).filter(|(_, finding)| is_serious(finding)).map(|(index, _)| index).collect()
     }
 
     /// The review judges the work by everything the user asked for, not only by the design.

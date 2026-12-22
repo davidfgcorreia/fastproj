@@ -109,7 +109,8 @@ pub fn draft(root: &Path, current: &str, problem: &str) -> Result<Answer> {
         "required": ["toml", "notes"],
         "properties": { "toml": { "type": "string" }, "notes": { "type": "array", "items": { "type": "string" } } },
     });
-    let question = Question { workspace: root, rules: RULES, prompt, schema, model: None, limit_usd: LIMIT_USD };
+    let question =
+        Question { workspace: root, rules: RULES, prompt, schema, model: None, limit_usd: LIMIT_USD, also: None };
     ask(&question, &|| false)
 }
 

@@ -105,3 +105,28 @@ Added since: Claude draws a design from a sentence, Claude writes `fastproj.toml
 ## Not in the first version
 
 Accounts, hosting, several users at once, and automatic merging.
+
+## Designing on the map, and tickets
+
+Decided with the user on 2026-12-22.
+
+**Design**
+- The map has a *View / Design* switch. The separate design page goes away.
+- Requirements are typed in a chat beside the map, on a block or box, or on a whole flow (row).
+- Claude reads the code, asks multiple-choice questions only about what matters and the code does not answer, and then draws.
+- New pages and components get a mockup in the app's own style. Changed ones show the real picture of today next to the mockup.
+- Several designs are kept, each with a name. One can be built while another is designed.
+
+**Tickets**
+- The user presses *Create tickets*. Claude chooses the split, so that agents rarely touch the same files, and says which ticket waits for which.
+- A ticket has: done when, blocks and files, agreed data formats, mockup, and a model that Claude picks and the user can change.
+- The user can edit the tickets, and approves them once with *Start*.
+
+**Work**
+- Up to 3 agents at a time, each in its own copy. Finished tickets are joined into one feature branch.
+- $30 for each ticket. The total is shown before the start and during the work.
+- Tickets show on the map and on a board: To do, Working, Review, Needs you, Done.
+- While agents work, the user can message one, pause and resume a ticket or the feature, and add tickets by hand.
+- A ticket that cannot be finished becomes *Needs you*. Tickets that do not depend on it go on.
+- Every ticket gets checks and an AI review. At the end the whole feature is tested, what broke between tickets is fixed, and the user reviews once.
+- Nothing is published to GitHub by itself.

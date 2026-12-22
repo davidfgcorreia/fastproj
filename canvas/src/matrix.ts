@@ -24,8 +24,8 @@ const LEAST: Size = { width: 260, height: 130 };
 
 const cellId = (flow: string, column: Column) => `cell:${flow}:${column}`;
 
-/** One row for each flow, one column for each kind of block, and the links of a cell inside of it. */
-export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, sizeOf: (node: GraphNode) => Size): Promise<Matrix> {
+/** One row for each flow, one column for each kind of block, and the links of a cell inside of it. Empty cells are places to design in. */
+export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, sizeOf: (node: GraphNode) => Size, hasEmptyCells = false): Promise<Matrix> {
   const flowOf = flows(graph);
   const members = new Map<string, GraphNode[]>();
   const cellOf = new Map<string, string>();
@@ -56,11 +56,11 @@ export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, 
     }];
   }));
 
-  const used = COLUMNS.filter((column) => names.some((flow) => members.has(cellId(flow, column))));
+  const used = hasEmptyCells ? [...COLUMNS] : COLUMNS.filter((column) => names.some((flow) => members.has(cellId(flow, column))));
   const columns: Matrix["columns"] = [];
   let x = LABEL + GAP;
   for (const column of used) {
-    const width = Math.max(...names.map((flow) => sizes.get(cellId(flow, column))?.width ?? 0));
+    const width = Math.max(LEAST.width, ...names.map((flow) => sizes.get(cellId(flow, column))?.width ?? 0));
     columns.push({ id: `column:${column}`, column, x, y: 0, width, height: COLUMN_HEAD });
     x += width + GAP;
   }
@@ -77,8 +77,8 @@ export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, 
     rows.push({ id: `row:${flow}`, flow, count: counts.get(flow) ?? 0, x: 0, y: y - GAP / 4, width: x - GAP / 2, height: height + GAP / 2 });
     for (const { column, x, width } of columns) {
       const id = cellId(flow, column);
-      const nodes = members.get(id);
-      if (!nodes) continue;
+      const nodes = members.get(id) ?? [];
+      if (nodes.length === 0 && !hasEmptyCells) continue;
       cells.push({ id, flow, column, count: nodes.length, x, y, width, height });
       const own = sizes.get(id) ?? LEAST;
       for (const [node, box] of inside.get(id) ?? []) {

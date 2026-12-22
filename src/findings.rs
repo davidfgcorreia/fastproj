@@ -97,6 +97,7 @@ pub fn review(subject: &Subject, is_cancelled: &dyn Fn() -> bool) -> Result<Find
         schema: schema(),
         model: subject.model,
         limit_usd: LIMIT_USD,
+        also: None,
     };
     let Answer { value, cost_usd } = ask(&question, is_cancelled)?;
     let mut found = Findings {

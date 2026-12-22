@@ -5,6 +5,7 @@ import { Find } from "./Focus";
 import { useGallery } from "./gallery";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
+import { ModeSwitch } from "./ModeSwitch";
 import { go } from "./route";
 import type { Selection } from "./selection";
 import { useSimplified } from "./Simplified";
@@ -12,13 +13,13 @@ import { Source } from "./Source";
 
 export function ArchitectureView({ graph }: { graph: Graph }) {
   const [selection, setSelection] = useState<Selection>();
-  const [target, setTarget] = useState<{ id: string; count: number }>();
+  const [target, setTarget] = useState<{ ids: string[]; count: number }>();
   const { graph: useful, notice } = useSimplified(graph);
   const { drawn, gallery, error, start } = useGallery();
   const live = useLivePages(startRepoPreview, true);
   const goTo = (id: string) => {
     setSelection({ type: "node", id });
-    setTarget((old) => ({ id, count: (old?.count ?? 0) + 1 }));
+    setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
   };
   const picture = selection?.type === "node" ? drawn.get(selection.id) : undefined;
   const page = useMemo(() => graph.nodes.find((node) => node.kind === "page" && drawn.get(node.id)?.page === picture?.page), [graph, drawn, picture]);
@@ -27,6 +28,7 @@ export function ArchitectureView({ graph }: { graph: Graph }) {
     <main>
       <section className="framed" aria-label="Map of the app">
         <div className="bar">
+          <ModeSwitch mode="view" />
           <Find graph={useful} onChoose={goTo} />
           {notice}
           {hasPages && gallery && (
