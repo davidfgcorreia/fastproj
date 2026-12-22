@@ -31,7 +31,9 @@ The repo needs at least one commit, because agents work in git worktrees. Your o
 5. **Fix or dismiss findings.** A second agent reviews the finished code. Choose the findings to fix, and the first agent goes back to work.
 6. **Open a pull request.** You see everything that will be published before it is sent.
 
-*Pull requests* takes in an open pull request from GitHub and reviews it in the same way. This needs [`gh`](https://cli.github.com), signed in.
+*Review* does the same for code that is already finished: a branch, changes you have not committed, or an open pull request from GitHub. It works on a copy, so your folder stays as it is. Pull requests need [`gh`](https://cli.github.com), signed in.
+
+While agents work, the planned blocks are in the graph, and each one shows who is reading or editing it. *Delete this run* removes a run with its worktree and branch.
 
 Demos and speed measurements need Chrome or Chromium, and databases need podman or docker. The Chromium from `npx playwright install chromium` works too.
 

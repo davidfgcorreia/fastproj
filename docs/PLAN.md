@@ -93,7 +93,7 @@ The riskiest parts come first. Each phase ends in something you can use.
 
 Phases 0 to 6 are built. The pull request of phase 6 has only been tested against a stand-in for GitHub. Phase 7 has large repos (tested on one with 2,200 source files), but no runners other than Claude Code.
 
-Added since: Claude draws a design from a sentence, Claude writes `fastproj.toml` and proves it, live pages open signed in, and open pull requests can be reviewed.
+Added since: Claude draws a design from a sentence, Claude writes `fastproj.toml` and proves it, live pages open signed in, and branches, uncommitted changes and open pull requests can be reviewed. The graph shows which agent is at which block.
 
 ## Known risks
 

@@ -279,8 +279,10 @@ impl Runs {
         ensure!(driver.is_some() && is_waiting(&run.state), "stop the run before you delete it");
         worktree::remove(&self.repo, &dir.file("worktree"), &run.branch)?;
         // The kernel makes folders in here that nobody may read.
-        let layers = fs::read_dir(dir.file("cargo")).into_iter().flatten().flatten();
-        for locked in layers.map(|layer| layer.path().join("scratch/work")).filter(|folder| folder.exists()) {
+        let layers = fs::read_dir(dir.file("cargo")).into_iter().flatten().flatten().map(|layer| layer.path());
+        // Older runs have a single layer, which is the folder itself.
+        let layers = layers.chain([dir.file("cargo")]);
+        for locked in layers.map(|layer| layer.join("scratch/work")).filter(|folder| folder.exists()) {
             fs::set_permissions(locked, Permissions::from_mode(0o700))?;
         }
         fs::remove_dir_all(&dir.0).with_context(|| format!("remove {}", dir.0.display()))
