@@ -1,6 +1,6 @@
 //! The numbers of a run: how fast the app is before and after, and what the change consists of.
 
-use std::{collections::BTreeMap, path::Path, thread, time::Duration};
+use std::{collections::BTreeMap, fs, path::Path, thread, time::Duration};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,22 @@ pub struct PageSpeed {
     pub path: String,
     pub before: Loaded,
     pub after: Loaded,
+    /// Reports from before there were pictures have none.
+    #[serde(default)]
+    pub look: Look,
+}
+
+/// How the page looks now, compared with before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Look {
+    Same,
+    Different,
+    /// It already looked different each time it was opened, for example because it shows the time.
+    Unsteady,
+    /// There is no picture of both versions.
+    #[default]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,10 +150,21 @@ struct Load {
     requests: Vec<(String, f64)>,
 }
 
+/// The file with the picture of the page at this place in the report.
+pub fn picture_name(page: usize, is_after: bool) -> String {
+    format!("{page}-{}.jpg", if is_after { "after" } else { "before" })
+}
+
 /// Loads each page several times. The two versions take turns, so that a busy moment of the computer hits both.
-pub fn measure(paths: &[(String, bool)], mut before: Option<App>, after: &mut App) -> Result<Vec<PageSpeed>> {
+pub fn measure(
+    paths: &[(String, bool)],
+    mut before: Option<App>,
+    after: &mut App,
+    pictures: &Path,
+) -> Result<Vec<PageSpeed>> {
+    fs::create_dir_all(pictures)?;
     let mut pages = Vec::new();
-    for (path, is_new) in paths {
+    for (index, (path, is_new)) in paths.iter().enumerate() {
         let mut old = before.as_mut().filter(|_| !is_new);
         let (mut old_loads, mut new_loads) = (Vec::new(), Vec::new());
         for _ in 0..LOADS {
@@ -150,12 +177,28 @@ pub fn measure(paths: &[(String, bool)], mut before: Option<App>, after: &mut Ap
                 break;
             }
         }
+        let new_picture = after.browser.whole_picture()?;
+        fs::write(pictures.join(picture_name(index, true)), &new_picture)?;
+        let look = match &mut old {
+            None => Look::Unknown,
+            Some(app) => {
+                let old_picture = app.browser.whole_picture()?;
+                fs::write(pictures.join(picture_name(index, false)), &old_picture)?;
+                if old_picture == new_picture {
+                    Look::Same
+                } else {
+                    // The change is only to blame when the page looks the same every time without it.
+                    let _ = app.load(path)?;
+                    if app.browser.whole_picture()? == old_picture { Look::Different } else { Look::Unsteady }
+                }
+            }
+        };
         let before = match old {
             Some(_) => loaded(old_loads),
             None if *is_new => Loaded::Absent,
             None => Loaded::Unknown,
         };
-        pages.push(PageSpeed { path: path.clone(), before, after: loaded(new_loads) });
+        pages.push(PageSpeed { path: path.clone(), before, after: loaded(new_loads), look });
     }
     Ok(pages)
 }

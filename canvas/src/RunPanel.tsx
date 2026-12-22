@@ -5,6 +5,7 @@ import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { Merge } from "./Merge";
 import { Numbers } from "./Numbers";
+import { PageLooks } from "./PageLooks";
 import { CommentOnSource, PullRequest } from "./PullRequest";
 import { relative } from "./paths";
 import { RunActions } from "./RunActions";
@@ -68,6 +69,7 @@ export function RunPanel({ run, files, activity, results, onResults, onChange, o
       {results?.findings && (
         <FindingList run={run} findings={results.findings} onResults={onResults} onChange={onChange} onOpenFile={onOpenFile} />
       )}
+      {results?.report && <PageLooks runId={run.id} report={results.report} />}
       <h3>Checks</h3>
       {run.checks.length === 0 ? <p className="quiet">No checks have run yet.</p> : (
         <ul className="checks">{run.checks.map((check) => <Check key={check.name} check={check} workspace={workspace} />)}</ul>

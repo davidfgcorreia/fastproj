@@ -166,6 +166,18 @@ impl Browser {
         Ok(BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?)
     }
 
+    /// A JPEG of the page from top to bottom, also the part that does not fit in the window.
+    pub fn whole_picture(&mut self) -> Result<Vec<u8>> {
+        /// A page can be endless.
+        const HIGHEST: f64 = 4000.0;
+        let size = self.call("Page.getLayoutMetrics", json!({}))?;
+        let height = size["cssContentSize"]["height"].as_f64().unwrap_or_default().clamp(HEIGHT.into(), HIGHEST);
+        let clip = json!({ "x": 0, "y": 0, "width": WIDTH, "height": height, "scale": 1 });
+        let options = json!({ "format": "jpeg", "quality": 80, "clip": clip, "captureBeyondViewport": true });
+        let reply = self.call("Page.captureScreenshot", options)?;
+        Ok(BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?)
+    }
+
     pub fn take_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.errors)
     }

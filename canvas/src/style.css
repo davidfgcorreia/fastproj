@@ -204,3 +204,10 @@ code.name { font-size: 0.92em; background: var(--ground); padding: 1px 4px; bord
 .page p.row { justify-content: start; }
 .danger { color: var(--removed); }
 .block small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.look { display: grid; border: 1px solid var(--line); background: #fff; isolation: isolate; }
+.look img { grid-area: 1 / 1; width: 100%; }
+.look.difference img + img { mix-blend-mode: difference; }
+.changed { color: var(--changed); }
+dialog .row { justify-content: flex-start; margin: 0 0 8px; }
+dialog .action[aria-pressed="true"] { border-color: var(--page); font-weight: 600; }
+aside li button > small { display: block; }

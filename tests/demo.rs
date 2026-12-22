@@ -11,7 +11,7 @@ use fastproj::{
     browser::Browser,
     demo::Demo,
     front::{Front, Session},
-    report::{App, Loaded, measure},
+    report::{App, Loaded, Look, PageSpeed, measure},
 };
 
 const PAGE: &str = r#"<!doctype html><title>Shop</title>
@@ -156,13 +156,29 @@ fn a_demo_finds_what_is_there() {
     assert_eq!(wrong(&cases, true), [""; 0], "these failed");
 }
 
+fn compare(before: Option<App>, after: &mut App) -> Vec<PageSpeed> {
+    let pictures = tempfile::tempdir().unwrap();
+    measure(&[("/stats".to_owned(), false)], before, after, pictures.path()).unwrap()
+}
+
+#[test]
+fn a_page_that_looks_different_is_noticed_also_below_the_window() {
+    let app = |page| App::enter(&serve("200 OK", page), None).unwrap();
+    let look = |before, after| compare(Some(app(before)), &mut app(after))[0].look;
+    let page = "<h1>Stats</h1><div style='height:1500px'></div><p>Old words</p>";
+    assert_eq!(look(page, page), Look::Same);
+    assert_eq!(look(page, "<h1>Stats</h1><div style='height:1500px'></div><p>New words</p>"), Look::Different);
+    let clock = "<h1></h1><script>document.querySelector('h1').textContent = Math.random()</script>";
+    assert_eq!(look(clock, clock), Look::Unsteady);
+    assert_eq!(compare(None, &mut app(page))[0].look, Look::Unknown);
+}
+
 #[test]
 fn a_page_that_does_not_work_has_no_speed() {
     let works = "<h1>Stats</h1>";
     let app = |status, page| App::enter(&serve(status, page), None).unwrap();
     let after = |status, page| {
-        let pages =
-            measure(&[("/stats".to_owned(), false)], Some(app("200 OK", works)), &mut app(status, page)).unwrap();
+        let pages = compare(Some(app("200 OK", works)), &mut app(status, page));
         assert!(matches!(pages[0].before, Loaded::Shown(_)));
         pages.into_iter().next().unwrap().after
     };
@@ -178,7 +194,7 @@ fn a_page_that_does_not_work_has_no_speed() {
             other => panic!("{other:?}"),
         }
     }
-    let unknown = measure(&[("/stats".to_owned(), false)], None, &mut app("200 OK", works)).unwrap();
+    let unknown = compare(None, &mut app("200 OK", works));
     assert_eq!(unknown[0].before, Loaded::Unknown);
 }
 
@@ -188,7 +204,7 @@ fn a_slower_page_is_noticed_and_the_same_page_is_not() {
     let slow = "<script>let end=performance.now()+250;while(performance.now()<end);</script><h1>Stats</h1>";
     let app = |page| App::enter(&serve("200 OK", page), None).unwrap();
     let speeds = |after| {
-        let pages = measure(&[("/stats".to_owned(), false)], Some(app(quick)), &mut app(after)).unwrap();
+        let pages = compare(Some(app(quick)), &mut app(after));
         match (pages[0].before.clone(), pages[0].after.clone()) {
             (Loaded::Shown(before), Loaded::Shown(after)) => (before.range, after.range),
             other => panic!("{other:?}"),
