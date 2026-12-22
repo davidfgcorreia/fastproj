@@ -9,8 +9,10 @@ pub mod hooks;
 mod worktree;
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -34,10 +36,17 @@ const POLL: Duration = Duration::from_millis(300);
 #[serde(tag = "name", rename_all = "kebab-case")]
 pub enum State {
     Queued,
-    Working { process: Process },
+    Working {
+        /// Absent while the agent is being started.
+        process: Option<Process>,
+        /// Where the output of this turn begins in the event file.
+        from: u64,
+    },
     Checking,
     Ready,
-    NeedsYou { reason: String },
+    NeedsYou {
+        reason: String,
+    },
     Cancelled,
 }
 
@@ -195,11 +204,37 @@ fn slug(title: &str) -> String {
     if words.is_empty() { "feature".to_owned() } else { words.join("-") }
 }
 
+/// Marks a run as being driven, so that two loops never work on the same run.
+struct Driver<'a>(&'a Path);
+
+static DRIVEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+impl<'a> Driver<'a> {
+    fn take(run: &'a Path) -> Option<Self> {
+        DRIVEN.lock().unwrap_or_else(PoisonError::into_inner).insert(run.to_owned()).then_some(Self(run))
+    }
+
+    fn is_active(run: &Path) -> bool {
+        DRIVEN.lock().unwrap_or_else(PoisonError::into_inner).contains(run)
+    }
+}
+
+impl Drop for Driver<'_> {
+    fn drop(&mut self) {
+        DRIVEN.lock().unwrap_or_else(PoisonError::into_inner).remove(self.0);
+    }
+}
+
 impl RunDir {
     /// Drives a run until it needs a person. Safe to call again after the server restarts.
     pub async fn drive(&self) -> Result<()> {
+        let Some(_driver) = Driver::take(&self.0) else { return Ok(()) };
         if let Err(error) = self.advance().await {
-            self.update(|run| run.state = State::NeedsYou { reason: format!("{error:#}") })?;
+            self.update(|run| {
+                if run.state != State::Cancelled {
+                    run.state = State::NeedsYou { reason: format!("{error:#}") };
+                }
+            })?;
         }
         Ok(())
     }
@@ -211,17 +246,18 @@ impl RunDir {
                 State::Queued => {
                     let dir = self.clone();
                     tokio::task::spawn_blocking(move || dir.prepare(&run)).await??;
-                    // The user may have cancelled during a long setup.
-                    if self.run()?.state == State::Queued {
-                        let process = claude::start(self, &self.run()?, claude::Start::New)?;
-                        self.update(|run| run.state = State::Working { process })?;
-                    }
+                    self.begin(claude::Start::New, |state| *state == State::Queued)?;
                 }
-                State::Working { process } => {
-                    while process.is_alive() {
-                        tokio::time::sleep(POLL).await;
+                State::Working { process, from } => {
+                    // Without a process, the server stopped while it was starting the agent.
+                    if let Some(process) = process.or_else(|| claude::find(&run.session)) {
+                        while process.is_alive() {
+                            tokio::time::sleep(POLL).await;
+                        }
                     }
-                    let outcome = activity::outcome(&self.file("events.jsonl"))?;
+                    // Also when the agent was cut short, so that the review shows everything it did.
+                    worktree::commit(&run)?;
+                    let outcome = activity::outcome(&self.file("events.jsonl"), from)?;
                     self.update(|run| {
                         if let Some(outcome) = &outcome {
                             run.cost_usd = outcome.cost_usd;
@@ -242,16 +278,20 @@ impl RunDir {
                 State::Checking => {
                     let dir = self.clone();
                     let checks = tokio::task::spawn_blocking(move || dir.check(&run)).await??;
+                    // The formatter may have changed files.
                     worktree::commit(&self.run()?)?;
                     self.update(|run| {
+                        run.checks = checks.clone();
+                        if run.state != State::Checking {
+                            return;
+                        }
                         let failed: Vec<_> =
-                            checks.iter().filter(|check| !check.passed).map(|c| c.name.as_str()).collect();
+                            checks.iter().filter(|check| check.is_blocking()).map(|c| c.name.as_str()).collect();
                         run.state = if failed.is_empty() {
                             State::Ready
                         } else {
                             State::NeedsYou { reason: format!("These checks fail: {}", failed.join(", ")) }
                         };
-                        run.checks = checks;
                     })?;
                 }
                 State::Ready | State::NeedsYou { .. } | State::Cancelled => return Ok(()),
@@ -265,58 +305,91 @@ impl RunDir {
         for step in checks::set_up(&run.workspace, &packages) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
         }
-        Ok(())
+        self.write("packages.json", &packages)?;
+        self.write("baseline.json", &checks::baseline(&run.workspace, &packages))
     }
 
     /// Runs every finish check and compares the code with the design.
     fn check(&self, run: &Run) -> Result<Vec<CheckResult>> {
-        let mut results = checks::before_finish(&run.workspace, &checks::detect(&run.workspace)?);
+        let (packages, scripts) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
+        let changed = worktree::changed_files(run)?;
+        let baseline: Vec<CheckResult> = self.read("baseline.json")?;
+        let mut results = checks::before_finish(&run.workspace, &packages, &changed, &baseline);
         let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
+        results.push(scripts);
         results.push(CheckResult {
             name: "code matches the design".to_owned(),
             passed: problems.is_empty(),
+            failed_before: false,
             output: problems.join("\n"),
         });
         Ok(results)
     }
 
     pub fn cancel(&self) -> Result<()> {
-        let before = self.run()?.state;
+        let mut stopped = None;
         self.update(|run| {
-            if matches!(run.state, State::Queued | State::Working { .. }) {
-                run.state = State::Cancelled;
+            if matches!(run.state, State::Queued | State::Working { .. } | State::Checking) {
+                stopped = Some(std::mem::replace(&mut run.state, State::Cancelled));
             }
         })?;
-        if let State::Working { process } = before {
-            process.stop()?;
+        match stopped {
+            Some(State::Working { process: Some(process), .. }) => process.stop(),
+            Some(State::Working { process: None, .. }) => {
+                claude::find(&self.run()?.session).map_or(Ok(()), |process| process.stop())
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Continues the same agent conversation with a new instruction.
     pub fn resume(&self, message: &str) -> Result<()> {
-        let run = self.run()?;
-        ensure!(
-            matches!(run.state, State::Ready | State::NeedsYou { .. } | State::Cancelled),
-            "this run is still in progress"
-        );
+        ensure!(!Driver::is_active(&self.0), "the last turn is still stopping, try again in a moment");
+        let is_waiting = |state: &State| matches!(state, State::Ready | State::NeedsYou { .. } | State::Cancelled);
         // An agent that never got going has no conversation to continue.
-        let state = if self.file("events.jsonl").exists() {
+        if fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len()) == 0 {
+            return self.locked(|run| {
+                ensure!(is_waiting(&run.state), "this run is still in progress");
+                run.state = State::Queued;
+                self.save(run)
+            });
+        }
+        ensure!(self.begin(claude::Start::Resume(message), is_waiting)?, "this run is still in progress");
+        Ok(())
+    }
+
+    /// Starts the agent if the run is in a state that allows it. Returns whether it did.
+    fn begin(&self, start: claude::Start, is_allowed: impl Fn(&State) -> bool) -> Result<bool> {
+        self.locked(|run| {
+            if !is_allowed(&run.state) {
+                return Ok(false);
+            }
             hooks::forget_attempts(self)?;
-            State::Working { process: claude::start(self, &run, claude::Start::Resume(message))? }
-        } else {
-            State::Queued
-        };
-        self.update(|run| run.state = state)
+            let from = fs::metadata(self.file("events.jsonl")).map_or(0, |info| info.len());
+            // Saved before the agent exists, so a server that stops here looks for it when it returns.
+            run.state = State::Working { process: None, from };
+            self.save(run)?;
+            run.state = match claude::start(self, run, start) {
+                Ok(process) => State::Working { process: Some(process), from },
+                Err(error) => State::NeedsYou { reason: format!("{error:#}") },
+            };
+            self.save(run)?;
+            Ok(true)
+        })
     }
 
     fn update(&self, change: impl FnOnce(&mut Run)) -> Result<()> {
-        // The server is the only writer, but its request handlers and drivers run at the same time.
-        static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut run = self.run()?;
-        change(&mut run);
-        self.save(&run)
+        self.locked(|run| {
+            change(run);
+            self.save(run)
+        })
+    }
+
+    /// The server is the only writer, but its request handlers and drivers run at the same time.
+    fn locked<T>(&self, work: impl FnOnce(&mut Run) -> Result<T>) -> Result<T> {
+        static WRITER: Mutex<()> = Mutex::new(());
+        let _guard = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+        work(&mut self.run()?)
     }
 
     fn agent_errors(&self) -> String {

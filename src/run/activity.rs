@@ -52,24 +52,17 @@ pub fn read(path: &Path, after: u64) -> Result<ActivityPage> {
     Ok(ActivityPage { items: events.iter().flat_map(activities).collect(), next })
 }
 
-/// How the latest turn of the agent ended. `None` when it was cut off.
-pub fn outcome(path: &Path) -> Result<Option<Outcome>> {
-    let (events, _) = events(path, 0)?;
-    let is = |event: &Value, kind: &str| event["type"] == kind;
-    let results = || events.iter().filter(|event| is(event, "result"));
-    let last_result = events.iter().rposition(|event| is(event, "result"));
-    let last_start = events.iter().rposition(|event| is(event, "system") && event["subtype"] == "init");
-    if last_result < last_start {
-        return Ok(None);
-    }
-    Ok(last_result.map(|index| {
-        let result = &events[index];
-        Outcome {
-            succeeded: result["is_error"] == false && result["subtype"] == "success",
-            message: message(result),
-            cost_usd: results().filter_map(|event| event["total_cost_usd"].as_f64()).sum(),
-            turns: results().filter_map(|event| event["num_turns"].as_u64()).sum(),
-        }
+/// How the turn that began at `from` ended. `None` when it was cut off.
+pub fn outcome(path: &Path, from: u64) -> Result<Option<Outcome>> {
+    let is_result = |event: &&Value| event["type"] == "result";
+    let (turn, _) = events(path, from)?;
+    let Some(result) = turn.iter().rfind(is_result) else { return Ok(None) };
+    let (all, _) = events(path, 0)?;
+    Ok(Some(Outcome {
+        succeeded: result["is_error"] == false && result["subtype"] == "success",
+        message: message(result),
+        cost_usd: all.iter().filter(is_result).filter_map(|event| event["total_cost_usd"].as_f64()).sum(),
+        turns: all.iter().filter(is_result).filter_map(|event| event["num_turns"].as_u64()).sum(),
     }))
 }
 

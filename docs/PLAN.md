@@ -56,6 +56,8 @@ Current code, a design and a finished run all use the same graph format. The vis
 
 ## Rules
 
+- Code an agent wrote (checks, previews, dependency installs) runs in a bubblewrap sandbox. It sees its worktree, the toolchains and the network, but no personal files. It can still reach services on your machine over the network.
+- The untouched code decides which checks count. Failures that were there before do not block, and edited check scripts need you.
 - Agents never touch your working copy. Nothing merges or gets pushed without your click.
 - Contracts between blocks are fixed before agents start, so frontend and backend can be built in parallel.
 - Each worktree gets its own ports and its own copy of the development database.

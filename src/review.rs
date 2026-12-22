@@ -77,7 +77,17 @@ fn merge<T, K: Ord>(
 
 pub fn diff(workspace: &Path, base: &str) -> Result<Vec<FileDiff>> {
     let run = |context: &str| {
-        let options = ["diff", "--relative", "--no-renames", "--no-ext-diff", "--no-color", context, base];
+        let options = [
+            "diff",
+            "--relative",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            context,
+            base,
+        ];
         git(workspace, &[["-c", "core.quotePath=false"].as_slice(), &options].concat()).map(|text| parse(&text))
     };
     // The patch shows lines around each change for reading. The line ranges must not include them.

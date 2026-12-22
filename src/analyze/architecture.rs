@@ -44,6 +44,12 @@ impl<'a> Blocks<'a> {
         id
     }
 
+    /// The only endpoint at `path`, for a request whose method is not known.
+    fn only_endpoint(&self, path: &str) -> Option<NodeId> {
+        let mut found = ["GET", "POST", "PUT", "PATCH", "DELETE"].into_iter().filter_map(|m| self.endpoint(m, path));
+        found.next().filter(|_| found.next().is_none())
+    }
+
     /// Route parameters such as `{id}` and `:id` match any one path segment.
     fn endpoint(&self, method: &str, path: &str) -> Option<NodeId> {
         let exact = NodeId::new(NodeKind::Endpoint, &format!("{method} {path}"));
@@ -152,6 +158,12 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
     for edge in &symbols.edges {
         let Some((source, target)) = symbols.ends(edge) else { continue };
         let location = Location { file: source.file.clone(), line: edge.line.unwrap_or(source.start) };
+        // CodeGraph reads a method it cannot see as GET.
+        if endpoint_of_route.contains_key(target.id.as_str())
+            && facts.requests.iter().any(|request| request.method.is_none() && request.location == location)
+        {
+            continue;
+        }
         let (to, kind) =
             if let Some(endpoint) = endpoint_of_route.get(target.id.as_str()).filter(|_| edge.kind == "calls") {
                 (endpoint.clone(), LinkKind::Http)
@@ -167,15 +179,19 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
     for query in &facts.queries {
         let to = NodeId::new(NodeKind::Table, &query.table);
         if let Some(symbol) = functions.enclosing(&query.location).filter(|_| blocks.nodes.contains_key(&to)) {
-            let step = Step { to, kind: query.access, certainty: Certainty::Proven, location: query.location.clone() };
+            let step = Step { to, kind: query.access, certainty: query.certainty, location: query.location.clone() };
             steps.entry(&symbol.id).or_default().push(step);
         }
     }
     for request in &facts.requests {
-        let endpoint = request.url.path.as_ref().and_then(|path| blocks.endpoint(&request.method, path));
+        let endpoint = request.url.path.as_ref().and_then(|path| match &request.method {
+            Some(method) => blocks.endpoint(method, path),
+            None => blocks.only_endpoint(path),
+        });
+        let is_certain = request.method.is_some() && !request.url.host_is_dynamic;
         match (endpoint, functions.enclosing(&request.location)) {
             (Some(to), Some(symbol)) => {
-                let certainty = if request.url.host_is_dynamic { Certainty::Guessed } else { Certainty::Proven };
+                let certainty = if is_certain { Certainty::Proven } else { Certainty::Guessed };
                 let step = Step { to, kind: LinkKind::Http, certainty, location: request.location.clone() };
                 steps.entry(&symbol.id).or_default().push(step);
             }

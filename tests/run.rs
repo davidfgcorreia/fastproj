@@ -1,0 +1,207 @@
+//! Drives runs with a fake agent. The last word of its prompt, or the file `behaviour` on the first turn, says what it does.
+
+use std::{
+    env, fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Once,
+    time::Duration,
+};
+
+use fastproj::{
+    design::Design,
+    run::{Options, Run, RunDir, Runs, State},
+};
+use tempfile::TempDir;
+
+const AGENT: &str = r#"#!/bin/sh
+for prompt; do :; done
+case "$prompt" in Build*) act=$(cat behaviour);; *) act=$prompt;; esac
+echo '{"type":"system","subtype":"init"}'
+result() { echo "{\"type\":\"result\",\"subtype\":\"$1\",\"is_error\":$2,\"total_cost_usd\":0.5,\"num_turns\":2}"; }
+case "$act" in
+  work) echo made > made.txt; result success false;;
+  crash) echo "API down" >&2; exit 1;;
+  over-budget) echo half > half.txt; result error_max_budget_usd true; exit 1;;
+  weaken) rm ok.txt; echo '{"scripts":{"test":"true"}}' > package.json; result success false;;
+  break) rm ok.txt; result success false;;
+  hang) trap '' TERM; while :; do sleep 0.1; done;;
+esac
+"#;
+
+struct Lab {
+    runs: Runs,
+    repo: PathBuf,
+    _dir: TempDir,
+}
+
+fn sh(directory: &Path, script: &str) -> String {
+    let output = Command::new("sh").args(["-ec", script]).current_dir(directory).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// A repo whose only check passes while `ok.txt` exists.
+fn lab(behaviour: &str) -> Lab {
+    static FAKE_AGENT: Once = Once::new();
+    FAKE_AGENT.call_once(|| {
+        let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("claude"), AGENT).unwrap();
+        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = env::join_paths([bin].into_iter().chain(env::split_paths(&env::var_os("PATH").unwrap()))).unwrap();
+        // SAFETY: every test calls this before it does anything else, and nothing changes the environment later.
+        unsafe { env::set_var("PATH", path) };
+    });
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("behaviour"), behaviour).unwrap();
+    fs::write(repo.join("ok.txt"), "ok").unwrap();
+    fs::write(repo.join("package.json"), r#"{"scripts":{"test":"test -f ok.txt"}}"#).unwrap();
+    fs::write(repo.join("package-lock.json"), r#"{"lockfileVersion":3,"packages":{}}"#).unwrap();
+    sh(
+        &repo,
+        "git init -q; git add -A; git -c user.name=t -c user.email=t@t commit -qm start; git config user.name t; git config user.email t@t",
+    );
+    Lab { runs: Runs::open(&repo, &dir.path().join("data")).unwrap(), repo, _dir: dir }
+}
+
+impl Lab {
+    fn create(&self) -> RunDir {
+        let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
+        self.runs.create(design, Options { model: None, budget_usd: 1.0 }).unwrap()
+    }
+}
+
+fn agents(run: &Run) -> usize {
+    let agents = Command::new("pgrep").args(["-fc", "--", &format!("{} ", run.session)]).output().unwrap();
+    String::from_utf8(agents.stdout).unwrap().trim().parse().unwrap()
+}
+
+fn reason(run: &RunDir) -> String {
+    match run.run().unwrap().state {
+        State::NeedsYou { reason } => reason,
+        state => panic!("expected needs-you, found {state:?}"),
+    }
+}
+
+async fn until(run: &RunDir, is_reached: impl Fn(&Run) -> bool) {
+    for _ in 0..300 {
+        if is_reached(&run.run().unwrap()) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("stuck in {:?}", run.run().unwrap().state);
+}
+
+fn spawn(run: &RunDir) -> tokio::task::JoinHandle<()> {
+    let run = run.clone();
+    tokio::spawn(async move { run.drive().await.unwrap() })
+}
+
+fn is_hanging(run: &Run) -> bool {
+    matches!(run.state, State::Working { process: Some(_), .. })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finished_work_is_ready_and_leaves_the_repo_alone() {
+    let lab = lab("work");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    assert_eq!(run.review().unwrap().files[0].file, "made.txt");
+    assert_eq!(
+        sh(&lab.repo, "git status --short; LC_ALL=C ls"),
+        "behaviour\nok.txt\npackage-lock.json\npackage.json\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_after_a_good_turn_is_not_ready() {
+    let lab = lab("work");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    run.resume("crash").unwrap();
+    run.drive().await.unwrap();
+    assert!(reason(&run).contains("API down"));
+    assert_eq!(run.run().unwrap().cost_usd, 0.5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_review_shows_work_that_ran_out_of_budget() {
+    let lab = lab("over-budget");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    assert!(reason(&run).contains("budget"));
+    assert_eq!(run.review().unwrap().files[0].file, "half.txt");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_failure_needs_a_person() {
+    let lab = lab("break");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    assert!(reason(&run).contains("npm run test"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_cannot_weaken_its_checks() {
+    let lab = lab("weaken");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    assert!(reason(&run).contains("check scripts are unchanged"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_of_two_resumes_starts_an_agent_and_cancel_ends_it() {
+    let lab = lab("work");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let results = std::thread::scope(|scope| {
+        let resume = || {
+            let _runtime = runtime.enter();
+            run.resume("hang").is_ok()
+        };
+        let both = [scope.spawn(resume), scope.spawn(resume)];
+        both.map(|thread| thread.join().unwrap())
+    });
+    assert_eq!(results.iter().filter(|started| **started).count(), 1);
+    let driver = spawn(&run);
+    assert_eq!(agents(&run.run().unwrap()), 1);
+
+    // The agent ignores the polite request, so this also covers the forced stop.
+    let stopping = run.clone();
+    tokio::task::spawn_blocking(move || stopping.cancel()).await.unwrap().unwrap();
+    driver.await.unwrap();
+    let run = run.run().unwrap();
+    assert_eq!((run.state.clone(), agents(&run)), (State::Cancelled, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_server_finds_an_agent_it_had_not_recorded() {
+    let lab = lab("hang");
+    let run = lab.create();
+    let first = spawn(&run);
+    until(&run, is_hanging).await;
+    first.abort();
+    let _ = first.await;
+
+    // This is what the disk holds when the server dies between starting the agent and saving its process.
+    let file = fs::read_dir(lab._dir.path().join("data")).unwrap().next().unwrap().unwrap().path();
+    let file = fs::read_dir(file).unwrap().next().unwrap().unwrap().path().join("run.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    saved["state"]["process"] = serde_json::Value::Null;
+    fs::write(&file, saved.to_string()).unwrap();
+
+    let second = spawn(&run);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(matches!(run.run().unwrap().state, State::Working { .. }), "the run was given up");
+    let stopping = run.clone();
+    tokio::task::spawn_blocking(move || stopping.cancel()).await.unwrap().unwrap();
+    second.await.unwrap();
+    assert_eq!(agents(&run.run().unwrap()), 0);
+}
