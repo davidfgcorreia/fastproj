@@ -60,7 +60,7 @@ function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, i
       </>}
       {stage.name === "building" && <>
         <p role="status">
-          {stage.whole ? "All tickets are done. One agent tests and finishes the whole feature." : `${done} of ${tickets.length} tickets done.`}
+          {stage.whole ? "All tickets are done and joined. Open the whole feature to see how it was tested, and to review it." : `${done} of ${tickets.length} tickets done.`}
           {" "}${feature.spent_usd.toFixed(2)} spent of at most ${limit + 30}.
         </p>
         <p className="row left">
