@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 
-use crate::graph::{Graph, LinkKey, NodeId, NodeKind};
+use crate::graph::{Graph, LinkKey, LinkKind, NodeId, NodeKind};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Design {
@@ -59,7 +59,7 @@ impl Design {
 
     /// What the code still gets wrong: missing blocks and links, and existing links it broke.
     pub fn problems(&self, before: &Graph, after: &Graph) -> Vec<String> {
-        let has_link = |key: &LinkKey| after.links.iter().any(|link| link.key == *key);
+        let has_link = |key: &LinkKey| has_link(after, key);
         let blocks = self
             .blocks
             .iter()
@@ -80,6 +80,46 @@ impl Design {
     }
 }
 
+/// Whether the code does what `key` says. A page may leave it to a component that it shows.
+fn has_link(graph: &Graph, key: &LinkKey) -> bool {
+    let mut shown = vec![&key.from];
+    let mut next = 0;
+    while let Some(block) = shown.get(next).copied() {
+        for link in graph.links.iter().filter(|link| link.key.from == *block) {
+            if link.key.to == key.to && link.key.kind == key.kind {
+                return true;
+            }
+            if link.key.kind == LinkKind::Renders && !shown.contains(&&link.key.to) {
+                shown.push(&link.key.to);
+            }
+        }
+        next += 1;
+    }
+    false
+}
+
 fn describe(key: &LinkKey) -> String {
     format!("{} {} {}", key.from, key.kind.verb(), key.to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::{Certainty, Link};
+
+    #[test]
+    fn a_page_may_leave_a_request_to_a_component_it_shows() {
+        let id = |kind, label| NodeId::new(kind, label);
+        let (page, table) = (id(NodeKind::Page, "/stats"), id(NodeKind::Component, "StatsTable"));
+        let (rows, stats) = (id(NodeKind::Component, "Rows"), id(NodeKind::Endpoint, "GET /stats"));
+        let key = |from: &NodeId, to: &NodeId, kind| LinkKey { from: from.clone(), to: to.clone(), kind };
+        let link = |key| Link { key, certainty: Certainty::Proven, evidence: Vec::new() };
+        // The two components show each other, which must not go on forever.
+        let shows = [(&page, &table), (&table, &rows), (&rows, &table)];
+        let mut links: Vec<_> = shows.map(|(from, to)| link(key(from, to, LinkKind::Renders))).into();
+        let wanted = key(&page, &stats, LinkKind::Http);
+        assert!(!has_link(&Graph { links: links.clone(), ..Graph::default() }, &wanted));
+        links.push(link(key(&rows, &stats, LinkKind::Http)));
+        assert!(has_link(&Graph { links, ..Graph::default() }, &wanted));
+    }
 }

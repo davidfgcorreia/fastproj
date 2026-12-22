@@ -28,8 +28,13 @@ fn lab() -> Lab {
 
 impl Lab {
     fn run(&self, purpose: Purpose, script: &str) -> bool {
-        let sandbox =
-            Sandbox { purpose, workspace: &self.worktree, directory: Path::new(""), data: None, variables: Vec::new() };
+        let sandbox = Sandbox {
+            purpose,
+            workspace: &self.worktree,
+            directory: Path::new(""),
+            shared: Vec::new(),
+            variables: Vec::new(),
+        };
         let output = sandbox.command("sh").unwrap().args(["-c", script]).output().unwrap();
         let errors = String::from_utf8(output.stderr).unwrap();
         assert!(!errors.contains("bwrap:"), "{errors}");
@@ -39,7 +44,8 @@ impl Lab {
     /// Starts the services twice, because the first start can leave a trap for the second.
     fn preview(&self, config: &str) -> String {
         fs::write(self.worktree.join("fastproj.toml"), config).unwrap();
-        let start = || Preview::start(&self.worktree, &self.dir.path().join("data"), &self.dir.path().join("logs"));
+        let start =
+            || Preview::start(&self.worktree, &self.dir.path().join("data"), &self.dir.path().join("logs"), Vec::new());
         let _ = start();
         start().err().map(|error| format!("{error:#}")).unwrap_or_default()
     }

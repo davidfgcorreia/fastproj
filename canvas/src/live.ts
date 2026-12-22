@@ -5,10 +5,10 @@ import { NODE, type Size } from "./layout";
 export type Live =
   | { step: "asking" }
   | { step: "starting" }
-  | { step: "open"; url: string }
+  | { step: "open"; url: string; visit: number }
   | { step: "failed"; message: string };
 
-export type LiveControls = { live: Live | undefined; show: () => void; load: (path: string) => void; close: () => void };
+export type LiveControls = { live: Live | undefined; show: () => void; load: (path: string) => void; back: () => void; close: () => void };
 
 const PARAMETER = /:\w+|\{\w+\}/;
 
@@ -42,7 +42,7 @@ export function useLivePages(runId: string, isFinished: boolean) {
     // The user may close the block while the app starts. It then stays closed.
     const finish = (live: Live) => setPages((old) => (old.get(id)?.step === "starting" ? new Map(old).set(id, live) : old));
     startPreview(runId).then(
-      ({ url }) => finish({ step: "open", url: `${url}${path.startsWith("/") ? path : `/${path}`}` }),
+      ({ url }) => finish({ step: "open", visit: 0, url: `${url}${path.startsWith("/") ? path : `/${path}`}` }),
       (reason: Error) => finish({ step: "failed", message: reason.message }),
     );
   };
@@ -54,6 +54,10 @@ export function useLivePages(runId: string, isFinished: boolean) {
       else load(id, label);
     },
     load: (path) => load(id, path),
+    back: () => setPages((old) => {
+      const live = old.get(id);
+      return live?.step === "open" ? new Map(old).set(id, { ...live, visit: live.visit + 1 }) : old;
+    }),
     close: () => { set(id, undefined); setLatest(undefined); },
   });
   return { pages, latest, controls };

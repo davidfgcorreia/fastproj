@@ -24,12 +24,15 @@ pub use self::activity::{Activity, ActivityPage};
 use self::claude::Process;
 use crate::{
     analyze::analyze,
-    checks::{self, CheckResult, Outcome, Package, Round},
+    checks::{self, CheckResult, Outcome, Package, Place, Round},
+    config::Config,
     design::Design,
     git::IGNORED,
     graph::Graph,
     preview::Preview,
     review::{self, Review},
+    sandbox::Purpose,
+    surroundings::Surroundings,
 };
 
 const POLL: Duration = Duration::from_millis(300);
@@ -140,7 +143,8 @@ impl RunDir {
             is_waiting(&run.state) && !Driver::is_active(&self.0),
             "the app can be shown when the agent has stopped"
         );
-        Preview::start(&run.workspace, &self.file("preview"), &self.file("preview-logs"))
+        let config = Config::read_at(&run.workspace, &run.base)?;
+        Preview::start(&run.workspace, &self.file("preview"), &self.file("preview-logs"), config.containers)
     }
 
     pub fn activity(&self, after: u64) -> Result<ActivityPage> {
@@ -330,12 +334,26 @@ impl RunDir {
     fn check(&self, run: &Run) -> Result<Vec<CheckResult>> {
         let (packages, mut edited) = checks::combine(self.read("packages.json")?, checks::detect(&run.workspace)?);
         let changed = worktree::changed_files(run)?;
+        let config = Config::read_at(&run.workspace, &run.base)?;
+        let surroundings = Surroundings::start(&config)?;
         let round = Round {
-            root: &run.workspace,
-            is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
+            place: Place {
+                root: &run.workspace,
+                surroundings: &surroundings,
+                is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
+            },
             before: &|package, command| self.check_before(run, package, command),
         };
-        let checking = || checks::before_finish(&round, &packages, &changed);
+        let checking = || match surroundings.prepare(&config, &run.workspace, Purpose::Check, None) {
+            Ok(()) => checks::before_finish(&round, &packages, &changed),
+            Err(error) => vec![CheckResult {
+                name: "the prepare commands work".to_owned(),
+                passed: false,
+                failed_before: false,
+                is_for_agent: true,
+                output: format!("{error:#}"),
+            }],
+        };
         let mut results = worktree::without_traces(run, &self.file(IGNORED), checking)?;
         let problems = run.design.problems(&self.base_graph()?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));
@@ -367,7 +385,12 @@ impl RunDir {
             return Ok(known);
         }
         let workspace = worktree::base(run, &bases, &self.read::<Vec<Package>>("packages.json")?)?;
-        let outcome = package.run(&workspace, &|| false, command);
+        // The work of the agent can have changed what is in the containers, so the old code gets its own.
+        let config = Config::read_at(&workspace, &run.base)?;
+        let surroundings = Surroundings::start(&config)?;
+        surroundings.prepare(&config, &workspace, Purpose::Check, None)?;
+        let outcome =
+            package.run(&Place { root: &workspace, surroundings: &surroundings, is_cancelled: &|| false }, command);
         answer.write(&file, &outcome)?;
         Ok(outcome)
     }
@@ -389,6 +412,17 @@ impl RunDir {
             thread::sleep(Duration::from_millis(50));
         }
         Ok(())
+    }
+
+    /// Runs the checks again, for example after the user changed something in the worktree.
+    pub fn check_again(&self) -> Result<()> {
+        ensure!(!Driver::is_active(&self.0), "the last turn is still stopping, try again in a moment");
+        self.locked(|run| {
+            ensure!(is_waiting(&run.state), "this run is still in progress");
+            ensure!(self.file("packages.json").exists(), "this run has not started yet");
+            run.state = State::Checking;
+            self.save(run)
+        })
     }
 
     /// Continues the same agent conversation with a new instruction.

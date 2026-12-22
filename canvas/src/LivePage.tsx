@@ -1,10 +1,15 @@
 import type { LiveControls } from "./live";
 
-export function LivePage({ label, controls: { live, show, load, close } }: { label: string; controls: LiveControls }) {
+export function LivePage({ label, controls: { live, show, load, back, close } }: { label: string; controls: LiveControls }) {
   return (
     <div className="live nodrag nopan nokey" onClick={(event) => event.stopPropagation()}>
       {!live && <button className="action" onClick={show} aria-label={`Show live ${label}`}>Show live</button>}
-      {live && <button className="action" onClick={close} aria-label={`Close ${label}`}>Close</button>}
+      {live && (
+        <div className="row">
+          <button className="action" onClick={close} aria-label={`Close ${label}`}>Close</button>
+          {live.step === "open" && <button className="action" onClick={back}>Back to {label}</button>}
+        </div>
+      )}
       {live?.step === "asking" && (
         <form onSubmit={(event) => {
           event.preventDefault();
@@ -16,7 +21,7 @@ export function LivePage({ label, controls: { live, show, load, close } }: { lab
       )}
       {live?.step === "starting" && <p role="status">Starting the app…</p>}
       {live?.step === "failed" && <pre className="nowheel" role="alert">{live.message}</pre>}
-      {live?.step === "open" && <iframe className="nodrag nowheel nopan" title={`Live page ${label}`} src={live.url} />}
+      {live?.step === "open" && <iframe key={live.visit} className="nodrag nowheel nopan" title={`Live page ${label}`} src={live.url} />}
     </div>
   );
 }

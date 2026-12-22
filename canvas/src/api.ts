@@ -89,3 +89,4 @@ export const fetchActivity = (id: string, after: number) =>
 export const startPreview = (id: string) => post<{ url: string }>(`/api/runs/${id}/preview`);
 export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
 export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
+export const checkRun = (id: string) => post<Run>(`/api/runs/${id}/check`);

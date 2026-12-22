@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
+    hash::{DefaultHasher, Hash, Hasher},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -91,6 +92,16 @@ pub fn commit(run: &Run) -> Result<()> {
         git(&run.workspace, &options)?;
     }
     Ok(())
+}
+
+/// Changes whenever the agent changes a file.
+pub fn fingerprint(run: &Run) -> Result<String> {
+    let mut hash = DefaultHasher::new();
+    for file in changed_files(run)? {
+        fs::read(run.workspace.join(&file)).ok().hash(&mut hash);
+        file.hash(&mut hash);
+    }
+    Ok(format!("{:x}", hash.finish()))
 }
 
 /// Files the agent added, edited or deleted, relative to the workspace.

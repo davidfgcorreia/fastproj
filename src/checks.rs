@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::{
     analyze::list_files,
     sandbox::{Purpose, Sandbox},
+    surroundings::Surroundings,
 };
 
 /// Keeps the end of long output, where compilers and test runners put the summary.
@@ -71,12 +72,18 @@ pub struct Outcome {
     lines: BTreeSet<String>,
 }
 
-/// One round of checks on a worktree.
-pub struct Round<'a> {
+/// Where checks run.
+pub struct Place<'a> {
     /// The repo inside the worktree.
     pub root: &'a Path,
+    pub surroundings: &'a Surroundings,
     /// Ends running checks early.
     pub is_cancelled: &'a (dyn Fn() -> bool + Sync),
+}
+
+/// One round of checks on the work of an agent.
+pub struct Round<'a> {
+    pub place: Place<'a>,
     /// Runs a check on the untouched code. Only needed when it fails now, to know whether the failure is new.
     pub before: &'a (dyn Fn(&Package, &[String]) -> Result<Outcome> + Sync),
 }
@@ -256,21 +263,27 @@ impl Package {
     }
 
     /// Runs a command on code an agent may have written.
-    pub fn run(&self, root: &Path, is_cancelled: &dyn Fn() -> bool, command: &[String]) -> Outcome {
+    pub fn run(&self, place: &Place, command: &[String]) -> Outcome {
         let sandbox = Sandbox {
             purpose: Purpose::Check,
-            workspace: root,
+            workspace: place.root,
             directory: Path::new(&self.dir),
-            data: None,
+            shared: place.surroundings.shared().collect(),
             variables: [("NO_COLOR", "1"), ("CI", "1"), ("CARGO_NET_OFFLINE", "true")]
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                .into(),
+                .into_iter()
+                .chain(place.surroundings.variables.clone())
+                .collect(),
         };
         let process = sandbox.command("timeout").map(|mut process| {
             process.args(["--kill-after=5", TIME_LIMIT_SECONDS]).args(command);
             process
         });
-        self.report(command, process, is_cancelled)
+        let mut outcome = self.report(command, process, place.is_cancelled);
+        // The old and the new code are in different folders.
+        let root = comparable(&place.root.to_string_lossy());
+        outcome.lines = outcome.lines.into_iter().map(|line| line.replace(&root, "")).collect();
+        outcome
     }
 
     /// Runs a command on the user's own code, so that downloads reach the shared caches.
@@ -324,16 +337,11 @@ fn finish(mut process: Command, is_cancelled: &dyn Fn() -> bool) -> Result<(Exit
 
 /// The lines of a report without what differs between two runs of the same code: numbers, and progress marks.
 fn comparable_lines(text: &str) -> BTreeSet<String> {
-    text.lines()
-        .map(|line| {
-            line.trim()
-                .split(|c: char| c.is_ascii_digit())
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join("#")
-        })
-        .filter(|line| line.chars().any(char::is_alphabetic))
-        .collect()
+    text.lines().map(comparable).filter(|line| line.chars().any(char::is_alphabetic)).collect()
+}
+
+fn comparable(line: &str) -> String {
+    line.trim().split(|c: char| c.is_ascii_digit()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("#")
 }
 
 /// Works through each package in order, and through different packages at the same time.
@@ -358,10 +366,11 @@ pub fn set_up(root: &Path, packages: &[Package]) -> Vec<CheckResult> {
 }
 
 pub fn after_edit(root: &Path, packages: &[Package], file: &str) -> Vec<CheckResult> {
+    let place = Place { root, surroundings: &Surroundings::default(), is_cancelled: &|| false };
     packages
         .iter()
         .filter(|package| package.owns(file))
-        .flat_map(|package| package.on_edit.iter().map(|command| package.run(root, &|| false, command).result))
+        .flat_map(|package| package.on_edit.iter().map(|command| package.run(&place, command).result))
         .collect()
 }
 
@@ -403,7 +412,7 @@ fn affected<'a>(packages: &'a [Package], changed: &[String]) -> Vec<&'a Package>
 }
 
 pub fn before_finish(round: &Round, packages: &[Package], changed: &[String]) -> Vec<CheckResult> {
-    let run = |package: &Package, command: &[String]| package.run(round.root, round.is_cancelled, command);
+    let run = |package: &Package, command: &[String]| package.run(&round.place, command);
     let affected = affected(packages, changed);
     let formatted: Vec<_> = affected
         .iter()
@@ -427,10 +436,17 @@ pub fn before_finish(round: &Round, packages: &[Package], changed: &[String]) ->
 
 /// Marks a failure that the untouched code has as well, so that it does not hold the work back.
 fn excuse_old_failure(round: &Round, package: &Package, command: &[String], mut now: Outcome) -> Outcome {
-    if now.result.passed || (round.is_cancelled)() {
+    if now.result.passed || (round.place.is_cancelled)() {
         return now;
     }
-    let Ok(before) = (round.before)(package, command) else { return now };
+    let before = match (round.before)(package, command) {
+        Ok(before) => before,
+        Err(error) => {
+            let output = &now.result.output;
+            now.result.output = format!("Could not check whether this failed before: {error:#}\n\n{output}");
+            return now;
+        }
+    };
     if !before.result.passed {
         let new: Vec<_> = now.lines.difference(&before.lines).map(String::as_str).collect();
         now.result.failed_before = new.is_empty();

@@ -1,7 +1,9 @@
 use std::{
     collections::HashMap,
-    fs,
+    fs::{self, OpenOptions},
+    io::Write,
     net::{Ipv4Addr, SocketAddr},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -35,6 +37,7 @@ struct Canvas;
 
 pub struct Project {
     root: PathBuf,
+    data: PathBuf,
     runs: Runs,
     /// By run id. Starting one holds that run's lock, so a run never gets two.
     previews: Mutex<HashMap<String, Arc<Mutex<Option<Preview>>>>>,
@@ -43,7 +46,18 @@ pub struct Project {
 impl Project {
     pub fn open(root: &Path, data: &Path) -> Result<Self> {
         let root = root.canonicalize().with_context(|| format!("open {}", root.display()))?;
-        Ok(Self { runs: Runs::open(&root, data)?, previews: Mutex::default(), root })
+        Ok(Self { runs: Runs::open(&root, data)?, previews: Mutex::default(), root, data: data.to_owned() })
+    }
+
+    /// Stays the same, so that an open tab keeps working after a restart. Agent code cannot see the data folder.
+    fn key(&self) -> Result<String> {
+        let path = self.data.join("key");
+        if let Ok(key) = fs::read_to_string(&path) {
+            return Ok(key);
+        }
+        let key = uuid::Uuid::new_v4().to_string();
+        OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(key.as_bytes())?;
+        Ok(key)
     }
 }
 
@@ -53,7 +67,7 @@ pub async fn serve(project: Project, port: u16) -> Result<()> {
     for run in project.runs.list()? {
         drive(project.runs.get(&run.id)?);
     }
-    let key = uuid::Uuid::new_v4().to_string();
+    let key = project.key()?;
     println!("Open http://{}/#key={key}", listener.local_addr()?);
     axum::serve(listener, router(project, key)).with_graceful_shutdown(stop_signal()).await?;
     Ok(())
@@ -82,6 +96,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/preview", post(preview))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
+        .route("/api/runs/{id}/check", post(check_run))
         .route_layer(middleware::from_fn_with_state(Arc::<str>::from(key), only_with_key));
     api.fallback(canvas).layer(middleware::from_fn(only_local)).with_state(Arc::new(project))
 }
@@ -230,6 +245,13 @@ async fn cancel_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<St
 #[derive(Deserialize)]
 struct Resume {
     message: String,
+}
+
+async fn check_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Run>, Failure> {
+    let run = project.runs.get(&id)?;
+    run.check_again()?;
+    drive(run.clone());
+    Ok(Json(run.run()?))
 }
 
 async fn resume_run(

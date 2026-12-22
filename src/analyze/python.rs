@@ -179,11 +179,9 @@ impl Python {
         let receiver = code.field(function, "object").rsplit('.').next().unwrap_or_default().to_lowercase();
         let is_session = receiver.contains("session") || receiver == "db";
         // `select(Order)` and `session.get(Order, id)` name the model itself.
-        let model = |argument: &Node| {
-            let name = code.text(*argument).split('.').next().unwrap_or_default();
-            let is_class =
-                name.starts_with(char::is_uppercase) && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-            is_class.then(|| vec![name.to_owned()])
+        let models_in = |argument: &Node| {
+            let is_class = |name: &String| name.starts_with(char::is_uppercase);
+            names(code, *argument).into_iter().filter(is_class).map(|name| vec![name]).collect::<Vec<_>>()
         };
         let access = match name {
             "select" | "select_from" | "join" | "outerjoin" | "query" | "get" | "get_one" => LinkKind::Reads,
@@ -191,7 +189,7 @@ impl Python {
             "add" | "merge" | "save" => LinkKind::Writes,
             _ => return,
         };
-        let models: Vec<_> = arguments.iter().filter_map(model).collect();
+        let models: Vec<_> = arguments.iter().flat_map(models_in).collect();
         if !models.is_empty() {
             for names in models {
                 add(names, access, true);

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cancelRun, resumeRun, type Run } from "./api";
+import { cancelRun, checkRun, resumeRun, type Run } from "./api";
 import { isInProgress } from "./runs";
 
 export function RunActions({ run, onChange }: { run: Run; onChange: (run: Run) => void }) {
@@ -27,7 +27,10 @@ export function RunActions({ run, onChange }: { run: Run; onChange: (run: Run) =
         <form onSubmit={(event) => { event.preventDefault(); void send(() => resumeRun(run.id, message)); }}>
           <label htmlFor="message">Tell the agent what to do next</label>
           <textarea id="message" rows={3} required value={message} onChange={(event) => setMessage(event.target.value)} />
-          <button className="action" disabled={isSending}>Send to agent</button>
+          <p className="row">
+            <button className="action" disabled={isSending}>Send to agent</button>
+            <button type="button" className="action" disabled={isSending} onClick={() => send(() => checkRun(run.id))}>Check again</button>
+          </p>
         </form>
       )}
       {error && <p role="alert">{error}</p>}

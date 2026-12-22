@@ -1,5 +1,6 @@
 pub mod analyze;
 pub mod checks;
+pub mod config;
 pub mod design;
 mod git;
 pub mod graph;
@@ -8,3 +9,4 @@ pub mod review;
 pub mod run;
 pub mod sandbox;
 pub mod server;
+pub mod surroundings;

@@ -13,12 +13,13 @@ use anyhow::{Context, Result, ensure};
 use crate::git;
 
 /// Toolchains and package caches. Changes to them are thrown away when the command ends.
-const TOOLS: [&str; 9] = [
+const TOOLS: [&str; 10] = [
     ".rustup",
     ".bun",
     ".npm",
     ".npm-global",
     ".cache/uv",
+    ".cache/ms-playwright",
     ".cache/pnpm",
     ".local/share/mise",
     ".local/share/pnpm",
@@ -49,8 +50,8 @@ pub struct Sandbox<'a> {
     pub workspace: &'a Path,
     /// Where the command runs, relative to the workspace.
     pub directory: &'a Path,
-    /// A folder outside the worktree that the command may change.
-    pub data: Option<&'a Path>,
+    /// Folders outside the worktree that the command may change.
+    pub shared: Vec<PathBuf>,
     pub variables: Vec<(String, String)>,
 }
 
@@ -97,7 +98,7 @@ impl Sandbox<'_> {
                 command.arg("--ro-bind").arg(&folder).arg(&folder);
             }
         }
-        for folder in self.data.into_iter().chain([worktree.as_path()]) {
+        for folder in self.shared.iter().chain([&worktree]) {
             command.arg("--bind").arg(folder).arg(folder);
         }
         // Rewriting this would point git commands in the worktree at another repository.

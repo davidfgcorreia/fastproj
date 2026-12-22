@@ -1,8 +1,9 @@
 //! Runs the app of a worktree so its pages can be shown live.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     fs::{self, File},
+    iter,
     net::{Ipv4Addr, TcpListener, TcpStream},
     os::unix::process::CommandExt,
     path::Path,
@@ -17,31 +18,14 @@ use nix::{
     sys::signal::{Signal, killpg},
     unistd::Pid,
 };
-use serde::Deserialize;
 
-use crate::sandbox::{Purpose, Sandbox};
+use crate::{
+    config::{Config, Container, fill},
+    sandbox::{Purpose, Sandbox},
+    surroundings::Surroundings,
+};
 
 const START_LIMIT: Duration = Duration::from_secs(180);
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Config {
-    services: Vec<Service>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Service {
-    name: String,
-    #[serde(default)]
-    dir: String,
-    command: String,
-    #[serde(default)]
-    env: BTreeMap<String, String>,
-    /// Whether this service shows the pages of the app.
-    #[serde(default)]
-    pages: bool,
-}
 
 /// A running app. Dropping it stops the app.
 pub struct Preview {
@@ -54,7 +38,9 @@ pub struct Preview {
 
 struct Services {
     url: String,
+    /// Stops before the containers it uses.
     running: Vec<Running>,
+    _surroundings: Surroundings,
 }
 
 struct Running {
@@ -74,12 +60,14 @@ impl Drop for Running {
 
 impl Preview {
     /// `data` is open to the app. `logs` is not, because the server writes there.
-    pub fn start(workspace: &Path, data: &Path, logs: &Path) -> Result<Self> {
+    ///
+    /// `containers` come from the version of `fastproj.toml` that the user committed.
+    pub fn start(workspace: &Path, data: &Path, logs: &Path, containers: Vec<Container>) -> Result<Self> {
         let (workspace, data, logs) = (workspace.to_owned(), data.to_owned(), logs.to_owned());
         let (keeper, closed) = mpsc::channel::<()>();
         let (started, result) = mpsc::channel();
         let thread = thread::spawn(move || {
-            let services = Services::start(&workspace, &data, &logs);
+            let services = Services::start(&workspace, &data, &logs, containers);
             let url = services.as_ref().map(|services| services.url.clone()).map_err(|error| format!("{error:#}"));
             if started.send(url).is_ok() && services.is_ok() {
                 // Returns when the preview is dropped.
@@ -106,10 +94,9 @@ impl Drop for Preview {
 
 impl Services {
     /// Starts every service in `fastproj.toml` and waits until all of them accept connections.
-    fn start(workspace: &Path, data: &Path, logs: &Path) -> Result<Self> {
-        let path = workspace.join("fastproj.toml");
-        let text = fs::read_to_string(&path).context("add a fastproj.toml that says how to run the app")?;
-        let config: Config = toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+    fn start(workspace: &Path, data: &Path, logs: &Path, containers: Vec<Container>) -> Result<Self> {
+        let config = Config::read(workspace)?.context("add a fastproj.toml that says how to run the app")?;
+        let config = Config { containers, ..config };
         let pages = config.services.iter().find(|service| service.pages);
         let pages = pages.context("mark the service that shows the pages with `pages = true`")?.name.clone();
         for name in config.services.iter().map(|service| &service.name) {
@@ -132,29 +119,32 @@ impl Services {
             .collect::<Result<HashMap<_, _>>>()?;
         drop(listeners);
 
+        let surroundings = Surroundings::start(&config)?;
+        surroundings.prepare(&config, workspace, Purpose::Serve, Some(data))?;
+        let mut values = surroundings.values.clone();
+        values.insert("data".to_owned(), data.to_string_lossy().into_owned());
+        values.extend(ports.iter().map(|(name, port)| (name.clone(), format!("http://127.0.0.1:{port}"))));
+
         let mut running = Vec::new();
         for service in &config.services {
             let port = ports[&service.name];
-            let fill = |text: &str| {
-                let text = text.replace("{port}", &port.to_string()).replace("{data}", &data.to_string_lossy());
-                ports.iter().fold(text, |text, (name, port)| {
-                    text.replace(&format!("{{{name}}}"), &format!("http://127.0.0.1:{port}"))
-                })
-            };
+            values.insert("port".to_owned(), port.to_string());
             let log = File::create(logs.join(format!("{}.log", service.name)))?;
-            let command = fill(&service.command);
-            let mut words = command.split_whitespace();
-            let program = words.next().with_context(|| format!("{} has no command", service.name))?;
             let sandbox = Sandbox {
                 purpose: Purpose::Serve,
                 workspace,
                 directory: Path::new(&service.dir),
-                data: Some(data),
-                variables: service.env.iter().map(|(name, value)| (name.clone(), fill(value))).collect(),
+                shared: iter::once(data.clone()).chain(surroundings.shared()).collect(),
+                variables: surroundings
+                    .variables
+                    .iter()
+                    .chain(&service.env)
+                    .map(|(name, value)| (name.clone(), fill(value, &values)))
+                    .collect(),
             };
             let child = sandbox
-                .command(program)?
-                .args(words)
+                .command("sh")?
+                .args(["-c", &fill(&service.command, &values)])
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)
                 .stderr(log)
@@ -163,7 +153,8 @@ impl Services {
                 .with_context(|| format!("start {}", service.name))?;
             running.push(Running { name: service.name.clone(), port, child });
         }
-        let mut services = Self { url: format!("http://127.0.0.1:{}", ports[&pages]), running };
+        let mut services =
+            Self { url: format!("http://127.0.0.1:{}", ports[&pages]), running, _surroundings: surroundings };
         services.wait(logs)?;
         Ok(services)
     }

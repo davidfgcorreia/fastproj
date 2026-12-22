@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from sqlmodel import select
+from sqlmodel import col, func, select
 
 from app import store
 from app.deps import SessionDep
@@ -10,7 +10,7 @@ router = APIRouter(prefix="/cards")
 
 @router.get("/")
 def list_cards(session: SessionDep) -> list[Card]:
-    return session.exec(select(Card)).all()
+    return session.exec(select(col(Card.id), func.max(Card.title))).all()
 
 
 @router.post("/")

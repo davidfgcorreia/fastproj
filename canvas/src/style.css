@@ -59,6 +59,7 @@ section { min-width: 0; position: relative; }
 .live { display: flex; flex-direction: column; align-items: start; gap: 6px; min-height: 0; color: var(--ink); cursor: auto; }
 .live:has(iframe, pre, form) { flex: 1; align-items: stretch; }
 .live > button { align-self: start; }
+.live .row { justify-content: start; padding: 0; }
 .live form { display: flex; gap: 6px; }
 .live input { flex: 1; min-width: 0; }
 .live p { margin: 0; font-size: 12px; }
@@ -110,6 +111,7 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 16px; margin: 12px
 dt { color: var(--muted); }
 dd { margin: 0; }
 .actions form { display: grid; gap: 6px; justify-items: start; }
+.actions .row { width: 100%; margin: 0; }
 .actions textarea { width: 100%; resize: vertical; }
 .checks li { padding: 4px 0; overflow-wrap: anywhere; }
 .passed { color: var(--added); }

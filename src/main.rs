@@ -70,7 +70,7 @@ async fn main() -> Result<()> {
                 purpose: Purpose::AddDependency,
                 workspace: &workspace,
                 directory: Path::new(""),
-                data: None,
+                shared: Vec::new(),
                 variables: Vec::new(),
             }
             .command("sh")?

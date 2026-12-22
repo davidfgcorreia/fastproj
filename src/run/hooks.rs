@@ -9,10 +9,10 @@ use std::{
 use anyhow::{Context, Result};
 use clap::ValueEnum;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::RunDir;
+use super::{RunDir, worktree};
 use crate::checks::{self, CheckResult};
 
 /// How often an agent is sent back to fix failing checks before a person has to look.
@@ -26,6 +26,13 @@ pub enum Event {
     BeforeTool,
     AfterEdit,
     Stop,
+}
+
+/// How often the agent was sent back since it last heard from a person, and the state of its work then.
+#[derive(Default, Serialize, Deserialize)]
+struct Attempts {
+    count: u32,
+    work: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -86,8 +93,14 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
         }
         Event::Stop => {
             let Some(text) = failures(&dir.check(&run)?) else { return Ok(None) };
-            let attempts = dir.read::<u32>(ATTEMPTS).unwrap_or(0) + 1;
-            dir.write(ATTEMPTS, &attempts)?;
+            let last: Attempts = dir.read(ATTEMPTS).unwrap_or_default();
+            let work = worktree::fingerprint(&run)?;
+            // An agent that changed nothing has nothing left to try.
+            if last.count > 0 && last.work == work {
+                return Ok(None);
+            }
+            let attempts = last.count + 1;
+            dir.write(ATTEMPTS, &Attempts { count: attempts, work })?;
             // Letting the agent stop hands the failure to the server, which runs the same checks again.
             Ok((attempts <= MAX_ATTEMPTS)
                 .then(|| json!({ "decision": "block", "reason": format!("The work is not done yet.\n\n{text}") })))
@@ -96,7 +109,7 @@ pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>
 }
 
 pub fn forget_attempts(dir: &RunDir) -> Result<()> {
-    dir.write(ATTEMPTS, &0)
+    dir.write(ATTEMPTS, &Attempts::default())
 }
 
 /// Installing a package can run its scripts, so the command goes through the sandbox.
