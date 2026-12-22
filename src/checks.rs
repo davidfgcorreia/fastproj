@@ -74,6 +74,9 @@ pub struct CheckResult {
 pub struct Outcome {
     pub result: CheckResult,
     lines: BTreeMap<String, usize>,
+    /// The tests that failed, when the report names them.
+    #[serde(default)]
+    failures: BTreeSet<String>,
 }
 
 /// Where checks run.
@@ -361,9 +364,14 @@ impl Package {
                 Outcome {
                     result: CheckResult { passed: status.success() || has_no_tests, ..result },
                     lines: comparable_lines(&text),
+                    failures: failed_browser_tests(&text),
                 }
             }
-            Err(error) => Outcome { result: failed(format!("could not start: {error:#}")), lines: BTreeMap::new() },
+            Err(error) => Outcome {
+                result: failed(format!("could not start: {error:#}")),
+                lines: BTreeMap::new(),
+                failures: BTreeSet::new(),
+            },
         }
     }
 }
@@ -386,6 +394,16 @@ pub fn finish(mut process: Command, is_cancelled: &dyn Fn() -> bool) -> Result<(
     output.rewind()?;
     output.read_to_end(&mut text)?;
     Ok((status, String::from_utf8_lossy(&text).into_owned()))
+}
+
+/// The names in a report of Playwright. What such a test prints differs on every run, for example made-up users.
+fn failed_browser_tests(text: &str) -> BTreeSet<String> {
+    static FAILED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\s*\d+\) (\[[^\]]+\] › )?(\S+):\d+:\d+ › (.+?)[\s─]*$").expect("valid pattern")
+    });
+    let name =
+        |found: regex::Captures| format!("{}{} › {}", found.get(1).map_or("", |it| it.as_str()), &found[2], &found[3]);
+    FAILED.captures_iter(text).map(name).collect()
 }
 
 /// How often a report says each line, without what differs between two runs of the same code.
@@ -559,7 +577,15 @@ fn excuse_old_failure(round: &Round, package: &Package, command: &[String], mut 
             return now;
         }
     };
-    if !before.result.passed {
+    if !before.result.passed && !now.failures.is_empty() && !before.failures.is_empty() {
+        let new: Vec<_> = now.failures.difference(&before.failures).map(String::as_str).collect();
+        now.result.failed_before = new.is_empty();
+        if !new.is_empty() {
+            let old = now.failures.len() - new.len();
+            let old = if old > 0 { format!("\n\nThe other {old} failed before as well.") } else { String::new() };
+            now.result.output = format!("These tests passed before:\n{}{old}\n\n{}", new.join("\n"), now.result.output);
+        }
+    } else if !before.result.passed {
         let is_new = |(line, count): &(&String, &usize)| **count > before.lines.get(*line).copied().unwrap_or(0);
         let new: Vec<_> = now.lines.iter().filter(is_new).map(|(line, _)| line.as_str()).collect();
         now.result.failed_before = new.is_empty();
@@ -633,4 +659,17 @@ pub fn manifest_settings(text: &str) -> Option<toml::Table> {
     }
     settings.retain(|_, value| value.as_table().is_none_or(|table| !table.is_empty()));
     Some(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_browser_tests_that_failed() {
+        let report = "  1) [chromium] › tests/items.spec.ts:69:3 › Items › Title is required ─────────\n\n    Error: x\n\n\
+                      \x20 2) tests/a.spec.ts:7:1 › Mail ──\n  3 failed\n    [chromium] › tests/items.spec.ts:69:3 › Items\n";
+        let expected = ["[chromium] › tests/items.spec.ts › Items › Title is required", "tests/a.spec.ts › Mail"];
+        assert_eq!(failed_browser_tests(report), expected.map(str::to_owned).into());
+    }
 }

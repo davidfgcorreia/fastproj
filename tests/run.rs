@@ -961,3 +961,19 @@ async fn the_agent_settles_conflicts_in_its_own_copy() {
     assert_eq!(lab.runs.merge(&state.id).unwrap().outcome, Outcome::Merged);
     assert_eq!(sh(&lab.repo, "cat both.txt user.txt agent.txt"), "user\nagent\nu\na\n");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn browser_tests_are_compared_by_name_and_not_by_what_they_print() {
+    let report = r#"echo "  1) a.spec.ts:3:1 › Mail ──"; echo "sent to $(cat /proc/sys/kernel/random/uuid | tr 0-9 a-j)@x"
+        curl -sf "$SITE/page.html" | grep good || echo "  2) a.spec.ts:9:1 › Page ──"; exit 1"#;
+    for (behaviour, is_old) in [("work", true), ("sh:echo bad > page.html", false)] {
+        let lab = lab_with_browser_test(behaviour);
+        fs::write(lab.repo.join("test.sh"), report).unwrap();
+        sh(&lab.repo, "git commit -qam report");
+        let (_, run) = ended(&lab).await;
+        let check = run.checks.iter().find(|check| check.name == "npm run test").unwrap();
+        assert_eq!((check.passed, check.failed_before, check.is_for_agent), (false, is_old, true), "{check:?}");
+        let new = "These tests passed before:\na.spec.ts › Page\n\nThe other 1 failed before as well.";
+        assert_eq!(check.output.starts_with(new), !is_old, "{}", check.output);
+    }
+}
