@@ -3,6 +3,8 @@ import { type DemoStep, fetchPicture, type Recording } from "./api";
 
 const PICTURE = { width: 1280, height: 800 };
 const PACE = 1600;
+/** So many steps are listed at first. What follows them in the panel stays near. */
+const LISTED = 6;
 
 export function describe(step: DemoStep): string {
   switch (step.do) {
@@ -73,6 +75,7 @@ export function DemoPlayer({ runId, recording, onTry }: { runId: string; recordi
   const path = pageOf(recording);
   const [index, setIndex] = useState(last);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isWhole, setIsWhole] = useState(last <= LISTED);
   const large = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -100,7 +103,7 @@ export function DemoPlayer({ runId, recording, onTry }: { runId: string; recordi
       {path && onTry
         ? <p><button className="action primary" onClick={() => onTry(path)}>Open {path.split(/[?#]/)[0]} live</button></p>
         : <p>Press “Show live” on a page of the map, then:</p>}
-      <ol className="howto">{recording.steps.map((played, step) => (
+      <ol className="howto">{recording.steps.slice(0, isWhole ? undefined : LISTED).map((played, step) => (
         <li key={step} aria-current={step === index}>
           <button onClick={() => { setIsPlaying(false); setIndex(step); }}>
             {describe(played)}{played.why && <small>{played.why}</small>}
@@ -108,6 +111,7 @@ export function DemoPlayer({ runId, recording, onTry }: { runId: string; recordi
           {played.problem && <pre className="reason" role="alert">{played.problem}</pre>}
         </li>
       ))}</ol>
+      {!isWhole && <button className="action" onClick={() => setIsWhole(true)}>Show all {last + 1} steps</button>}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { ActivityFeed } from "./ActivityFeed";
 import { useState } from "react";
-import { type Activity, type CheckResult, deleteRun, nextLimit, raiseLimit, type FileDiff, type Reached, type Results, type Run } from "./api";
+import { type Activity, checkRun, type CheckResult, deleteRun, nextLimit, raiseLimit, type FileDiff, type Reached, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { NoteList } from "./NoteList";
@@ -41,6 +41,22 @@ function RaiseLimit({ run, onChange }: { run: Run; onChange: (run: Run) => void 
     <>
       <p>${spent.toFixed(2)} of ${run.options.budget_usd} is spent. The agent can go on when you allow more.</p>
       <button className="action primary" disabled={isBusy} onClick={raise}>Allow ${nextLimit(spent)} in total</button>
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+/** For a run that stopped before its first check, so nothing here says what to do about it. */
+function TryAgain({ run, onChange }: { run: Run; onChange: (run: Run) => void }) {
+  const [error, setError] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  function start() {
+    setIsBusy(true);
+    checkRun(run.id).then(onChange, (reason: Error) => setError(reason.message)).finally(() => setIsBusy(false));
+  }
+  return (
+    <>
+      <button className="action primary" disabled={isBusy} onClick={start}>Try again</button>
       {error && <p role="alert">{error}</p>}
     </>
   );
@@ -88,6 +104,7 @@ export function RunPanel({ onTry, run, notes, files, reached, activity, results,
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}
       {run.is_over_limit && !run.part?.ticket && <RaiseLimit run={run} onChange={onChange} />}
+      {state.name === "needs-you" && run.source && run.checks.length === 0 && <TryAgain run={run} onChange={onChange} />}
       {run.design.goal && (
         <details>
           <summary>What was asked for</summary>

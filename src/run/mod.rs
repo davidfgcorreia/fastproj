@@ -753,7 +753,7 @@ impl RunDir {
                 State::Queued => {
                     let dir = self.clone();
                     let is_taken_in = run.source.is_some();
-                    tokio::task::spawn_blocking(move || dir.prepare(&run)).await??;
+                    tokio::task::spawn_blocking(move || dir.prepare(&run)).await?.context("The setup failed")?;
                     if is_taken_in {
                         self.update(|run| {
                             if run.state == State::Queued {
@@ -1352,11 +1352,11 @@ impl RunDir {
         ensure!(!Driver::is_active(&self.0), "the last turn is still stopping, try again in a moment");
         self.locked(|run| {
             ensure!(is_waiting(&run.state), "this run is still in progress");
-            ensure!(self.file("packages.json").exists(), "this run has not started yet");
             hooks::forget_checked(self)?;
             self.forget_results()?;
             run.checks.clear();
-            run.state = State::Checking;
+            // The last file of the setup. Without it the setup failed, so it runs again first.
+            run.state = if self.file("packages.json").exists() { State::Checking } else { State::Queued };
             self.save(run)
         })
     }

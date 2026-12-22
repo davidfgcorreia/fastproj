@@ -677,6 +677,17 @@ async fn own_work_is_reviewed_without_touching_the_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_review_whose_setup_failed_can_be_tried_again() {
+    let lab = lab("");
+    sh(&lab.repo, "git switch -qc other; echo x > x.txt; git add -A; git commit -qm other; git switch -q -");
+    let (run, _) = reviewed(&lab.runs, &lab.repo, Some("other")).await;
+    fs::remove_file(lab.runs.folder().join(run.run().unwrap().id).join("packages.json")).unwrap();
+    run.check_again().unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(run.run().unwrap().state, State::Ready);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_run_leaves_nothing_behind() {
     let lab = lab("finish");
     let (_, state) = ended(&lab).await;
