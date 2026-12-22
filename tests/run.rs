@@ -731,3 +731,137 @@ async fn a_browser_test_that_never_passed_does_not_hold_work_back() {
     assert!(!check.passed && check.failed_before, "{check:?}");
     assert_eq!(run.state, State::Ready);
 }
+
+async fn reviewed(runs: &Runs, repo: &Path, branch: Option<&str>) -> (RunDir, Vec<String>) {
+    let options = Options { review: false, ..Options::default() };
+    let run = runs.take_in(local::take(repo, branch).unwrap(), options).unwrap();
+    run.drive().await.unwrap();
+    let review = run.review().unwrap_or_else(|error| panic!("{error:#}: {:?}", run.run().unwrap().state));
+    (run, review.files.into_iter().map(|diff| diff.file).collect())
+}
+
+const COMMIT_ALL: &str = "git add -A; git commit -qm";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_branch_review_leaves_out_what_the_server_already_has() {
+    let lab = lab("x");
+    let script = format!(
+        "git branch -M main; git init -q --bare ../o.git; git remote add origin ../o.git; git push -q origin main
+         git remote set-head origin main; git checkout -qb work; echo c > colleague.txt; {COMMIT_ALL} colleague
+         git push -q origin work:main; git fetch -q; git checkout -qb mine; echo m > mine.txt; {COMMIT_ALL} mine"
+    );
+    sh(&lab.repo, &script);
+    let work = local::list(&lab.repo).unwrap();
+    assert_eq!(work.branches.iter().map(|branch| (&*branch.name, branch.commits)).collect::<Vec<_>>(), [("mine", 1)]);
+    let (run, files) = reviewed(&lab.runs, &lab.repo, Some("mine")).await;
+    assert_eq!(files, ["mine.txt"]);
+    assert_eq!(run.run().unwrap().design.goal, "mine");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_with_the_names_of_branches_change_nothing() {
+    let lab = lab("x");
+    let script = format!(
+        "git branch -M main; git tag main; echo o > others.txt; {COMMIT_ALL} others
+         git checkout -qb v2; echo m > mine.txt; {COMMIT_ALL} mine; git tag v2 HEAD~1"
+    );
+    sh(&lab.repo, &script);
+    assert_eq!(local::list(&lab.repo).unwrap().branches[0].name, "v2");
+    assert_eq!(reviewed(&lab.runs, &lab.repo, Some("v2")).await.1, ["mine.txt"]);
+}
+
+#[test]
+fn a_clone_of_a_fork_fetches_the_pull_request_of_the_project() {
+    let lab = lab("x");
+    let script = format!(
+        "git branch -M main; mkdir ../me; git init -q --bare ../me/shop.git; git init -q --bare ../fork.git
+         git remote add origin ../fork.git; git remote add upstream ../me/shop.git
+         for r in origin upstream; do git push -q $r main; git checkout -q -B p main; echo $r > $r.txt; {COMMIT_ALL} $r
+         git push -q $r HEAD:refs/pull/7/head; done"
+    );
+    sh(&lab.repo, &script);
+    let taken = github::fetch(&lab.repo, 7).unwrap();
+    assert_eq!(sh(&lab.repo, &format!("git show --name-only --format= {}", taken.head)).trim(), "upstream.txt");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_code_is_reviewed_exactly_as_it_is() {
+    let lab = lab_with("x", "echo generated > gen.txt; echo generated > edited.txt; echo generated > same.txt");
+    let script = format!(
+        "echo dist/ > .gitignore; touch gen.txt edited.txt same.txt; {COMMIT_ALL} start
+         git rm -q gen.txt; echo mine > edited.txt; mkdir dist; echo b > dist/kept.js; echo b > dist/left.js
+         git add -f dist/kept.js; echo q > 'a\"q.txt'"
+    );
+    sh(&lab.repo, &script);
+    let before = sh(&lab.repo, "git status --short");
+    let (run, mut files) = reviewed(&lab.runs, &lab.repo, None).await;
+    files.sort();
+    assert_eq!(files, ["a\"q.txt", "dist/kept.js", "edited.txt", "gen.txt"]);
+    let workspace = run.run().unwrap().workspace;
+    assert_eq!(fs::read_to_string(workspace.join("edited.txt")).unwrap(), "mine\n");
+    assert!(!workspace.join("gen.txt").exists());
+    assert_eq!(sh(&lab.repo, "git status --short"), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn formatting_of_a_person_is_reported_and_not_changed() {
+    let lab = lab("x");
+    let script = format!(
+        "git rm -q package.json package-lock.json; mkdir src; echo target > .gitignore; echo 'pub fn a() {{}}' > src/lib.rs
+         printf '[package]\\nname = \"a\"\\nversion = \"0.1.0\"\\nedition = \"2021\"\\n' > Cargo.toml
+         cargo generate-lockfile --offline -q; {COMMIT_ALL} crate; echo 'pub fn b( )   {{ }}' > src/lib.rs"
+    );
+    sh(&lab.repo, &script);
+    let (run, _) = reviewed(&lab.runs, &lab.repo, None).await;
+    let state = run.run().unwrap();
+    assert_eq!(fs::read_to_string(state.workspace.join("src/lib.rs")).unwrap(), "pub fn b( )   { }\n");
+    assert!(reason(&run).contains("cargo fmt --check"), "{:?}", state.checks);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_that_repairs_the_install_can_be_reviewed() {
+    let lab = lab("x");
+    // The lockfile does not have this package, so nothing is downloaded.
+    let script = format!(
+        r#"cp package.json good; echo '{{"scripts":{{"test":"sh test.sh"}},"dependencies":{{"not-locked":"1.0.0"}}}}' > package.json
+         {COMMIT_ALL} broken; mv good package.json"#
+    );
+    sh(&lab.repo, &script);
+    let (run, files) = reviewed(&lab.runs, &lab.repo, None).await;
+    assert_eq!(files, ["good", "package.json"]);
+    assert!(run.run().unwrap().checks.iter().any(|check| check.name == "npm run test" && check.passed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_that_is_not_committed_yet_can_be_reviewed() {
+    let lab = lab("x");
+    sh(&lab.repo, "mkdir -p app lib; echo n > app/n.txt; cd lib; git init -q; echo l > l.txt");
+    let app = lab.repo.join("app");
+    let runs = Runs::open(&app, &lab._dir.path().join("other")).unwrap();
+    assert_eq!(reviewed(&runs, &app, None).await.1, ["n.txt"]);
+    // The other repository is not counted, and the goal says that it is missing.
+    assert_eq!(local::list(&lab.repo).unwrap().uncommitted, 1);
+    assert!(local::take(&lab.repo, None).unwrap().goal.contains("lib/"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_folder_is_gone_can_be_deleted() {
+    let lab = lab("work");
+    let (_, run) = ended(&lab).await;
+    fs::remove_dir_all(&run.workspace).unwrap();
+    lab.runs.delete(&run.id).unwrap();
+    assert!(!sh(&lab.repo, "git branch; git worktree list").contains(&run.id));
+}
+
+#[test]
+fn comments_name_files_from_the_top_of_the_git_repository() {
+    let lab = lab("x");
+    let app = lab.repo.join("app");
+    fs::create_dir(&app).unwrap();
+    let findings = serde_json::json!({ "summary": "", "cost_usd": 0.0, "problem": null, "items": [
+        { "file": "made.txt", "line": 1, "severity": "risk", "title": "t", "why": "w", "fix": "f", "status": "open" } ] });
+    let findings = serde_json::from_value(findings).unwrap();
+    github::comment_on(&app, "https://github.com/me/shop/pull/7", &findings).unwrap();
+    // The stand-in for GitHub writes next to the folder it runs in.
+    assert!(sh(&lab.repo, "cat github.log").contains(r#""path":"app/made.txt""#));
+}

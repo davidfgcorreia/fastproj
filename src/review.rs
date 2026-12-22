@@ -112,9 +112,9 @@ pub fn diff(workspace: &Path, base: &str) -> Result<Vec<FileDiff>> {
 fn parse(text: &str) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();
     for line in text.lines() {
-        if let Some(names) = line.strip_prefix("diff --git a/") {
-            // Without renames both halves are the same path: `<path> b/<path>`.
-            let file = names[..(names.len() - " b/".len()) / 2].to_owned();
+        if let Some(names) = line.strip_prefix("diff --git ") {
+            // Without renames both halves have the same length: `a/<path> b/<path>`.
+            let file = path(&names[..names.len() / 2]);
             files.push(FileDiff { file, patch: String::new(), lines: Vec::new() });
             continue;
         }
@@ -128,6 +128,34 @@ fn parse(text: &str) -> Vec<FileDiff> {
         }
     }
     files
+}
+
+/// Reads `a/path`, or `"a/path"` with escapes when the path has unusual characters.
+fn path(name: &str) -> String {
+    let Some(quoted) = name.strip_prefix('"').and_then(|name| name.strip_suffix('"')) else {
+        return name["a/".len()..].to_owned();
+    };
+    let (mut bytes, mut rest) = (Vec::new(), quoted["a/".len()..].bytes());
+    while let Some(byte) = rest.next() {
+        bytes.push(match byte {
+            b'\\' => match rest.next().unwrap_or_default() {
+                b'a' => 7,
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 11,
+                b'f' => 12,
+                b'r' => b'\r',
+                digit @ b'0'..=b'7' => {
+                    let digits = [digit, rest.next().unwrap_or(b'0'), rest.next().unwrap_or(b'0')];
+                    digits.iter().fold(0_u8, |sum, digit| sum.wrapping_mul(8).wrapping_add(digit.wrapping_sub(b'0')))
+                }
+                plain => plain,
+            },
+            plain => plain,
+        });
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Reads `+12,3` from `-10,2 +12,3 @@`.

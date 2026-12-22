@@ -123,18 +123,37 @@ fn remote(repo: &Path) -> Result<String> {
     Ok(origin.context("this repo has no remote, so it is not on GitHub")?.to_owned())
 }
 
+/// Where to fetch a pull request from. In a clone of a fork, that is not where the user pushes to.
+fn remote_of(repo: &Path, request: &str) -> Result<String> {
+    let address = request.split("/pull/").next().unwrap_or(request);
+    let project = address.rsplitn(3, '/').take(2).collect::<Vec<_>>();
+    let [name, owner] = project.as_slice() else { bail!("{request} is not the address of a pull request") };
+    let end = format!("{owner}/{name}").to_lowercase();
+    let remotes = git(repo, &["remote"])?;
+    for remote in remotes.lines() {
+        let url = git(repo, &["remote", "get-url", remote])?.to_lowercase();
+        let url = url.trim_end_matches('/').trim_end_matches(".git");
+        if url.strip_suffix(&end).is_some_and(|rest| rest.ends_with(['/', ':'])) {
+            return Ok(remote.to_owned());
+        }
+    }
+    // The only remote can have an old name of the project, which GitHub still accepts.
+    Ok(if remotes.lines().count() == 1 { remotes } else { address.to_owned() })
+}
+
 fn open(findings: Option<&Findings>) -> impl Iterator<Item = &Finding> {
     findings.into_iter().flat_map(|findings| &findings.items).filter(|finding| finding.status == Status::Open)
 }
 
-fn comment(finding: &Finding) -> Value {
+/// `prefix` is the folder of the project in its git repository. GitHub counts paths from the top.
+fn comment(finding: &Finding, prefix: &str) -> Value {
     let severity = match finding.severity {
         Severity::Bug => "Bug",
         Severity::Risk => "Risk",
         Severity::Suggestion => "Suggestion",
     };
     let body = format!("**{severity}: {}**\n\n{}\n\n**Fix:** {}", finding.title, finding.why, finding.fix);
-    json!({ "path": finding.file, "line": finding.line, "side": "RIGHT", "body": body })
+    json!({ "path": format!("{prefix}{}", finding.file), "line": finding.line, "side": "RIGHT", "body": body })
 }
 
 fn body(run: &Run, findings: Option<&Findings>, recording: Option<&Recording>) -> String {
@@ -196,7 +215,7 @@ pub fn list(repo: &Path) -> Result<Vec<OpenRequest>> {
 pub fn fetch(repo: &Path, number: u64) -> Result<TakenIn> {
     let request: OpenRequest =
         serde_json::from_str(&gh(repo, &["pr", "view", &number.to_string(), "--json", FIELDS], None)?)?;
-    let remote = remote(repo)?;
+    let remote = remote_of(repo, &request.url)?;
     let fetch = |what: &str| -> Result<String> {
         git(repo, &["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", &remote, what])?;
         git(repo, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])
@@ -218,7 +237,8 @@ pub fn comment_on(repo: &Path, url: &str, findings: &Findings) -> Result<()> {
         bail!("{url} is not the address of a pull request");
     };
     ensure!(number.parse::<u64>().is_ok(), "{url} is not the address of a pull request");
-    let comments: Vec<_> = open(Some(findings)).map(comment).collect();
+    let prefix = git(repo, &["rev-parse", "--show-prefix"])?;
+    let comments: Vec<_> = open(Some(findings)).map(|finding| comment(finding, &prefix)).collect();
     ensure!(!comments.is_empty(), "there are no open findings");
     let review = json!({ "event": "COMMENT", "body": "", "comments": comments });
     let path = format!("repos/{owner}/{name}/pulls/{number}/reviews");

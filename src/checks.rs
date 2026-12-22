@@ -91,6 +91,8 @@ pub struct Round<'a> {
     pub place: Place<'a>,
     /// `Check`, or `Serve` for tests that open the app.
     pub purpose: Purpose,
+    /// Whether the formatter may change the code. A person only hears that it would.
+    pub formats: bool,
     /// Runs a check on the untouched code. Only needed when it fails now, to know whether the failure is new.
     pub before: &'a (dyn Fn(&Package, &[String]) -> Result<Outcome> + Sync),
 }
@@ -503,12 +505,13 @@ pub fn before_finish(round: &Round, packages: &[Package], changed: &[String]) ->
         .filter(|package| changed.iter().any(|file| package.owns(file)))
         .filter_map(|package| {
             let format = package.format.as_ref()?;
-            if run(package, &format.check).result.passed {
+            let now = run(package, &format.check).result;
+            if now.passed {
                 return None;
             }
             // Code that never followed the formatter would drown the change in unrelated edits.
             let was_followed = (round.before)(package, &format.check).is_ok_and(|before| before.result.passed);
-            was_followed.then(|| run(package, &format.apply).result)
+            was_followed.then(|| if round.formats { run(package, &format.apply).result } else { now })
         })
         .collect();
     formatted.into_iter().chain(finish_checks(round, &affected)).collect()

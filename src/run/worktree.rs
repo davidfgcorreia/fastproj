@@ -13,7 +13,7 @@ use super::Run;
 use crate::{
     checks::{detect, is_check_setting, is_test, manifest_settings, package_settings, set_up},
     demo,
-    git::{git, refuse_nested_repositories, worktree_of},
+    git::{git, git_with_index, refuse_nested_repositories, worktree_of},
     local::RUN_BRANCHES,
 };
 
@@ -34,10 +34,15 @@ pub fn create(repo: &Path, target: &Path, branch: &str, commit: &str) -> Result<
 /// Removes what `create` made.
 pub fn remove(repo: &Path, target: &Path, branch: &str) -> Result<()> {
     ensure!(branch.starts_with(RUN_BRANCHES), "{branch} is not the branch of a run");
-    if target.exists() {
-        let path = target.to_str().context("the data folder path is not valid text")?;
-        // Twice, because the worktree can be locked.
-        git(repo, &["worktree", "remove", "--force", "--force", path])?;
+    let path = target.to_str().context("the data folder path is not valid text")?;
+    // Twice, because the worktree can be locked.
+    let forget = || git(repo, &["worktree", "remove", "--force", "--force", path]);
+    // Git refuses a folder that is damaged, but forgets one that is gone.
+    if forget().is_err() {
+        if target.exists() {
+            fs::remove_dir_all(target)?;
+        }
+        let _ = forget();
     }
     if git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok() {
         git(repo, &["branch", "--quiet", "-D", branch])?;
@@ -52,28 +57,44 @@ pub fn ignored_everywhere(repo: &Path) -> String {
     file.and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default()
 }
 
-/// Runs `work`, and then undoes what it did to files the agent never touched.
+/// Runs `work`, and then undoes what it did to files the agent never touched. The code of a person stays exactly as it was.
 ///
 /// Checks build things and write reports. Those are not part of the feature.
 pub fn without_traces<T>(run: &Run, ignored: &Path, work: impl FnOnce() -> T) -> Result<T> {
-    let before: BTreeSet<_> = changed_files(run)?.into_iter().collect();
+    let of_agent: BTreeSet<_> =
+        if run.source.is_none() { changed_files(run)?.into_iter().collect() } else { BTreeSet::new() };
+    let before = tree(run)?;
     let result = work();
-    let after = changed_files(run)?;
-    let (mut made, mut edited) = (Vec::new(), Vec::new());
-    for file in after.iter().filter(|file| !before.contains(*file)) {
-        let is_known = git(&run.workspace, &["cat-file", "-e", &format!("{}:./{file}", run.base)]).is_ok();
-        if is_known { &mut edited } else { &mut made }.push(file.as_str());
+    let after = tree(run)?;
+    let differ = |filter: &str| -> Result<Vec<String>> {
+        let options = ["diff", "-z", "--relative", "--name-only", "--no-renames", "--ignore-submodules=all", filter];
+        let files = git(&run.workspace, &[options.as_slice(), &[&before, &after]].concat())?;
+        Ok(files.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
+    };
+    for file in differ("--diff-filter=a")?.iter().filter(|file| !of_agent.contains(*file)) {
+        git(&run.workspace, &["--literal-pathspecs", "restore", "--worktree", "--source", &before, "--", file])?;
     }
-    if !edited.is_empty() {
-        git(&run.workspace, &[&["checkout", "--quiet", &run.base, "--"], edited.as_slice()].concat())?;
-    }
-    if !made.is_empty() {
-        let mut list = OpenOptions::new().append(true).create(true).open(ignored)?;
-        for file in made {
-            writeln!(list, "\n{}", ignore_entry(run, file)?)?;
+    let mut list = OpenOptions::new().append(true).create(true).open(ignored)?;
+    for file in differ("--diff-filter=A")? {
+        // The work deleted this file, and a check made it again.
+        if git(&run.workspace, &["cat-file", "-e", &format!("{}:./{file}", run.base)]).is_ok() {
+            fs::remove_file(run.workspace.join(&file))?;
+        } else {
+            writeln!(list, "\n{}", ignore_entry(run, &file)?)?;
         }
     }
     Ok(result)
+}
+
+/// Everything in the worktree that git does not leave out, as a git tree. Stages nothing.
+fn tree(run: &Run) -> Result<String> {
+    refuse_nested_repositories(&worktree_of(&run.workspace)?)?;
+    let folder = tempfile::tempdir()?;
+    let index = folder.path().join("index");
+    // Git only reads files again that differ from what the index says.
+    fs::copy(git(&run.workspace, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?, &index)?;
+    git_with_index(&run.workspace, &index, &["add", "--all", "."])?;
+    git_with_index(&run.workspace, &index, &["write-tree"])
 }
 
 /// Remembers a file the agent wrote, and takes it off the list of things that checks made.
@@ -110,19 +131,34 @@ pub fn base(run: &Run, folder: &Path) -> Result<PathBuf> {
     checkout(&run.workspace, &run.base, folder)
 }
 
+/// The same without the dependencies, which can be impossible to install.
+pub fn base_code(run: &Run, folder: &Path) -> Result<PathBuf> {
+    check_out(&run.workspace, &run.base, folder, false)
+}
+
 /// A checkout of `commit` with its dependencies installed. It is made once and kept in `folder`.
 pub fn checkout(repo: &Path, commit: &str, folder: &Path) -> Result<PathBuf> {
-    let (folder, ready) = (folder.join(commit), folder.join(format!("{commit}.ready")));
+    check_out(repo, commit, folder, true)
+}
+
+fn check_out(repo: &Path, commit: &str, folder: &Path, installs: bool) -> Result<PathBuf> {
+    let [ready, bare] = ["ready", "bare"].map(|stage| folder.join(format!("{commit}.{stage}")));
+    let folder = folder.join(commit);
     fs::create_dir_all(&folder)?;
     let lock = File::create(folder.join("lock"))?;
     lock.lock()?;
     let worktree = folder.join("worktree");
     let workspace = worktree.join(git(repo, &["rev-parse", "--show-prefix"])?);
-    if !ready.exists() {
+    if !ready.exists() && !bare.exists() {
         // What an interrupted attempt left behind.
         let path = worktree.to_str().context("the data folder path is not valid text")?;
         let _ = git(repo, &["worktree", "remove", "--force", path]);
         git(repo, &["worktree", "add", "--quiet", "--force", "--detach", path, commit])?;
+        // The project can be a folder that did not exist yet.
+        fs::create_dir_all(&workspace)?;
+        File::create(&bare)?;
+    }
+    if installs && !ready.exists() {
         for step in set_up(&workspace, &detect(&workspace)?) {
             ensure!(step.passed, "{} failed: {}", step.name, step.output);
         }

@@ -15,7 +15,17 @@ pub const IGNORED: &str = "ignored";
 
 /// Runs git. Agent code may have been at work in `directory`, so nothing found there decides what git runs.
 pub fn git(directory: &Path, arguments: &[&str]) -> Result<String> {
+    run(directory, None, arguments)
+}
+
+/// Runs git with an index of its own, so that it leaves alone what is staged.
+pub fn git_with_index(directory: &Path, index: &Path, arguments: &[&str]) -> Result<String> {
+    run(directory, Some(index), arguments)
+}
+
+fn run(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
+    command.envs(index.map(|index| ("GIT_INDEX_FILE", index)));
     command.args(NO_PROGRAMS).current_dir(directory);
     if let Some(run) = run_folder(directory) {
         command.arg("-c").arg(format!("core.excludesFile={}", run.join(IGNORED).display()));

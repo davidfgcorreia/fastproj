@@ -469,7 +469,7 @@ impl RunDir {
     /// The code is already changed, so what it was before comes from a checkout of its own.
     fn prepare_untrusted(&self, run: &Run) -> Result<()> {
         let bases = self.0.parent().context("a run lies in the folder of its repo")?.join("bases");
-        let before = worktree::base(run, &bases)?;
+        let before = worktree::base_code(run, &bases)?;
         self.write("base-graph.json", &analyze(&before)?.architecture)?;
         self.write("packages.json", &checks::detect(&before)?)?;
         let place = Place {
@@ -502,6 +502,7 @@ impl RunDir {
                 progress: &progress,
             },
             purpose: Purpose::Check,
+            formats: run.source.is_none(),
             before: &|package, command| self.check_before(run, package, command),
         };
         let prepare = || surroundings.prepare(&config, &run.workspace, Purpose::Check, None);
@@ -589,6 +590,7 @@ impl RunDir {
                 progress,
             },
             purpose: Purpose::Serve,
+            formats: false,
             before: &|package, command| {
                 self.answer_before(run, &format!("{} with the app", package.name(command)), |workspace| {
                     let app = self.fresh_app(workspace, run, "old-test-app")?;
