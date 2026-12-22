@@ -122,6 +122,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/pull-requests/{number}", post(take_in))
         .route("/api/runs/{id}/comment", post(comment))
         .route("/api/runs/{id}/merge", get(merge_plan).post(merge))
+        .route("/api/runs/{id}/resolve", post(resolve))
         .route("/api/runs/{id}/delete", post(delete_run))
         .route("/api/runs/{id}/fix", post(fix_findings))
         .route("/api/runs/{id}/findings/{index}", post(mark_finding))
@@ -300,6 +301,18 @@ async fn merge_plan(
 
 async fn merge(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<MergePlan>, Failure> {
     Ok(Json(tokio::task::spawn_blocking(move || project.runs.merge(&id)).await??))
+}
+
+async fn resolve(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<RunView>, Failure> {
+    let run = project.runs.get(&id)?;
+    let work = move || {
+        // The app would keep running the code from before.
+        drop(project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(&id));
+        project.runs.resolve(&id)
+    };
+    tokio::task::spawn_blocking(work).await??;
+    drive(run.clone());
+    Ok(Json(RunView::of(&run)?))
 }
 
 async fn delete_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<()>, Failure> {

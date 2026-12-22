@@ -163,6 +163,7 @@ export const takeInWork = (branch: string | null) => post<Run>("/api/work", { br
 export type MergePlan = { into: string; outcome: { name: "merged" | "clean" } | { name: "conflicts"; files: string[] } };
 export const fetchMergePlan = (id: string) => request<MergePlan>(`/api/runs/${id}/merge`);
 export const mergeRun = (id: string) => post<MergePlan>(`/api/runs/${id}/merge`);
+export const resolveRun = (id: string) => post<Run>(`/api/runs/${id}/resolve`);
 export const deleteRun = (id: string) => post<null>(`/api/runs/${id}/delete`);
 export const commentOnSource = (id: string) => post<null>(`/api/runs/${id}/comment`);
 export const fixFindings = (id: string, findings: number[], note: string) => post<Run>(`/api/runs/${id}/fix`, { findings, note });

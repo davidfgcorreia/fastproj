@@ -208,6 +208,29 @@ impl RunDir {
         self.read(BASE_GRAPH)
     }
 
+    /// Merges `commit` into the worktree, which becomes what the work is compared with. Returns files with conflicts.
+    fn bring_in(&self, commit: &str) -> Result<Vec<String>> {
+        let _driver = Driver::take(&self.0).context("the last turn is still stopping, try again in a moment")?;
+        let conflicts = worktree::bring_in(&self.run()?, commit)?;
+        self.update(|run| run.base = commit.to_owned())?;
+        let run = self.run()?;
+        let before = worktree::base_code(&run, &self.bases()?)?;
+        self.save_base_graph(&before)?;
+        self.write("packages.json", &checks::detect(&before)?)?;
+        let place = Place {
+            root: &run.workspace,
+            surroundings: &Surroundings::default(),
+            is_cancelled: &|| false,
+            progress: &Progress::default(),
+        };
+        // The other side can need new packages. When this goes wrong, for example because the lockfile has a conflict,
+        // the checks tell the agent.
+        if let Ok(packages) = checks::detect(&run.workspace) {
+            checks::set_up_untrusted(&place, &packages);
+        }
+        Ok(conflicts)
+    }
+
     fn save_base_graph(&self, code: &Path) -> Result<()> {
         self.write(BASE_GRAPH, &analyze(code)?.architecture)?;
         self.write(ANALYZER, &analyzer()?)
@@ -323,6 +346,25 @@ impl Runs {
     pub fn merge(&self, id: &str) -> Result<MergePlan> {
         let run = self.mergeable(id)?;
         local::merge(&self.repo, &run.branch, &run.design.title)
+    }
+
+    /// Brings what changed on the user's branch into a run. Its agent settles the conflicts, and the checks run again.
+    pub fn resolve(&self, id: &str) -> Result<()> {
+        let run = self.mergeable(id)?;
+        let into = local::plan_merge(&self.repo, &run.branch)?.into;
+        let commit = git(&self.repo, &["rev-parse", "--verify", "HEAD"])?;
+        let dir = self.get(id)?;
+        let conflicts = dir.bring_in(&commit)?;
+        if conflicts.is_empty() {
+            return dir.check_again();
+        }
+        dir.resume(&format!(
+            "The branch {into} has moved on, and its changes are now merged into your worktree. Both sides changed the \
+             same places in these files:\n\n- {}\n\nEach place is marked with <<<<<<<, ======= and >>>>>>>. The first \
+             part is your work and the second is from {into}. Settle every one so that both changes keep doing what they \
+             were made for, and remove the marks. Then look for code elsewhere that {into} changed and your work relies on.",
+            conflicts.join("\n- ")
+        ))
     }
 
     /// A run that stands still, with all of its work on its branch.
@@ -584,6 +626,10 @@ impl RunDir {
                 "Git ignores these files, so they would be missing from the branch. Put them elsewhere:\n{files}"
             );
             result("everything is on the branch", true, text);
+        }
+        let unresolved = worktree::unresolved(run, &changed);
+        if !unresolved.is_empty() {
+            result("every conflict is settled", true, unresolved.join("\n"));
         }
         let problems = run.design.problems(&self.base_graph(run)?, &analyze(&run.workspace)?.architecture);
         edited.extend(worktree::check_setting_changes(run, &changed));

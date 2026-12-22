@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { fetchMergePlan, type MergePlan, mergeRun, type Run } from "./api";
+import { fetchMergePlan, type MergePlan, mergeRun, resolveRun, type Run } from "./api";
 
 /** Puts the finished work on the branch that is checked out in the user's folder. */
-export function Merge({ run }: { run: Run }) {
+export function Merge({ run, onChange }: { run: Run; onChange: (run: Run) => void }) {
   const [plan, setPlan] = useState<MergePlan>();
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
@@ -35,7 +35,8 @@ export function Merge({ run }: { run: Run }) {
       {plan?.outcome.name === "conflicts" && <>
         <p><code>{plan.into}</code> changed in the same places since this run began:</p>
         <ul>{plan.outcome.files.map((file) => <li key={file}>{file}</li>)}</ul>
-        <p className="quiet">Merge <code>{run.branch}</code> yourself, or start a new run from where you are now.</p>
+        <p className="quiet">The agent can bring both sides together in its own copy. Your folder stays as it is until you merge.</p>
+        <button className="action" disabled={isBusy} onClick={() => attempt(resolveRun(id), onChange)}>{isBusy ? "Bringing them together…" : "Let the agent settle this"}</button>
       </>}
       {error && <p role="alert">{error}</p>}
     </>

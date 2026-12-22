@@ -29,7 +29,7 @@ The repo needs at least one commit, because agents work in git worktrees. Your o
 3. **Wait, or don't.** Checks run by themselves. An agent whose work fails them is sent back until they pass.
 4. **Review.** The changed blocks light up in the graph, and *Show live* loads a changed page right there, signed in and with the data of the demo. The run also has a demo you can play, steps to check it yourself, the speed of the pages before and after, and what the agent used.
 5. **Fix or dismiss findings.** A second agent reviews the finished code. Choose the findings to fix, and the first agent goes back to work.
-6. **Take it over.** *Merge* puts the work on the branch you are on, as one merge commit. It tells you about conflicts first, and never touches what you have not committed. Or open a pull request: you see everything that will be published before it is sent.
+6. **Take it over.** *Merge* puts the work on the branch you are on, as one merge commit. It tells you about conflicts first, which the agent can settle in its own copy, and never touches what you have not committed. Or open a pull request: you see everything that will be published before it is sent.
 
 *Review* does the same for code that is already finished: a branch, changes you have not committed, or an open pull request from GitHub. It works on a copy, so your folder stays as it is. Pull requests need [`gh`](https://cli.github.com), signed in.
 

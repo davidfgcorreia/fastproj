@@ -13,7 +13,7 @@ use super::Run;
 use crate::{
     checks::{detect, is_check_setting, is_test, manifest_settings, package_settings, set_up},
     demo,
-    git::{git, git_with_index, refuse_nested_repositories, worktree_of},
+    git::{git, git_with_index, output, refuse_nested_repositories, worktree_of},
     local::RUN_BRANCHES,
 };
 
@@ -167,11 +167,34 @@ fn check_out(repo: &Path, commit: &str, folder: &Path, installs: bool) -> Result
     Ok(workspace)
 }
 
+/// Merges `commit` into the worktree without saving the result, and returns the files with conflicts.
+pub fn bring_in(run: &Run, commit: &str) -> Result<Vec<String>> {
+    let merged = output(&run.workspace, None, &["merge", "--quiet", "--no-ff", "--no-commit", commit])?;
+    let files = git(&run.workspace, &["diff", "-z", "--relative", "--name-only", "--diff-filter=U"])?;
+    let conflicts: Vec<_> = files.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect();
+    let errors = String::from_utf8_lossy(&merged.stderr);
+    ensure!(merged.status.success() || !conflicts.is_empty(), "git merge: {}", errors.trim());
+    // The agent settles the conflicts in the files. For git they are settled now.
+    git(&run.workspace, &["add", "--all", ":/"])?;
+    Ok(conflicts)
+}
+
+/// Files in which a conflict is still marked.
+pub fn unresolved(run: &Run, changed: &[String]) -> Vec<String> {
+    let is_marked = |file: &&String| {
+        let text = fs::read_to_string(run.workspace.join(file)).unwrap_or_default();
+        ["<<<<<<< ", "=======", ">>>>>>> "].iter().all(|mark| text.lines().any(|line| line.starts_with(mark)))
+    };
+    changed.iter().filter(is_marked).cloned().collect()
+}
+
 /// Saves the agent's work on the run's own branch.
 pub fn commit(run: &Run) -> Result<()> {
     refuse_nested_repositories(&worktree_of(&run.workspace)?)?;
     git(&run.workspace, &["add", "--all", "."])?;
-    if !git(&run.workspace, &["diff", "--cached", "--name-only", "--ignore-submodules=all"])?.is_empty() {
+    let is_merging = git(&run.workspace, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
+    let staged = git(&run.workspace, &["diff", "--cached", "--name-only", "--ignore-submodules=all"])?;
+    if is_merging || !staged.is_empty() {
         let options = ["-c", "commit.gpgSign=false", "commit", "--quiet", "--no-verify", "-m", &run.design.title];
         git(&run.workspace, &options)?;
     }

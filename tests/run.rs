@@ -937,3 +937,27 @@ async fn a_merge_of_the_user_is_left_alone() {
     assert!(lab.runs.merge(&run.id).unwrap_err().to_string().contains("in the middle"));
     sh(&lab.repo, "git rev-parse --verify MERGE_HEAD; grep -q '<<<<' ok.txt");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_settles_conflicts_in_its_own_copy() {
+    let lab = lab("sh:echo agent > both.txt; echo a > agent.txt");
+    let (run, state) = ended(&lab).await;
+    sh(&lab.repo, &format!("git branch -M main; echo user > both.txt; echo u > user.txt; {COMMIT_ALL} mine"));
+    let user = sh(&lab.repo, "git rev-parse HEAD");
+    lab.runs.resolve(&state.id).unwrap();
+    run.drive().await.unwrap();
+    // This agent does not know what to do, so the conflict is still there.
+    run.check_again().unwrap();
+    run.drive().await.unwrap();
+    assert!(reason(&run).contains("every conflict is settled"));
+    run.resume("sh:printf 'user\\nagent\\n' > both.txt").unwrap();
+    run.drive().await.unwrap();
+    let settled = run.run().unwrap();
+    assert_eq!(settled.state, State::Ready, "{:?}", settled.checks);
+    // What the user did is not part of the review.
+    let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
+    assert_eq!(files, ["agent.txt", "both.txt"]);
+    assert_eq!(sh(&lab.repo, "git rev-parse HEAD; git status --short"), user);
+    assert_eq!(lab.runs.merge(&state.id).unwrap().outcome, Outcome::Merged);
+    assert_eq!(sh(&lab.repo, "cat both.txt user.txt agent.txt"), "user\nagent\nu\na\n");
+}
