@@ -650,6 +650,7 @@ async fn every_dollar_counts_towards_the_limit() {
     lab.until_status(&id, 1, "needs-you").await;
     lab.features.tell(&id, 1, "sh:rm bad.txt; echo a > a.txt").unwrap();
     lab.until(&id, |view| view["progress"][0]["reason"].as_str().is_some_and(|it| it.contains("limit of $0.5"))).await;
+    assert_eq!(lab.view(&id)["progress"][0]["is_over_limit"], true);
     let run = lab.run_of(&id, 1);
     run.raise_limit(5.0).unwrap();
     lab.features.tell(&id, 1, "sh:rm bad.txt; echo a > a.txt").unwrap();

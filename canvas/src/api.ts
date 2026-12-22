@@ -49,6 +49,9 @@ export type Run = {
   /** What the user told the agent after the design. */
   messages?: string[];
   state: State;
+  is_over_limit: boolean;
+  /** What reading the change has cost. */
+  review_usd: number;
   created_at: number;
   workspace: string;
   branch: string;
@@ -182,7 +185,7 @@ export type Feature = {
   problem: string | null;
   cost_usd: number;
   busy: "thinking" | "splitting" | null;
-  progress: { number: number; status: TicketStatus; reason: string | null; cost_usd: number; is_question: boolean }[];
+  progress: { number: number; status: TicketStatus; reason: string | null; cost_usd: number; is_question: boolean; is_over_limit: boolean }[];
   spent_usd: number;
 };
 const change = <T>(method: string, url: string, body?: object) =>
@@ -236,3 +239,5 @@ export const fetchGallery = () => request<Gallery>("/api/gallery");
 export const makeGallery = () => send("/api/gallery", { method: "POST" });
 export const fetchComponentPicture = async (file: string) => (await send(`/api/gallery/${file}`)).blob();
 export const startRepoPreview = () => post<{ url: string; entry: string | null }>("/api/preview");
+/** The limit to offer when what was allowed is spent. */
+export const nextLimit = (spent: number) => Math.ceil(spent) + 10;

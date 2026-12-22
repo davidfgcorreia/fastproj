@@ -34,6 +34,7 @@ pub struct TicketView {
     pub reason: Option<String>,
     /// Whether the user can say that it is right as it is.
     pub is_question: bool,
+    pub is_over_limit: bool,
     pub cost_usd: f64,
 }
 
@@ -69,6 +70,7 @@ impl Features {
             status,
             reason,
             is_question,
+            is_over_limit: status == Status::NeedsYou && run.as_ref().is_some_and(|run| run.is_over_limit()),
             cost_usd: run.map_or(0.0, |run| run.cost_usd()),
         }
     }
@@ -259,8 +261,8 @@ impl Features {
 
     /// The run that already has this part of the feature, when fastproj stopped before that was noted.
     fn existing(&self, part: &PartOf) -> Result<Option<RunDir>> {
-        let runs = self.runs.list()?.into_iter();
-        Ok(runs.filter(|dir| dir.run().is_ok_and(|run| run.part.as_ref() == Some(part))).next_back())
+        let is_it = |dir: &RunDir| dir.run().is_ok_and(|run| run.part.as_ref() == Some(part));
+        Ok(self.runs.list()?.into_iter().rfind(is_it))
     }
 
     fn give_out(&self, feature: &Feature, ticket: &Ticket, tip: &str) -> Result<RunDir> {

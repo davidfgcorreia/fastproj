@@ -234,6 +234,11 @@ impl Run {
         self.effort.cost_usd + self.review_usd
     }
 
+    /// Whether its agent has nothing left to spend, so that only a higher limit lets it go on.
+    pub fn is_over_limit(&self) -> bool {
+        matches!(self.state, State::NeedsYou { .. }) && self.cost_usd() >= self.options.budget_usd
+    }
+
     /// Whether everything that holds it back is for a person to judge.
     pub fn is_question(&self) -> bool {
         let mut failed = self.checks.iter().filter(|check| check.is_blocking()).peekable();

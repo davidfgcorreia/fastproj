@@ -1,6 +1,6 @@
 import { ActivityFeed } from "./ActivityFeed";
 import { useState } from "react";
-import { type Activity, type CheckResult, deleteRun, type FileDiff, type Reached, type Results, type Run } from "./api";
+import { type Activity, type CheckResult, deleteRun, nextLimit, raiseLimit, type FileDiff, type Reached, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
 import { Merge } from "./Merge";
@@ -28,6 +28,23 @@ function Check({ check, workspace }: { check: CheckResult; workspace: string }) 
         <pre>{relative(check.output, workspace)}</pre>
       </details>
     </li>
+  );
+}
+
+function RaiseLimit({ run, onChange }: { run: Run; onChange: (run: Run) => void }) {
+  const [error, setError] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  const spent = run.effort.cost_usd + run.review_usd;
+  function raise() {
+    setIsBusy(true);
+    raiseLimit(run.id, nextLimit(spent)).then(onChange, (reason: Error) => setError(reason.message)).finally(() => setIsBusy(false));
+  }
+  return (
+    <>
+      <p>${spent.toFixed(2)} of ${run.options.budget_usd} is spent. The agent can go on when you allow more.</p>
+      <button className="action primary" disabled={isBusy} onClick={raise}>Allow ${nextLimit(spent)} in total</button>
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }
 
@@ -75,6 +92,7 @@ export function RunPanel({ run, notes, files, reached, activity, results, onResu
       <p className="state" data-state={state.name} role="status">{STATE_WORDS[state.name]}</p>
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}
+      {run.is_over_limit && !run.part?.ticket && <RaiseLimit run={run} onChange={onChange} />}
       {notes && <NoteList run={run} notes={notes} onChange={onChange} onOpenFile={onOpenFile} />}
       <RunActions run={run} onChange={onChange} />
       <Team items={activity.items} workspace={workspace} isRunning={isInProgress(run)} />

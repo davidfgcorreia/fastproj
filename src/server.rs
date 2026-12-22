@@ -323,12 +323,15 @@ async fn gallery_picture(
 struct RunView {
     #[serde(flatten)]
     run: Run,
+    is_over_limit: bool,
     progress: Vec<Step>,
 }
 
 impl RunView {
     fn of(run: &RunDir) -> Result<Self> {
-        Ok(Self { run: run.run()?, progress: run.progress() })
+        let progress = run.progress();
+        let run = run.run()?;
+        Ok(Self { is_over_limit: run.is_over_limit(), run, progress })
     }
 }
 
