@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use super::{
-    facts::Facts,
+    facts::{Facts, HOLE},
     symbols::{Edge, Symbol, SymbolGraph},
 };
 use crate::graph::{Certainty, Graph, Hop, Link, LinkKey, LinkKind, Location, Node, NodeId, NodeKind, UnresolvedCall};
@@ -39,7 +39,9 @@ impl<'a> Blocks<'a> {
             let node =
                 Node { id: id.clone(), kind, label: label.to_owned(), language: language.to_owned(), location, end };
             self.nodes.insert(id.clone(), node);
-            self.entries.extend(entry.map(|entry| (id.clone(), entry)));
+        }
+        if let Some(entry) = entry {
+            self.entries.entry(id.clone()).or_insert(entry);
         }
         id
     }
@@ -56,20 +58,34 @@ impl<'a> Blocks<'a> {
         if self.nodes.contains_key(&exact) {
             return Some(exact);
         }
-        let matches = |pattern: &str| {
-            pattern.split('/').count() == path.split('/').count()
-                && pattern.split('/').zip(path.split('/')).all(|(expected, actual)| {
-                    expected == actual
-                        || expected.starts_with(':')
-                        || (expected.starts_with('{') && expected.ends_with('}'))
-                })
-        };
-        self.nodes
-            .values()
-            .filter(|node| node.kind == NodeKind::Endpoint)
-            .find(|node| node.label.split_once(' ').is_some_and(|(verb, pattern)| verb == method && matches(pattern)))
-            .map(|node| node.id.clone())
+        self.endpoints(method).find(|(pattern, _)| matches_path(pattern, path)).map(|(_, node)| node.id.clone())
     }
+
+    /// The only endpoint whose path ends with `path`, for a client whose base path is not known.
+    fn endpoint_below_a_base(&self, method: &str, path: &str) -> Option<NodeId> {
+        let length = path.trim_end_matches('/').matches('/').count();
+        let mut found = self.endpoints(method).filter(|(pattern, _)| {
+            let pattern = pattern.trim_end_matches('/');
+            let start = pattern.rmatch_indices('/').nth(length.saturating_sub(1)).map(|(start, _)| start);
+            length > 0 && start.is_some_and(|start| matches_path(&pattern[start..], path))
+        });
+        found.next().filter(|_| found.next().is_none()).map(|(_, node)| node.id.clone())
+    }
+
+    fn endpoints(&self, method: &str) -> impl Iterator<Item = (&str, &Node)> {
+        self.nodes.values().filter(|node| node.kind == NodeKind::Endpoint).filter_map(move |node| {
+            node.label.split_once(' ').filter(|(verb, _)| *verb == method).map(|(_, path)| (path, node))
+        })
+    }
+}
+
+fn matches_path(pattern: &str, path: &str) -> bool {
+    let (pattern, path) = (pattern.trim_end_matches('/'), path.trim_end_matches('/'));
+    pattern.split('/').count() == path.split('/').count()
+        && pattern.split('/').zip(path.split('/')).all(|(expected, actual)| {
+            let is_parameter = expected.starts_with(':') || (expected.starts_with('{') && expected.ends_with('}'));
+            is_parameter || (expected == actual && !actual.contains(HOLE))
+        })
 }
 
 /// Finds functions by position or name.
@@ -128,6 +144,7 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         blocks.add(NodeKind::Table, &table.name, "sql", table.location.clone(), None);
     }
     let mut endpoint_of_route = HashMap::<&str, NodeId>::new();
+    let mut page_symbols = HashSet::new();
     for route in symbols.sorted().into_iter().filter(|symbol| symbol.kind == "route") {
         let handler = outgoing
             .get(route.id.as_str())
@@ -136,7 +153,17 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
             .filter_map(|edge| symbols.get(&edge.target))
             .find(|target| target.is_function());
         let location = Location { file: route.file.clone(), line: route.start };
-        let id = blocks.add(NodeKind::Endpoint, &route.name, &route.language, location, handler);
+        // An endpoint is named after its method and path. A page has a path only.
+        let Some((method, path)) = route.name.split_once(' ') else {
+            if let Some(page) = handler {
+                let location = Location { file: page.file.clone(), line: page.start };
+                blocks.add(NodeKind::Page, &route.name, &page.language, location, handler);
+                page_symbols.insert(page.id.as_str());
+            }
+            continue;
+        };
+        let label = format!("{method} {}{path}", facts.python.prefix(&location));
+        let id = blocks.add(NodeKind::Endpoint, &label, &route.language, location, handler);
         endpoint_of_route.insert(&route.id, id);
     }
     for route in &facts.routes {
@@ -144,7 +171,6 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         let label = format!("{} {}", route.method, route.path);
         blocks.add(NodeKind::Endpoint, &label, "rust", route.location.clone(), handler);
     }
-    let mut page_symbols = HashSet::new();
     for page in &facts.pages {
         if let Some(symbol) = functions.named(&page.location.file, &page.component) {
             let location = Location { file: symbol.file.clone(), line: symbol.start };
@@ -164,17 +190,20 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         {
             continue;
         }
+        // A list of tabs or columns holds components, and something else renders them.
+        let is_held = edge.kind == "references" && source.is_value() && target.is_component();
+        let certainty = if is_held { Certainty::Guessed } else { Certainty::Proven };
         let (to, kind) =
             if let Some(endpoint) = endpoint_of_route.get(target.id.as_str()).filter(|_| edge.kind == "calls") {
                 (endpoint.clone(), LinkKind::Http)
-            } else if edge.is_render() && !page_symbols.contains(target.id.as_str()) {
+            } else if (edge.is_render() || is_held) && !page_symbols.contains(target.id.as_str()) {
                 let defined = Location { file: target.file.clone(), line: target.start };
                 let id = blocks.add(NodeKind::Component, &target.name, &target.language, defined, Some(target));
                 (id, LinkKind::Renders)
             } else {
                 continue;
             };
-        steps.entry(&source.id).or_default().push(Step { to, kind, certainty: Certainty::Proven, location });
+        steps.entry(&source.id).or_default().push(Step { to, kind, certainty, location });
     }
     for query in &facts.queries {
         let to = NodeId::new(NodeKind::Table, &query.table);
@@ -184,11 +213,15 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         }
     }
     for request in &facts.requests {
-        let endpoint = request.url.path.as_ref().and_then(|path| match &request.method {
+        let exact = request.url.path.as_ref().and_then(|path| match &request.method {
             Some(method) => blocks.endpoint(method, path),
             None => blocks.only_endpoint(path),
         });
-        let is_certain = request.method.is_some() && !request.url.host_is_dynamic;
+        let is_certain = exact.is_some() && request.method.is_some() && !request.url.host_is_dynamic;
+        let endpoint = exact.or_else(|| {
+            let (method, path) = (request.method.as_ref()?, request.url.path.as_ref()?);
+            blocks.endpoint_below_a_base(method, path).filter(|_| request.has_base)
+        });
         match (endpoint, functions.enclosing(&request.location)) {
             (Some(to), Some(symbol)) => {
                 let certainty = if is_certain { Certainty::Proven } else { Certainty::Guessed };
@@ -238,7 +271,8 @@ fn trace<'a>(
         for edge in outgoing.get(symbol.id.as_str()).into_iter().flatten() {
             let Some(next) = symbols.get(&edge.target) else { continue };
             let is_followed = !edge.is_render() && matches!(edge.kind.as_str(), "calls" | "references");
-            if is_followed && next.is_function() && seen.insert(&next.id) {
+            let is_passed_through = next.is_function() && !(symbol.is_value() && next.is_component());
+            if is_followed && (is_passed_through || next.is_value()) && seen.insert(&next.id) {
                 let line = edge.line.unwrap_or(symbol.start);
                 queue.push_back((next, extended(Location { file: symbol.file.clone(), line })));
             }

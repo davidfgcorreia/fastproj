@@ -6,10 +6,11 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use tree_sitter::{Node, Parser};
 
+use super::python::Python;
 use crate::graph::{Certainty, LinkKind, Location};
 
 /// Stands for an interpolated value inside a string literal.
-const HOLE: char = '\0';
+pub const HOLE: char = '\0';
 
 #[derive(Default)]
 pub struct Facts {
@@ -18,6 +19,7 @@ pub struct Facts {
     pub routes: Vec<Route>,
     pub requests: Vec<Request>,
     pub pages: Vec<Page>,
+    pub python: Python,
 }
 
 pub struct Table {
@@ -44,12 +46,15 @@ pub struct Request {
     /// `None` when the method is only known at runtime.
     pub method: Option<String>,
     pub url: Url,
+    /// The request goes through a client that can put a base path in front of the path.
+    pub has_base: bool,
     pub location: Location,
 }
 
 pub struct Url {
     pub expression: String,
-    /// `None` when the path contains a runtime value or the host is an outside service.
+    /// A segment that is only known at runtime is a single `HOLE`.
+    /// `None` when a runtime value is only part of a segment, or the host is an outside service.
     pub path: Option<String>,
     pub host_is_dynamic: bool,
 }
@@ -103,6 +108,9 @@ impl Facts {
         let tree = parser.parse(source, None).with_context(|| format!("parse {file}"))?;
         let code = Code { file, source };
 
+        if language == Language::Python {
+            self.python.add_file(file);
+        }
         let mut pending = vec![tree.root_node()];
         while let Some(node) = pending.pop() {
             if is_string(node) {
@@ -113,6 +121,7 @@ impl Facts {
                     Language::Rust => self.read_rust(&code, node),
                     Language::TypeScript | Language::Tsx => {
                         self.read_fetch(&code, node);
+                        self.read_client_request(&code, node);
                         self.read_page(&code, node);
                     }
                     Language::Sql => unreachable!("handled above"),
@@ -125,7 +134,8 @@ impl Facts {
 
     fn read_query(&mut self, code: &Code, node: Node) {
         static SQL_START: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)^\s*(select|insert|update|delete|with|create\s+table)\s").expect("valid pattern")
+            Regex::new(r"(?i)^(?:\s|--[^\n]*\n)*(select|insert|update|delete|with|create\s+table)\s")
+                .expect("valid pattern")
         });
         // A string that stands alone is a Python docstring.
         if node.parent().is_some_and(|parent| parent.kind() == "expression_statement") {
@@ -175,6 +185,7 @@ impl Facts {
     }
 
     fn read_python(&mut self, code: &Code, node: Node) {
+        self.python.read(code, node, &mut self.tables);
         if node.kind() != "call" {
             return;
         }
@@ -221,7 +232,12 @@ impl Facts {
     fn read_request(&mut self, code: &Code, call: Node, name: &str) {
         let arguments = arguments(call);
         if let (Some(method), Some(url)) = (http_method(name), arguments.first().filter(|url| is_string(**url))) {
-            self.requests.push(Request { method: Some(method), url: code.url(*url), location: code.at(call) });
+            self.requests.push(Request {
+                method: Some(method),
+                url: code.url(*url),
+                has_base: false,
+                location: code.at(call),
+            });
         }
     }
 
@@ -236,7 +252,35 @@ impl Facts {
             Some(options) if options.kind() == "object" => code.method_option(*options),
             Some(_) => None,
         };
-        self.requests.push(Request { method, url: code.url(*url), location: code.at(node) });
+        self.requests.push(Request { method, url: code.url(*url), has_base: false, location: code.at(node) });
+    }
+
+    /// Reads `api.get("/path")`, `client.get({ url: "/path" })` and `request({ url: "/path", method: "GET" })`.
+    fn read_client_request(&mut self, code: &Code, node: Node) {
+        static CLIENT: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)(axios|api|client|http|ky|request|instance)$").expect("valid pattern"));
+        let Some(function) = node.child_by_field_name("function").filter(|_| node.kind() == "call_expression") else {
+            return;
+        };
+        let arguments = arguments(node);
+        let entry = |name: &str| {
+            let objects = arguments.iter().filter(|argument| argument.kind() == "object");
+            let mut entries = objects.flat_map(|object| children(*object));
+            let entry = entries.find(|entry| code.field(*entry, "key") == name)?;
+            entry.child_by_field_name("value").filter(|value| is_string(*value))
+        };
+        let property = http_method(code.field(function, "property"));
+        let receiver = code.field(function, "object").trim_end_matches("()");
+        let path = arguments.first().copied().filter(|path| is_string(*path) && CLIENT.is_match(receiver));
+        // A server declares its routes in the same way, but passes a function.
+        let is_route =
+            arguments.iter().any(|argument| matches!(argument.kind(), "arrow_function" | "function_expression"));
+        let method = property.clone().or_else(|| entry("method").map(|method| code.literal(method).to_uppercase()));
+        let url = entry("url").or(path.filter(|_| property.is_some() && !is_route));
+        if let (Some(method), Some(url)) = (method, url) {
+            let url = code.url(url);
+            self.requests.push(Request { method: Some(method), url, has_base: true, location: code.at(node) });
+        }
     }
 
     /// Reads `"/path": Component` entries, `{ path, element }` objects and `<Route path element>` tags.
@@ -283,27 +327,27 @@ impl Facts {
     }
 }
 
-struct Code<'a> {
-    file: &'a str,
+pub struct Code<'a> {
+    pub file: &'a str,
     source: &'a str,
 }
 
 impl<'a> Code<'a> {
-    fn at(&self, node: Node) -> Location {
+    pub fn at(&self, node: Node) -> Location {
         Location { file: self.file.to_owned(), line: node.start_position().row as u32 + 1 }
     }
 
-    fn text(&self, node: Node) -> &'a str {
+    pub fn text(&self, node: Node) -> &'a str {
         &self.source[node.byte_range()]
     }
 
     /// The text of a field, or an empty string when the node has no such field.
-    fn field(&self, node: Node, name: &str) -> &'a str {
+    pub fn field(&self, node: Node, name: &str) -> &'a str {
         node.child_by_field_name(name).map_or("", |field| self.text(field))
     }
 
     /// The contents of a string literal, with each interpolated value replaced by `HOLE`.
-    fn literal(&self, node: Node) -> String {
+    pub fn literal(&self, node: Node) -> String {
         if node.kind() == "concatenated_string" {
             return children(node).into_iter().map(|part| self.literal(part)).collect();
         }
@@ -354,23 +398,24 @@ impl<'a> Code<'a> {
         let is_outside = !matches!(name, "" | "localhost" | "127.0.0.1" | "0.0.0.0") && !name.contains(HOLE);
         let host_is_dynamic = host_is_dynamic || host.contains(HOLE);
         let path = path.split(['?', '#']).next().unwrap_or_default();
+        let is_known = path.starts_with('/') && path.split('/').all(|part| part == "\0" || !part.contains(HOLE));
         Url {
             expression: self.text(node).to_owned(),
-            path: (!is_outside && path.starts_with('/') && !path.contains(HOLE)).then(|| path.to_owned()),
+            path: (!is_outside && is_known).then(|| path.to_owned()),
             host_is_dynamic,
         }
     }
 }
 
-fn children(node: Node) -> Vec<Node> {
+pub fn children(node: Node) -> Vec<Node> {
     node.named_children(&mut node.walk()).collect()
 }
 
-fn arguments(call: Node) -> Vec<Node> {
+pub fn arguments(call: Node) -> Vec<Node> {
     call.child_by_field_name("arguments").map(children).unwrap_or_default()
 }
 
-fn is_string(node: Node) -> bool {
+pub fn is_string(node: Node) -> bool {
     matches!(
         node.kind(),
         "string" | "template_string" | "concatenated_string" | "string_literal" | "raw_string_literal"
@@ -425,6 +470,21 @@ mod tests {
             let found = requests(&format!(r#"fetch("/orders", {options})"#));
             assert_eq!(found, [(None, Some("/orders".into()), false)], "{options}");
         }
+    }
+
+    #[test]
+    fn requests_through_a_client_are_found_and_server_routes_are_not() {
+        let source = r#"
+            (options?.client ?? client).get<A, B>({ url: "/items/{id}", ...options });
+            api.delete(`/items/${id}`);
+            request(config, { method: "POST", url: "/items" });
+            api.get("/items", (request, reply) => {});
+            cache.get("/items");
+        "#;
+        let found: Vec<_> =
+            requests(source).into_iter().map(|(method, path, _)| (method.unwrap(), path.unwrap())).collect();
+        let expected = [("GET", "/items/{id}"), ("DELETE", "/items/\0"), ("POST", "/items")];
+        assert_eq!(found, expected.map(|(method, path)| (method.to_owned(), path.to_owned())));
     }
 
     #[test]

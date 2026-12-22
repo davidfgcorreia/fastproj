@@ -7,6 +7,8 @@ use fastproj::{
 use serde::Deserialize;
 
 const SHOP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/shop");
+/// Uses file routes, a generated API client, nested routers and database models.
+const BOARD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/board");
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,7 +26,11 @@ struct RuntimePath {
 }
 
 fn truth() -> Truth {
-    let text = fs::read_to_string(Path::new(SHOP).join("truth.json")).unwrap();
+    truth_of(SHOP)
+}
+
+fn truth_of(repo: &str) -> Truth {
+    let text = fs::read_to_string(Path::new(repo).join("truth.json")).unwrap();
     let mut truth: Truth = serde_json::from_str(&text).unwrap();
     truth.links.sort();
     truth
@@ -42,7 +48,9 @@ fn links(analysis: &Analysis) -> Vec<LinkKey> {
 
 #[test]
 fn finds_exactly_the_links_in_the_answer_key() {
-    assert_eq!(links(&shop()), truth().links);
+    for repo in [SHOP, BOARD] {
+        assert_eq!(links(&analyze(Path::new(repo)).unwrap()), truth_of(repo).links, "{repo}");
+    }
 }
 
 #[test]

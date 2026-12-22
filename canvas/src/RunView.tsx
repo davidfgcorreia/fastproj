@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Graph, Run } from "./api";
 import { Details } from "./Details";
 import { Diff } from "./Diff";
@@ -7,6 +7,7 @@ import { useLivePages } from "./live";
 import { RunPanel } from "./RunPanel";
 import { isInProgress, useActivity, useReview } from "./runs";
 import type { Selection } from "./selection";
+import { visualOnly, without } from "./simplify";
 
 export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Graph; onChange: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
@@ -14,7 +15,8 @@ export function RunView({ run, repoGraph, onChange }: { run: Run; repoGraph: Gra
   const activity = useActivity(run);
   const live = useLivePages(run.id, !isInProgress(run));
   const review = load.status === "loaded" ? load.review : undefined;
-  const graph: ShownGraph | undefined = load.status === "unfinished" ? repoGraph : review;
+  const whole: ShownGraph | undefined = load.status === "unfinished" ? repoGraph : review;
+  const graph = useMemo(() => whole && without(whole, visualOnly(whole)), [whole]);
   const files = review?.files;
   const diff = selection?.type === "file" ? files?.find((diff) => diff.file === selection.file) : undefined;
 

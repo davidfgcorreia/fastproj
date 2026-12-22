@@ -17,6 +17,16 @@ impl Symbol {
     pub fn is_function(&self) -> bool {
         matches!(self.kind.as_str(), "function" | "method" | "component")
     }
+
+    /// Whether React could render it. Its name has to start with a capital.
+    pub fn is_component(&self) -> bool {
+        self.is_function() && self.language == "tsx" && self.name.starts_with(char::is_uppercase)
+    }
+
+    /// A value such as a list of tabs, which can hold functions.
+    pub fn is_value(&self) -> bool {
+        matches!(self.kind.as_str(), "constant" | "variable")
+    }
 }
 
 pub struct Edge {

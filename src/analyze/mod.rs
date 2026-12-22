@@ -1,6 +1,7 @@
 mod architecture;
 mod facts;
 mod modules;
+mod python;
 mod snapshot;
 mod symbols;
 
@@ -30,5 +31,6 @@ pub fn analyze(root: &Path) -> Result<Analysis> {
             facts.read(file, &String::from_utf8_lossy(&source), language)?;
         }
     }
+    facts.queries.extend(facts.python.queries());
     Ok(Analysis { architecture: architecture::build(&symbols, &facts), modules: modules::build(&symbols) })
 }

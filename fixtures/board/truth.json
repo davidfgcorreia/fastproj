@@ -1,0 +1,17 @@
+{
+  "links": [
+    { "from": "page:/cards", "to": "component:DeleteCard", "kind": "renders" },
+    { "from": "page:/cards", "to": "component:AddCard", "kind": "renders" },
+    { "from": "page:/cards", "to": "endpoint:GET /api/v1/cards", "kind": "http" },
+    { "from": "component:AddCard", "to": "endpoint:POST /api/v1/cards", "kind": "http" },
+    { "from": "component:DeleteCard", "to": "endpoint:DELETE /api/v1/cards/{card_id}", "kind": "http" },
+    { "from": "endpoint:GET /api/v1/cards", "to": "table:card", "kind": "reads" },
+    { "from": "endpoint:POST /api/v1/cards", "to": "table:card", "kind": "writes" },
+    { "from": "endpoint:POST /api/v1/cards", "to": "table:audit_events", "kind": "writes" },
+    { "from": "endpoint:DELETE /api/v1/cards/{card_id}", "to": "table:card", "kind": "reads" },
+    { "from": "endpoint:DELETE /api/v1/cards/{card_id}", "to": "table:card", "kind": "writes" }
+  ],
+  "unlinked": [],
+  "guessed": [],
+  "mustNotAppear": []
+}
