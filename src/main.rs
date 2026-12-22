@@ -1,0 +1,67 @@
+use std::{
+    env, io,
+    path::{self, PathBuf},
+};
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use fastproj::{
+    analyze::analyze,
+    run::{
+        RunDir,
+        hooks::{self, Event},
+    },
+    server::{Project, serve},
+};
+
+/// See your code as a graph, draw features on it, and review what agents build.
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show a repo in the browser.
+    Open {
+        #[arg(default_value = ".")]
+        repo: PathBuf,
+        #[arg(long, default_value_t = 7700)]
+        port: u16,
+    },
+    /// Print the graph of a repo as JSON.
+    Analyze {
+        #[arg(default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Answer a Claude Code hook. Agents started by fastproj call this.
+    #[command(hide = true)]
+    Hook { event: Event, run: PathBuf },
+}
+
+/// Where runs and their worktrees are kept. `FASTPROJ_DATA` moves it.
+fn data_dir() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("FASTPROJ_DATA") {
+        return Ok(path::absolute(path)?);
+    }
+    Ok(dirs::data_local_dir().context("find your data folder")?.join("fastproj"))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Open { repo, port } => serve(Project::open(&repo, &data_dir()?)?, port).await,
+        Command::Analyze { repo } => {
+            println!("{}", serde_json::to_string_pretty(&analyze(&repo)?)?);
+            Ok(())
+        }
+        Command::Hook { event, run } => {
+            let input = serde_json::from_reader(io::stdin())?;
+            if let Some(answer) = hooks::handle(event, &RunDir::new(run), &input)? {
+                println!("{answer}");
+            }
+            Ok(())
+        }
+    }
+}

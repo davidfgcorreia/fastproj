@@ -1,0 +1,25 @@
+{
+  "title": "Monthly totals",
+  "goal": "Let the shop owner see how much was ordered each month.",
+  "blocks": [
+    {
+      "kind": "endpoint",
+      "label": "GET /api/totals",
+      "purpose": "Adds up orders per calendar month in the orders service.",
+      "outputs": "A JSON list of { \"month\": \"2026-10\", \"orders\": 2, \"total_cents\": 12800 }",
+      "rules": ["Newest month first", "Do the grouping in SQL"],
+      "acceptance": ["With the seed data it returns 2026-12, 2026-11 and 2026-10, with totals 3000, 19000 and 12800"]
+    },
+    {
+      "kind": "page",
+      "label": "/totals",
+      "purpose": "Shows the monthly totals in a table, with a link in the navigation.",
+      "inputs": "GET /api/totals",
+      "rules": ["Show dollars, not cents", "Show an error message when the request fails"]
+    }
+  ],
+  "links": [
+    { "from": "page:/totals", "to": "endpoint:GET /api/totals", "kind": "http" },
+    { "from": "endpoint:GET /api/totals", "to": "table:orders", "kind": "reads" }
+  ]
+}

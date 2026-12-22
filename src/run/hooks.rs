@@ -1,0 +1,171 @@
+//! The rules an agent works under. Claude Code calls these, so the agent never has to remember them.
+
+use std::{
+    env, fs,
+    path::{Component, Path, PathBuf},
+    sync::LazyLock,
+};
+
+use anyhow::{Context, Result};
+use clap::ValueEnum;
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::RunDir;
+use crate::checks::{self, CheckResult};
+
+/// How often an agent is sent back to fix failing checks before a person has to look.
+const MAX_ATTEMPTS: u32 = 5;
+const ATTEMPTS: &str = "attempts.json";
+const FINISH_TIMEOUT_SECONDS: u32 = 1_800;
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Event {
+    SessionStart,
+    BeforeTool,
+    AfterEdit,
+    Stop,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Input {
+    #[serde(default)]
+    pub tool_name: String,
+    #[serde(default)]
+    pub tool_input: Value,
+}
+
+pub fn settings(dir: &RunDir) -> Result<Value> {
+    let program = env::current_exe()?;
+    let hook = |event: &str| json!({ "type": "command", "command": program, "args": ["hook", event, dir.0] });
+    // If the guard itself breaks, the tool call must not go through.
+    let mut guard = hook("before-tool");
+    guard["onFailure"] = json!("block");
+    let mut stop = hook("stop");
+    stop["timeout"] = json!(FINISH_TIMEOUT_SECONDS);
+    Ok(json!({ "hooks": {
+        "SessionStart": [{ "hooks": [hook("session-start")] }],
+        "PreToolUse": [{ "matcher": "Edit|Write|Bash", "hooks": [guard] }],
+        "PostToolUse": [{ "matcher": "Edit|Write", "hooks": [hook("after-edit")] }],
+        "Stop": [{ "hooks": [stop] }],
+    }}))
+}
+
+/// Returns the JSON to answer Claude Code with, or `None` to let it carry on.
+pub fn handle(event: Event, dir: &RunDir, input: &Input) -> Result<Option<Value>> {
+    let run = dir.run()?;
+    let workspace = run.workspace.canonicalize().context("find the worktree")?;
+    match event {
+        Event::SessionStart => Ok(Some(context("SessionStart", &run.design.brief()))),
+        Event::BeforeTool => Ok(refusal(&workspace, input).map(|reason| {
+            json!({ "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }})
+        })),
+        Event::AfterEdit => {
+            let edited = input.tool_input["file_path"].as_str().unwrap_or_default();
+            let Ok(file) = Path::new(edited).strip_prefix(&workspace) else { return Ok(None) };
+            let results = checks::after_edit(&workspace, &checks::detect(&workspace)?, &file.to_string_lossy());
+            Ok(failures(&results).map(|text| {
+                let note = "These may be expected until the rest of your change is in place.";
+                context("PostToolUse", &format!("{note}\n\n{text}"))
+            }))
+        }
+        Event::Stop => {
+            let Some(text) = failures(&dir.check(&run)?) else { return Ok(None) };
+            let attempts = dir.read::<u32>(ATTEMPTS).unwrap_or(0) + 1;
+            dir.write(ATTEMPTS, &attempts)?;
+            // Letting the agent stop hands the failure to the server, which runs the same checks again.
+            Ok((attempts <= MAX_ATTEMPTS)
+                .then(|| json!({ "decision": "block", "reason": format!("The work is not done yet.\n\n{text}") })))
+        }
+    }
+}
+
+pub fn forget_attempts(dir: &RunDir) -> Result<()> {
+    dir.write(ATTEMPTS, &0)
+}
+
+fn context(event: &str, text: &str) -> Value {
+    json!({ "hookSpecificOutput": { "hookEventName": event, "additionalContext": text } })
+}
+
+fn failures(results: &[CheckResult]) -> Option<String> {
+    let failed: Vec<_> = results
+        .iter()
+        .filter(|result| !result.passed)
+        .map(|result| format!("{} failed:\n{}", result.name, result.output))
+        .collect();
+    (!failed.is_empty()).then(|| failed.join("\n\n"))
+}
+
+/// Why a tool call is not allowed, if it is not.
+fn refusal(workspace: &Path, input: &Input) -> Option<String> {
+    static ADD_DEPENDENCY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:cd [\w./-]+ && )?(?:uv|cargo|pnpm|npm|bun) add(?: [\w@./=^~,:\[\]-]+)+$")
+            .expect("valid pattern")
+    });
+    if input.tool_name == "Bash" {
+        let command = input.tool_input["command"].as_str().unwrap_or_default();
+        return (!ADD_DEPENDENCY.is_match(command) || command.contains("..")).then(|| {
+            "The shell only accepts commands that add a dependency, such as `cd services/api && uv add httpx`. \
+             Checks run on their own."
+                .to_owned()
+        });
+    }
+    let path = PathBuf::from(input.tool_input["file_path"].as_str()?);
+    let path = if path.is_absolute() { path } else { workspace.join(path) };
+    let is_plain = path.components().all(|part| part != Component::ParentDir);
+    // The nearest folder that exists shows where a symlink leads.
+    let real = path.ancestors().find_map(|folder| fs::canonicalize(folder).ok());
+    if !is_plain || !path.starts_with(workspace) || !real.is_some_and(|real| real.starts_with(workspace)) {
+        return Some(format!("Only files inside {} can be changed.", workspace.display()));
+    }
+    let is_protected =
+        path.components().any(|part| [".git", ".claude"].map(|name| Component::Normal(name.as_ref())).contains(&part));
+    is_protected.then(|| "Git and agent settings cannot be changed.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_refused(tool: &str, input: Value) -> bool {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink("/etc", root.join("outside")).unwrap();
+        refusal(&root, &Input { tool_name: tool.to_owned(), tool_input: input }).is_some()
+    }
+
+    #[test]
+    fn the_shell_only_adds_dependencies() {
+        for command in ["uv add httpx", "cd services/api && cargo add serde", "pnpm add @types/node@^22"] {
+            assert!(!is_refused("Bash", json!({ "command": command })), "{command}");
+        }
+        for command in [
+            "rm -rf /",
+            "uv add x && rm -rf ~",
+            "uv add x; ls",
+            "uv add $(id)",
+            "cd ../.. && npm add x",
+            "uv add a\nls",
+        ] {
+            assert!(is_refused("Bash", json!({ "command": command })), "{command}");
+        }
+    }
+
+    #[test]
+    fn edits_stay_inside_the_worktree() {
+        for path in ["src/new/file.rs", "README.md"] {
+            assert!(!is_refused("Write", json!({ "file_path": path })), "{path}");
+        }
+        for path in
+            ["/etc/passwd", "../other/file", "src/../../x", "outside/passwd", ".git/config", ".claude/settings.json"]
+        {
+            assert!(is_refused("Edit", json!({ "file_path": path })), "{path}");
+        }
+    }
+}

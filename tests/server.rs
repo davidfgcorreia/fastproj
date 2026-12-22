@@ -1,0 +1,36 @@
+use std::path::Path;
+
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use fastproj::server::{Project, router};
+use tower::ServiceExt;
+
+async fn status(uri: &str, headers: &[(&str, &str)]) -> StatusCode {
+    let shop = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shop");
+    let data = tempfile::tempdir().unwrap();
+    let mut request = Request::get(uri);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let router = router(Project::open(&shop, data.path()).unwrap());
+    router.oneshot(request.body(Body::empty()).unwrap()).await.unwrap().status()
+}
+
+const LOCAL: (&str, &str) = ("host", "127.0.0.1:7700");
+
+#[tokio::test]
+async fn serves_source_from_inside_the_repo_only() {
+    assert_eq!(status("/api/source?file=web/src/api.ts&line=3", &[LOCAL]).await, StatusCode::OK);
+    assert_eq!(status("/api/source?file=../../Cargo.toml&line=1", &[LOCAL]).await, StatusCode::FORBIDDEN);
+    assert_eq!(status("/api/source?file=/etc/passwd&line=1", &[LOCAL]).await, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn refuses_other_websites() {
+    let uri = "/api/source?file=web/src/api.ts&line=3";
+    assert_eq!(status(uri, &[("host", "evil.example")]).await, StatusCode::FORBIDDEN);
+    assert_eq!(status(uri, &[LOCAL, ("origin", "http://evil.example")]).await, StatusCode::FORBIDDEN);
+    assert_eq!(status(uri, &[LOCAL, ("origin", "http://127.0.0.1:7700")]).await, StatusCode::OK);
+}

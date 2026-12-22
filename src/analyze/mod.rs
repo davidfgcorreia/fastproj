@@ -1,0 +1,34 @@
+mod architecture;
+mod facts;
+mod modules;
+mod snapshot;
+mod symbols;
+
+use std::{fs, path::Path};
+
+use anyhow::Result;
+use serde::Serialize;
+
+pub use self::snapshot::list_files;
+use crate::graph::Graph;
+
+#[derive(Debug, Serialize)]
+pub struct Analysis {
+    /// Pages, components, endpoints and tables.
+    pub architecture: Graph,
+    /// Source files and what they use from each other.
+    pub modules: Graph,
+}
+
+pub fn analyze(root: &Path) -> Result<Analysis> {
+    let snapshot = snapshot::Snapshot::take(root)?;
+    let symbols = symbols::index(snapshot.path())?;
+    let mut facts = facts::Facts::default();
+    for file in &snapshot.files {
+        if let Some(language) = facts::Language::of(file) {
+            let source = fs::read(snapshot.path().join(file))?;
+            facts.read(file, &String::from_utf8_lossy(&source), language)?;
+        }
+    }
+    Ok(Analysis { architecture: architecture::build(&symbols, &facts), modules: modules::build(&symbols) })
+}

@@ -1,0 +1,14 @@
+{
+  "links": [
+    { "from": "page:/", "to": "component:OrderTable", "kind": "renders" },
+    { "from": "page:/", "to": "endpoint:GET /api/orders", "kind": "http" },
+    { "from": "page:/new", "to": "endpoint:POST /api/orders", "kind": "http" },
+    { "from": "endpoint:GET /api/orders", "to": "table:orders", "kind": "reads" },
+    { "from": "endpoint:GET /api/orders", "to": "table:customers", "kind": "reads" },
+    { "from": "endpoint:POST /api/orders", "to": "table:orders", "kind": "writes" },
+    { "from": "endpoint:POST /api/orders", "to": "endpoint:POST /quote", "kind": "http" }
+  ],
+  "unlinked": ["endpoint:GET /health"],
+  "guessed": [{ "file": "web/src/api.ts", "expression": "/api/${resource}" }],
+  "mustNotAppear": ["/api/legacy-orders"]
+}

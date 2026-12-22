@@ -1,0 +1,116 @@
+use std::{fs, path::Path, process::Command};
+
+use fastproj::{
+    analyze::{Analysis, analyze},
+    graph::{Certainty, LinkKey, LinkKind},
+};
+use serde::Deserialize;
+
+const SHOP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/shop");
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Truth {
+    links: Vec<LinkKey>,
+    unlinked: Vec<String>,
+    guessed: Vec<RuntimePath>,
+    must_not_appear: Vec<String>,
+}
+
+#[derive(Deserialize, PartialEq, Debug)]
+struct RuntimePath {
+    file: String,
+    expression: String,
+}
+
+fn truth() -> Truth {
+    let text = fs::read_to_string(Path::new(SHOP).join("truth.json")).unwrap();
+    let mut truth: Truth = serde_json::from_str(&text).unwrap();
+    truth.links.sort();
+    truth
+}
+
+fn shop() -> Analysis {
+    analyze(Path::new(SHOP)).unwrap()
+}
+
+fn links(analysis: &Analysis) -> Vec<LinkKey> {
+    let mut keys: Vec<_> = analysis.architecture.links.iter().map(|link| link.key.clone()).collect();
+    keys.sort();
+    keys
+}
+
+#[test]
+fn finds_exactly_the_links_in_the_answer_key() {
+    assert_eq!(links(&shop()), truth().links);
+}
+
+#[test]
+fn shows_endpoints_that_nothing_calls() {
+    let graph = shop().architecture;
+    let unlinked: Vec<_> = graph
+        .nodes
+        .iter()
+        .filter(|node| !graph.links.iter().any(|link| link.key.from == node.id || link.key.to == node.id))
+        .map(|node| node.id.to_string())
+        .collect();
+    assert_eq!(unlinked, truth().unlinked);
+}
+
+#[test]
+fn ignores_requests_in_comments() {
+    let json = serde_json::to_string(&shop()).unwrap();
+    for text in truth().must_not_appear {
+        assert!(!json.contains(&text), "{text}");
+    }
+}
+
+#[test]
+fn reports_browser_requests_whose_path_is_only_known_at_runtime() {
+    let found: Vec<_> = shop()
+        .architecture
+        .unresolved
+        .into_iter()
+        .map(|call| RuntimePath { file: call.location.file, expression: call.expression.replace('`', "") })
+        .collect();
+    assert_eq!(found, truth().guessed);
+}
+
+#[test]
+fn marks_a_link_as_guessed_when_the_host_is_only_known_at_runtime() {
+    let guessed: Vec<_> = shop()
+        .architecture
+        .links
+        .into_iter()
+        .filter(|link| link.certainty == Certainty::Guessed)
+        .map(|link| (link.key.to.to_string(), link.key.kind))
+        .collect();
+    assert_eq!(guessed, [("endpoint:POST /quote".to_owned(), LinkKind::Http)]);
+}
+
+#[test]
+fn a_link_disappears_when_its_code_is_removed() {
+    let copy = tempfile::tempdir().unwrap();
+    let run = |program: &str, arguments: &[&str], directory: &Path| {
+        let output = Command::new(program).args(arguments).current_dir(directory).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let files = run("git", &["ls-files", "--cached", "--others", "--exclude-standard"], Path::new(SHOP));
+    for file in files.lines() {
+        let target = copy.path().join(file);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(Path::new(SHOP).join(file), target).unwrap();
+    }
+    run("git", &["init", "-q"], copy.path());
+
+    let file = copy.path().join("services/orders/app/main.py");
+    let source = fs::read_to_string(&file).unwrap();
+    let edited = source.replace("pricing_client.quote(order.quantity)", "order.quantity * 1000");
+    assert_ne!(source, edited);
+    fs::write(&file, edited).unwrap();
+
+    let mut expected = truth().links;
+    expected.retain(|link| link.to.to_string() != "endpoint:POST /quote");
+    assert_eq!(links(&analyze(copy.path()).unwrap()), expected);
+}

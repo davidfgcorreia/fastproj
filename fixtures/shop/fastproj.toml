@@ -1,0 +1,22 @@
+# How to run this app for a live preview.
+# {port} is a free port for the service, {data} is a folder of its own for each preview,
+# and {pricing} or {orders} is the address of that service.
+
+[[services]]
+name = "pricing"
+dir = "services/pricing"
+command = "cargo run --quiet"
+env = { PORT = "{port}" }
+
+[[services]]
+name = "orders"
+dir = "services/orders"
+command = "uv run uvicorn app.main:app --port {port}"
+env = { PRICING_URL = "{pricing}", SHOP_DB = "{data}/shop.db" }
+
+[[services]]
+name = "web"
+dir = "web"
+command = "pnpm exec vite --host 127.0.0.1 --port {port} --strictPort"
+env = { ORDERS_URL = "{orders}" }
+pages = true

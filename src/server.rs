@@ -1,0 +1,255 @@
+use std::{
+    collections::HashMap,
+    fs,
+    net::{Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use anyhow::{Context, Result};
+use axum::{
+    Json, Router,
+    extract::{Path as UrlPath, Query, Request, State},
+    http::{HeaderMap, StatusCode, Uri, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use rust_embed::Embed;
+use serde::{Deserialize, Serialize};
+use tokio::signal::unix::{SignalKind, signal};
+
+use crate::{
+    analyze::{Analysis, analyze},
+    design::Design,
+    preview::Preview,
+    review::Review,
+    run::{ActivityPage, Options, Run, RunDir, Runs},
+};
+
+const LINES_AROUND: usize = 4;
+
+#[derive(Embed)]
+#[folder = "canvas/dist"]
+struct Canvas;
+
+pub struct Project {
+    root: PathBuf,
+    runs: Runs,
+    /// By run id. Starting one holds the lock, so a run never gets two.
+    previews: Mutex<HashMap<String, Preview>>,
+}
+
+impl Project {
+    pub fn open(root: &Path, data: &Path) -> Result<Self> {
+        let root = root.canonicalize().with_context(|| format!("open {}", root.display()))?;
+        Ok(Self { runs: Runs::open(&root, data)?, previews: Mutex::default(), root })
+    }
+}
+
+pub async fn serve(project: Project, port: u16) -> Result<()> {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let listener = tokio::net::TcpListener::bind(address).await.with_context(|| format!("listen on {address}"))?;
+    for run in project.runs.list()? {
+        drive(project.runs.get(&run.id)?);
+    }
+    println!("Open http://{}", listener.local_addr()?);
+    axum::serve(listener, router(project)).with_graceful_shutdown(stop_signal()).await?;
+    Ok(())
+}
+
+/// Resolves when the server is asked to stop. Dropping the project then ends its previews.
+async fn stop_signal() {
+    let mut terminate = signal(SignalKind::terminate()).expect("listen for SIGTERM");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+}
+
+pub fn router(project: Project) -> Router {
+    Router::new()
+        .route("/api/analysis", get(analysis))
+        .route("/api/source", get(source))
+        .route("/api/runs", get(list_runs).post(start_run))
+        .route("/api/runs/{id}", get(show_run))
+        .route("/api/runs/{id}/activity", get(activity))
+        .route("/api/runs/{id}/review", get(review))
+        .route("/api/runs/{id}/preview", post(preview))
+        .route("/api/runs/{id}/cancel", post(cancel_run))
+        .route("/api/runs/{id}/resume", post(resume_run))
+        .fallback(canvas)
+        .layer(middleware::from_fn(only_local))
+        .with_state(Arc::new(project))
+}
+
+/// Rejects requests that another website makes through the user's browser.
+async fn only_local(request: Request, next: Next) -> Response {
+    if is_local(request.headers()) { next.run(request).await } else { StatusCode::FORBIDDEN.into_response() }
+}
+
+fn is_local(headers: &HeaderMap) -> bool {
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let host = header(header::HOST).unwrap_or_default();
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    matches!(name, "127.0.0.1" | "localhost")
+        && header(header::ORIGIN).is_none_or(|origin| origin == format!("http://{host}"))
+}
+
+#[derive(Serialize)]
+struct AnalysisReply {
+    repo: String,
+    #[serde(flatten)]
+    analysis: Analysis,
+}
+
+async fn analysis(State(project): State<Arc<Project>>) -> Result<Json<AnalysisReply>, Failure> {
+    let repo = project.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let analysis = tokio::task::spawn_blocking(move || analyze(&project.root)).await.context("analysis stopped")??;
+    Ok(Json(AnalysisReply { repo, analysis }))
+}
+
+#[derive(Deserialize)]
+struct SourceQuery {
+    file: PathBuf,
+    line: usize,
+}
+
+#[derive(Serialize)]
+struct Excerpt {
+    start: usize,
+    lines: Vec<String>,
+}
+
+async fn source(State(project): State<Arc<Project>>, Query(query): Query<SourceQuery>) -> Result<Response, Failure> {
+    let path = project.root.join(&query.file).canonicalize().context("find the file")?;
+    if !path.starts_with(&project.root) {
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
+    let text = fs::read_to_string(path).context("read the file")?;
+    let start = query.line.saturating_sub(LINES_AROUND).max(1);
+    let lines = text.lines().skip(start - 1).take(query.line + LINES_AROUND + 1 - start).map(str::to_owned).collect();
+    Ok(Json(Excerpt { start, lines }).into_response())
+}
+
+/// Moves a run forward in the background. A run that already waits for a person is left as it is.
+fn drive(run: RunDir) {
+    tokio::spawn(async move {
+        if let Err(error) = run.drive().await {
+            eprintln!("could not save a run: {error:#}");
+        }
+    });
+}
+
+async fn list_runs(State(project): State<Arc<Project>>) -> Result<Json<Vec<Run>>, Failure> {
+    Ok(Json(project.runs.list()?))
+}
+
+#[derive(Deserialize)]
+struct StartRun {
+    design: Design,
+    #[serde(flatten)]
+    options: Options,
+}
+
+async fn start_run(State(project): State<Arc<Project>>, Json(start): Json<StartRun>) -> Result<Json<Run>, Failure> {
+    let run = project.runs.create(start.design, start.options)?;
+    drive(run.clone());
+    Ok(Json(run.run()?))
+}
+
+async fn show_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Run>, Failure> {
+    Ok(Json(project.runs.get(&id)?.run()?))
+}
+
+#[derive(Deserialize)]
+struct ActivityQuery {
+    #[serde(default)]
+    after: u64,
+}
+
+async fn activity(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Query(query): Query<ActivityQuery>,
+) -> Result<Json<ActivityPage>, Failure> {
+    Ok(Json(project.runs.get(&id)?.activity(query.after)?))
+}
+
+async fn review(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Review>, Failure> {
+    let run = project.runs.get(&id)?;
+    Ok(Json(tokio::task::spawn_blocking(move || run.review()).await??))
+}
+
+#[derive(Serialize)]
+struct PreviewReply {
+    url: String,
+}
+
+/// Starts the app of a run, or returns the address of the one already running.
+async fn preview(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<PreviewReply>, Failure> {
+    let run = project.runs.get(&id)?;
+    let url = tokio::task::spawn_blocking(move || -> Result<String> {
+        let mut previews = project.previews.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(preview) = previews.get_mut(&id)
+            && preview.is_running()
+        {
+            return Ok(preview.url.clone());
+        }
+        previews.remove(&id);
+        let preview = run.preview()?;
+        let url = preview.url.clone();
+        previews.insert(id, preview);
+        Ok(url)
+    })
+    .await??;
+    Ok(Json(PreviewReply { url }))
+}
+
+async fn cancel_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Run>, Failure> {
+    let run = project.runs.get(&id)?;
+    run.cancel()?;
+    Ok(Json(run.run()?))
+}
+
+#[derive(Deserialize)]
+struct Resume {
+    message: String,
+}
+
+async fn resume_run(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+    Json(resume): Json<Resume>,
+) -> Result<Json<Run>, Failure> {
+    let run = project.runs.get(&id)?;
+    run.resume(&resume.message)?;
+    drive(run.clone());
+    Ok(Json(run.run()?))
+}
+
+async fn canvas(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    match Canvas::get(path) {
+        Some(file) => ([(header::CONTENT_TYPE, file.metadata.mimetype().to_owned())], file.data).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+struct Failure(anyhow::Error);
+
+impl<E: Into<anyhow::Error>> From<E> for Failure {
+    fn from(error: E) -> Self {
+        Self(error.into())
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        (StatusCode::INTERNAL_SERVER_ERROR, format!("{:#}", self.0)).into_response()
+    }
+}
