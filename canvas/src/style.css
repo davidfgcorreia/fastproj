@@ -209,5 +209,7 @@ code.name { font-size: 0.92em; background: var(--ground); padding: 1px 4px; bord
 .look.difference img + img { mix-blend-mode: difference; }
 .changed { color: var(--changed); }
 dialog .row { justify-content: flex-start; margin: 0 0 8px; }
+aside li dialog .row > * { flex: none; width: auto; margin: 0; }
+aside li dialog .row > :last-child { margin-left: auto; }
 dialog .action[aria-pressed="true"] { border-color: var(--page); font-weight: 600; }
 aside li button > small { display: block; }
