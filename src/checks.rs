@@ -366,7 +366,7 @@ fn comparable(line: &str) -> String {
               | \b\d{4}-\d\d-\d\d([T\ ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?
               | \b\d\d:\d\d:\d\d(\.\d+)?
               | \b\d+(\.\d+)?\s*(ms|s|m|secs?|seconds?|minutes?|[km]i?b|bytes|%)\b | \d+%
-              | \b\d+\s+(passed|passing|skipped|ignored|filtered|deselected|pending|total|tests?|items?|files?|suites?|modules)\b
+              | \b\d+\s+(passed|passing|did\snot\srun|not\srun|todo|flaky|skipped|ignored|filtered|deselected|pending|total|tests?|items?|files?|suites?|modules)\b
               | (?-x::\d+)(:\d+)?\b | \(\d+,\s?\d+\) | \bline\s\d+
               | '\s\(\d+\)\spanicked
               | /tmp/[^\s:'\x22)]+",

@@ -393,8 +393,9 @@ async fn only_the_same_failure_counts_as_old() {
     }
     let address = "echo \"<Cart at 0x$(od -An -N6 -tx1 /dev/urandom | tr -d ' ')> is None\"";
     let grown = "test -f made.txt && echo '1 failed, 4 passed in 0.31s' || echo '1 failed, 3 passed in 0.2s'";
+    let skipped = "test -f made.txt && echo '1 failed, 65 did not run' || echo '1 failed, 64 did not run'";
     let moved = "test -f made.txt && echo 'app.ts:9:1 - error: no x' || echo 'app.ts:3:1 - error: no x'";
-    for script in [address, grown, moved] {
+    for script in [address, grown, skipped, moved] {
         let (_, run) = ended(&lab_with("work", &fails(script))).await;
         assert!(check(&run, "npm run test").failed_before, "{script}");
     }
