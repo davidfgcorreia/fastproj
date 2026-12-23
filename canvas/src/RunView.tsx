@@ -114,6 +114,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         {load.status === "failed" && (
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
+        {review && graph?.nodes.length === 0 && <p className="message">There is nothing to show. No code was changed.</p>}
         {graph && graph.nodes.length > 0 && (
           <MapCanvas graph={graph} drawn={drawn} after={after} live={live} selection={selection} onSelect={setSelection} target={target} trail={trail} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
         )}

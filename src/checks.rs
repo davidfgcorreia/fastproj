@@ -23,8 +23,10 @@ use crate::{
     surroundings::Surroundings,
 };
 
-/// Keeps the end of long output, where compilers and test runners put the summary.
-const OUTPUT_LIMIT: usize = 3_000;
+/// Kept from the start of long output, where tools such as npm say what is wrong before they explain how to use them.
+const START_LIMIT: usize = 600;
+/// Kept from the end, where compilers and test runners put the summary.
+const END_LIMIT: usize = 2_400;
 
 /// The scripts of a `package.json` that check something, in the order they run in.
 const CHECK_SCRIPTS: [&str; 4] = ["lint", "typecheck", "test", "build"];
@@ -365,10 +367,8 @@ impl Package {
             Ok((status, text)) => {
                 // pytest exits with 5 when a project has no tests yet.
                 let has_no_tests = status.code() == Some(5) && command.iter().any(|word| word == "pytest");
-                let skipped = text.chars().count().saturating_sub(OUTPUT_LIMIT);
                 let note = if status.code() == Some(TIMED_OUT) { "Stopped after 15 minutes.\n" } else { "" };
-                let end = text.chars().skip(skipped).collect::<String>().trim().to_owned();
-                let result = failed(format!("{note}{end}"));
+                let result = failed(format!("{note}{}", shorten(&text)));
                 Outcome {
                     result: CheckResult { passed: status.success() || has_no_tests, ..result },
                     lines: comparable_lines(&text),
@@ -703,9 +703,31 @@ pub fn manifest_settings(text: &str) -> Option<toml::Table> {
     Some(settings)
 }
 
+/// Leaves out the middle of long output.
+fn shorten(text: &str) -> String {
+    let text = text.trim();
+    let count = text.chars().count();
+    if count <= START_LIMIT + END_LIMIT {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(START_LIMIT).collect();
+    let end: String = text.chars().skip(count - END_LIMIT).collect();
+    format!("{}\n[…]\n{}", start.trim_end(), end.trim_start())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_output_keeps_its_start_and_its_end() {
+        assert_eq!(shorten(" short é\n"), "short é");
+        let long = shorten(&format!("the lock file is broken\n{}3 failed\n", "how to use it é\n".repeat(500)));
+        assert!(
+            long.starts_with("the lock file is broken\n") && long.ends_with("3 failed") && long.contains("\n[…]\n")
+        );
+        assert!(long.chars().count() < 3_010);
+    }
 
     #[test]
     fn names_the_browser_tests_that_failed() {

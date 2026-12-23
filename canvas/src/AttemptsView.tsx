@@ -25,7 +25,7 @@ const nameOf = (run: Run) => run.options.model ?? "default model";
 
 function describe(run: Run): string {
   if (isInProgress(run)) return run.progress.findLast(({ done }) => !done)?.name ?? STATE_WORDS[run.state.name];
-  return run.state.name === "needs-you" ? run.state.reason : STATE_WORDS[run.state.name];
+  return run.state.name === "needs-you" ? (run.state.reason.split("\n")[0] ?? "") : STATE_WORDS[run.state.name];
 }
 
 function Comparison({ group: { title, runs, kept }, onChange }: { group: Group; onChange: (run: Run) => void }) {
