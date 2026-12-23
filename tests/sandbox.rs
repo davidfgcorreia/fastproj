@@ -29,6 +29,7 @@ fn lab() -> Lab {
 impl Lab {
     fn run(&self, purpose: Purpose, script: &str) -> bool {
         let sandbox = Sandbox {
+            instead: None,
             purpose,
             workspace: &self.worktree,
             directory: Path::new(""),

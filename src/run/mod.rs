@@ -7,6 +7,7 @@ mod activity;
 mod attempt;
 mod claude;
 pub mod hooks;
+mod proof;
 mod rounds;
 pub mod worktree;
 
@@ -43,6 +44,7 @@ use crate::{
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::Graph,
     installed,
+    learn::Remark,
     local::{self, MergePlan},
     preview::Preview,
     progress::{Progress, Step},
@@ -125,11 +127,14 @@ pub struct Options {
     /// Whether another agent reads the change once its checks pass.
     #[serde(default = "yes")]
     pub review: bool,
+    /// Files that the agent only writes tests for.
+    #[serde(default)]
+    pub tests_for: Vec<String>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { model: None, budget_usd: default_budget(), team: false, review: yes() }
+        Self { model: None, budget_usd: default_budget(), team: false, review: yes(), tests_for: Vec::new() }
     }
 }
 
@@ -683,6 +688,34 @@ impl Runs {
         })
     }
 
+    /// What the user said about the work of agents, the newest run first.
+    pub fn remarks(&self) -> Result<Vec<Remark>> {
+        let mut all = Vec::new();
+        for dir in self.list()? {
+            let run = dir.run()?;
+            // Attempts at one thing and tickets of one feature are one task.
+            let group = run.attempt.as_ref().map(|attempt| &attempt.group);
+            let subject = group.or(run.part.as_ref().map(|part| &part.feature)).unwrap_or(&run.id);
+            let remark = |text: String, is_dismissed| Remark {
+                subject: subject.clone(),
+                task: run.design.title.clone(),
+                text,
+                is_dismissed,
+            };
+            all.extend(run.messages.iter().map(|message| remark(message.clone(), false)));
+            for file in [FINDINGS, EARLIER_FINDINGS] {
+                let findings: Findings = dir.read(file).unwrap_or_default();
+                let judged = findings.items.into_iter().filter(|finding| finding.status != Status::Open);
+                all.extend(judged.map(|finding| {
+                    let is_dismissed = finding.status == Status::Dismissed;
+                    let start = if is_dismissed { "" } else { "Fix this: " };
+                    remark(format!("{start}{}. {}", finding.title.trim_end_matches('.'), finding.why), is_dismissed)
+                }));
+            }
+        }
+        Ok(all)
+    }
+
     /// A run that the user can steer on its own. Tickets share their agents and are steered through their feature.
     pub fn steerable(&self, id: &str) -> Result<RunDir> {
         let run = self.get(id)?;
@@ -811,6 +844,7 @@ impl Runs {
 
     fn add(&self, design: Design, options: Options, origin: Origin) -> Result<RunDir> {
         ensure!(options.budget_usd > 0.0, "the spending limit must be above zero");
+        proof::can_test(&self.repo, &options.tests_for)?;
         let rules = Rules::read(&self.repo)?;
         let created_at = now()?;
         let id = format!("{}-{created_at}", slug(&design.title));
@@ -1130,6 +1164,12 @@ impl RunDir {
         if !unsettled.marked.is_empty() {
             result("every conflict is settled", true, unsettled.marked.join("\n"));
         }
+        let is_for_tests = !run.options.tests_for.is_empty();
+        if is_for_tests {
+            let others = open(self.besides_tests(run, &changed)?);
+            let text = format!("These are not tests. Put them back as they were:\n{}", others.join("\n"));
+            result(proof::ONLY_TESTS, true, if others.is_empty() { String::new() } else { text });
+        }
         let undecided = open(unsettled.undecided);
         if !undecided.is_empty() {
             let files = undecided.join("\n");
@@ -1137,6 +1177,9 @@ impl RunDir {
             result(NOTHING_LOST, false, text);
         }
         let analysis = analyze(&run.workspace)?;
+        if is_for_tests {
+            result(proof::REACHED, true, self.unreached(run, &analysis)?);
+        }
         let problems = run.design.problems(&self.base_graph(run)?, &analysis.architecture);
         let rules = self.rules()?;
         if rules.rules.iter().any(Rule::is_checked) {
@@ -1174,6 +1217,18 @@ impl RunDir {
                 failed_before: false,
                 is_for_agent: true,
                 output: problem.unwrap_or_default(),
+            });
+        }
+        if is_for_tests && !is_broken && !changed.is_empty() {
+            let work = |_: &Traces| self.try_mistakes(run, &packages).unwrap_or_else(|error| format!("{error:#}"));
+            let work = |traces: &Traces| progress.follow(proof::NOTICED, || work(traces), String::is_empty);
+            let output = worktree::without_traces(run, &self.file(IGNORED), false, work)?;
+            results.push(CheckResult {
+                name: proof::NOTICED.to_owned(),
+                passed: output.is_empty(),
+                failed_before: false,
+                is_for_agent: true,
+                output,
             });
         }
         if !is_broken && hooks::needs_demo(run)? {

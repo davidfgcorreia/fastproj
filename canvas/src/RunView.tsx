@@ -93,6 +93,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
     live.controls(page).open(address);
   };
   const files = review?.files;
+  const isOffMap = graph?.nodes.length === 0;
   const diff = selection?.type === "file" ? files?.find((diff) => diff.file === selection.file) : undefined;
 
   return (
@@ -105,8 +106,8 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
               <button aria-pressed={showsAll} onClick={() => setShowsAll(true)}>All changes</button>
             </span>
           )}
-          {graph && <Find graph={graph} onChoose={goTo} />}
-          {graph && <button className="action" onClick={showAll}>Whole project</button>}
+          {graph && !isOffMap && <Find graph={graph} onChoose={goTo} />}
+          {graph && !isOffMap && <button className="action" onClick={showAll}>Whole project</button>}
           {run.attempt && <button className="action" onClick={() => go({ type: "attempts", id: run.attempt?.group })}>{run.attempt.rounds ? "All rounds" : "Compare the ways"}</button>}
           {simplified.notice}
         </div>
@@ -114,7 +115,13 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         {load.status === "failed" && (
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
-        {review && graph?.nodes.length === 0 && <p className="message">There is nothing to show. No code was changed.</p>}
+        {review && isOffMap && files?.length === 0 && <p className="message">No file was changed.</p>}
+        {review && isOffMap && files && files.length > 0 && (
+          <div className="diffs">
+            <p className="quiet">This does not touch a page, an endpoint or anything else on the map. These are the changed files.</p>
+            {files.map((diff) => <Diff key={diff.file} diff={diff} findings={findings} notes={notes} />)}
+          </div>
+        )}
         {graph && graph.nodes.length > 0 && (
           <MapCanvas name={run.id} graph={graph} drawn={drawn} after={after} live={live} selection={selection} onSelect={setSelection} target={target} trail={trail} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
         )}

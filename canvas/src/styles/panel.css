@@ -49,3 +49,9 @@ aside .drawn { flex: none; height: auto; max-height: 340px; margin-bottom: 6px; 
 .trail .kind::before { position: absolute; left: 0; width: 11px; height: 11px; border-radius: 3px; }
 .trail .source { margin: 6px 0 0; }
 .trail .source pre { max-height: 168px; }
+.mistakes { list-style: none; margin: 8px 0; padding: 0; }
+.mistakes li { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
+.mistakes button { justify-self: start; }
+.mistakes code { display: block; padding: 3px 8px; border-radius: var(--round); background: var(--sunken); overflow-wrap: anywhere; }
+.panel-offer { margin: 12px 0; padding: 12px 14px; border-radius: var(--round-large); background: var(--sunken); }
+.panel-offer p { margin: 0 0 10px; }

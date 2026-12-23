@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { fetchRules, type Rule, type Run, type RulesReply, saveRules } from "./api";
+import { declineRule, fetchRules, learnRules, type Rule, type Run, type RulesReply, saveRules } from "./api";
 import { Source } from "./Source";
 import { TaskForm } from "./TaskForm";
 
@@ -26,6 +26,32 @@ function Broken({ rule, breaks, onStarted }: { rule: Rule; breaks: RulesReply["b
         ? <TaskForm title={`Keep the rule: ${rule.name}`} goal={`Change the code so that it keeps this rule of the project: ${rule.name}.\n\nThese places break it:\n${breaks.map(({ from, to, location }) => `- ${location.file}:${location.line}: ${from} uses ${to}`).join("\n")}\n\nWhat the app does must stay the same.`} onStarted={onStarted} onCancel={() => setIsAsking(false)} />
         : <p><button className="action" onClick={() => setIsAsking(true)}>Let an agent fix them</button></p>}
     </details>
+  );
+}
+
+const FEW_TASKS = 2;
+
+/** What the user keeps saying, as rules they could make of it. */
+function Lessons({ reply, isBusy, onAdd, onTake }: { reply: RulesReply; isBusy: boolean; onAdd: (rule: Rule) => void; onTake: (answer: Promise<RulesReply>) => void }) {
+  const { lessons, remarks, tasks, read } = reply;
+  const isNew = remarks > read;
+  return (
+    <section>
+      <h2>What you keep telling agents</h2>
+      {tasks < FEW_TASKS
+        ? <p className="quiet">When you say the same about several tasks, fastproj can make a rule of it. You have commented on {tasks === 0 ? "no task" : "one task"} so far.</p>
+        : <p className="quiet">{lessons.length > 0 ? "You said these about more than one task." : read > 0 && !isNew ? "Claude has read all your comments, and has no other rule to suggest." : `You made ${remarks} comments on ${tasks} tasks. Claude can look for what repeats.`}</p>}
+      {lessons.length > 0 && <ul className="requests">{lessons.map(({ rule, said }) => (
+        <li key={rule.name}>
+          <div className="row">
+            <span><b>{rule.name}</b><small>{rule.never ? <><code className="name">{rule.from}</code> never uses <code className="name">{rule.never}</code></> : "Read by the agents that build and review"}</small></span>
+            <span className="row"><button className="action plain" aria-label={`Never suggest ${rule.name}`} disabled={isBusy} onClick={() => onTake(declineRule(rule.name))}>Not a rule</button><button className="action" aria-label={`Add the rule ${rule.name}`} disabled={isBusy} onClick={() => onAdd(rule)}>Add</button></span>
+          </div>
+          <details><summary>You said it {said.length} times</summary><ul className="quotes">{said.map(({ task, text }, index) => <li key={index}><small>{task}</small><p>{text}</p></li>)}</ul></details>
+        </li>
+      ))}</ul>}
+      {tasks >= FEW_TASKS && isNew && <p><button className="action" disabled={isBusy} onClick={() => onTake(learnRules())}>{read > 0 ? "Look again, with your new comments" : "Find rules in my comments"}</button></p>}
+    </section>
   );
 }
 
@@ -59,7 +85,7 @@ export function RulesView({ onStarted }: { onStarted: (run: Run) => void }) {
     <main className="page">
       <h1>Rules of this project</h1>
       <p>Every agent is told these rules, and work that breaks one goes back to the agent. What was already there before does not hold the work back. New rules count for tasks that start after you add them.</p>
-      {isBusy && <p role="status">Reading the code…</p>}
+      {isBusy && <p role="status">{reply ? "One moment…" : "Reading the code…"}</p>}
       {error && <pre role="alert">{error}</pre>}
       {reply && rules.length === 0 && <p className="quiet">There are no rules yet.</p>}
       <ul className="requests rules">{rules.map((rule) => {
@@ -89,6 +115,7 @@ export function RulesView({ onStarted }: { onStarted: (run: Run) => void }) {
           </li>
         ))}</ul>
       </>}
+      {reply && <Lessons reply={reply} isBusy={isBusy} onAdd={add} onTake={take} />}
       {reply && <>
         <h2>Write a rule</h2>
         <form onSubmit={submit}>

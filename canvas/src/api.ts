@@ -44,6 +44,7 @@ export type Design = {
   links: { from: string; to: string; kind: LinkKind }[];
 };
 
+export type Mistake = Location & { was: string; now: string; is_noticed: boolean };
 export type CheckResult = { name: string; passed: boolean; failed_before: boolean; is_for_agent: boolean; output: string };
 
 export type Run = {
@@ -77,6 +78,8 @@ export type Run = {
   attempt?: Attempt | null;
   /** From the lowest to the highest. `before` is missing when the command did not work on the old code. */
   measured?: { before: number[] | null; after: number[] } | null;
+  /** Made on purpose, to see whether new tests notice them. */
+  mistakes?: Mistake[] | null;
   progress: Step[];
   checks: CheckResult[];
 };
@@ -256,7 +259,7 @@ export type Use = { from: string; to: string; location: Location };
 export type Circle = { folders: string[]; closing: Use[] };
 export type Health = { files: FileHealth[]; circles: Circle[] };
 export const fetchHealth = () => request<Health>("/api/health");
-export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number }; /** What the user pointed at. */ picture?: string };
+export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number; /** Files that the agent only writes tests for. */ tests_for?: string[] }; /** What the user pointed at. */ picture?: string };
 export const startTask = (task: Task) => post<Run>("/api/runs", task);
 export type Way = { text: string; model: string | null };
 export const startAttempts = (task: Task, ways: Way[], measure: Measure | null) => post<Run[]>("/api/attempts", { task, ways, measure });
@@ -266,7 +269,9 @@ export const combineAttempts = (keep: string, take: string, what: string) => pos
 export const findWays = (goal: string, measure: string | null, count: number) => post<{ ways: string[]; cost_usd: number }>("/api/attempts/ways", { goal, measure, count });
 export const keepAttempt = (id: string) => post<Run>(`/api/runs/${id}/keep`);
 export type Rule = { name: string; from?: string; never?: string; except?: string[] };
-export type RulesReply = { rules: Rule[]; breaks: { rule: string; from: string; to: string; location: Location }[]; suggestions: { rule: Rule; why: string }[] };
+export type RulesReply = { rules: Rule[]; breaks: { rule: string; from: string; to: string; location: Location }[]; suggestions: { rule: Rule; why: string }[]; /** Rules that the user seems to have, from what they told agents. */ lessons: { rule: Rule; said: { subject: string; task: string; text: string }[] }[]; remarks: number; tasks: number; read: number };
+export const learnRules = () => post<RulesReply>("/api/rules/learn");
+export const declineRule = (name: string) => post<RulesReply>("/api/rules/decline", { name });
 export const fetchRules = () => request<RulesReply>("/api/rules");
 export const saveRules = (rules: Rule[]) => post<RulesReply>("/api/rules", { rules });
 export const fetchSetup = () => request<{ toml: string }>("/api/setup");

@@ -83,7 +83,9 @@ fn lab_with(behaviour: &str, test_script: &str) -> Lab {
 impl Lab {
     fn create(&self) -> RunDir {
         let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-        self.runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: false }).unwrap()
+        self.runs
+            .create(design, Options { model: None, budget_usd: 1.0, team: false, review: false, ..Options::default() })
+            .unwrap()
     }
 }
 

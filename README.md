@@ -52,6 +52,10 @@ Demos and speed measurements need Chrome or Chromium, and databases need podman 
 
 *Rules* holds what must stay true in your project, such as "pages never use the database directly". fastproj suggests rules that your code already follows. Agents are told all of them, and work that breaks one goes back to the agent. The rules are in `fastproj-rules.toml`.
 
+When you keep telling agents the same thing, *Rules* can find it. *Find rules in my comments* sends what you wrote in reviews to Claude, together with the findings that you sent back or dismissed. It suggests a rule only when you said the same about at least two tasks, and shows where you said it. *Not a rule* stops a suggestion for good. This costs up to $1, so it only runs when you ask.
+
+*Files › Health* offers to let an agent write tests for the riskiest files that no test reaches. The agent may only change tests. When it says it is done, fastproj makes small mistakes in the code, such as `===` for `!==`, and runs your tests after each one. The agent has to go on when the tests miss more than half of the mistakes in a file. The review lists the ones that nobody noticed. The mistakes are only shown to the tests, and your files never have them. fastproj makes at most five for each file and stops after five minutes, so in a project with slow tests it tries fewer.
+
 Live pages, demos and speed need a `fastproj.toml` in the repo. *Setup* lets Claude write it, and starts the app to show that it works. Commit the file, because runs start from your last commit.
 
 To write it yourself, start from [fixtures/shop/fastproj.toml](fixtures/shop/fastproj.toml), which is a complete example.

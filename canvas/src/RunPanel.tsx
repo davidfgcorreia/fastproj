@@ -1,5 +1,6 @@
 import { ActivityFeed } from "./ActivityFeed";
 import { useState } from "react";
+import { Mistakes } from "./Mistakes";
 import { type Activity, checkRun, type CheckResult, deleteRun, nextLimit, raiseLimit, type FileDiff, type Reached, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
@@ -124,6 +125,7 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
       {run.checks.length === 0 && <p className="quiet">No checks have run yet.</p>}
       {list(open)}
       {passed.length > 0 && <details><summary><b className="passed">{passed.length} passed</b></summary>{list(passed)}</details>}
+      {run.mistakes && run.mistakes.length > 0 && <Mistakes mistakes={run.mistakes} onOpenFile={onOpenFile} />}
       {results && <Speeds report={results.report} />}
       {results?.report && <PageLooks runId={run.id} report={results.report} />}
       {reached.length > 0 && <>

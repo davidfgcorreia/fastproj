@@ -36,6 +36,7 @@ fn containers_are_separate_reachable_without_a_network_and_removed() {
 
     let sees = |surroundings: &Surroundings, file: &str| {
         let sandbox = Sandbox {
+            instead: None,
             purpose: Purpose::Check,
             workspace: worktree.path(),
             directory: Path::new(""),

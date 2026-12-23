@@ -6,7 +6,7 @@ import { go } from "./route";
 const MODELS = ["haiku", "sonnet", "opus"];
 
 /** Something small for one agent. The user reads and changes it before it starts. */
-export function TaskForm({ title, goal, blocks, onStarted, onCancel }: { title: string; goal: string; blocks?: Task["blocks"]; onStarted: (run: Run) => void; onCancel: () => void }) {
+export function TaskForm({ title, goal, blocks, testsFor, onStarted, onCancel }: { title: string; goal: string; blocks?: Task["blocks"]; /** Makes it a task that only writes tests. */ testsFor?: string[]; onStarted: (run: Run) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState({ title, goal, model: "sonnet", limit: 10 });
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
@@ -16,7 +16,7 @@ export function TaskForm({ title, goal, blocks, onStarted, onCancel }: { title: 
       event.preventDefault();
       setIsBusy(true);
       setError(undefined);
-      startTask({ title: draft.title, goal: draft.goal, blocks, options: { model: draft.model || null, budget_usd: draft.limit } })
+      startTask({ title: draft.title, goal: draft.goal, blocks, options: { model: draft.model || null, budget_usd: draft.limit, tests_for: testsFor } })
         .then(onStarted, (reason: Error) => { setError(reason.message); setIsBusy(false); });
     }}>
       <label className="field">Title<input required value={draft.title} onChange={(event) => set({ title: event.target.value })} /></label>
@@ -27,9 +27,9 @@ export function TaskForm({ title, goal, blocks, onStarted, onCancel }: { title: 
         </select></label>
         <label className="field">Limit in dollars<input type="number" required min="0.5" step="0.5" value={draft.limit} onChange={(event) => set({ limit: Number(event.target.value) })} /></label>
       </div>
-      <p className="quiet">The agent works on a copy of your last commit. You review its work before anything is merged.</p>
+      <p className="quiet">The agent works on a copy of your last commit. You review its work before anything is merged.{testsFor && " fastproj makes small mistakes in the code to see whether the new tests notice them, and sends the agent back when they do not."}</p>
       {error && <p role="alert">{error}</p>}
-      <p className="row left"><button className="action primary" disabled={isBusy}>{isBusy ? "Starting…" : "Start an agent"}</button><button type="button" className="action" onClick={() => { handOver({ title: draft.title, goal: draft.goal, blocks }); go({ type: "attempts", id: undefined }); }}>Try several ways</button><button type="button" className="action" onClick={onCancel}>Cancel</button></p>
+      <p className="row left"><button className="action primary" disabled={isBusy}>{isBusy ? "Starting…" : "Start an agent"}</button>{!testsFor && <button type="button" className="action" onClick={() => { handOver({ title: draft.title, goal: draft.goal, blocks }); go({ type: "attempts", id: undefined }); }}>Try several ways</button>}<button type="button" className="action" onClick={onCancel}>Cancel</button></p>
     </form>
   );
 }

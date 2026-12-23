@@ -13,7 +13,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{IGNORED, Run, RunDir, Source, WRITTEN, worktree};
+use super::{IGNORED, Run, RunDir, Source, WRITTEN, proof, worktree};
 use crate::{
     checks::{self, CheckResult},
     config::Config,
@@ -170,6 +170,9 @@ fn brief(dir: &RunDir, run: &Run) -> Result<String> {
     let mut text = run.design.brief() + &rules;
     if let Some(attempt) = &run.attempt {
         text += &attempt.brief();
+    }
+    if !run.options.tests_for.is_empty() {
+        text += &proof::brief(&run.options.tests_for);
     }
     if needs_demo(run)? {
         text += &format!(

@@ -97,6 +97,7 @@ async fn main() -> Result<()> {
                 workspace: &workspace,
                 directory: Path::new(""),
                 shared: Vec::new(),
+                instead: None,
                 variables: Vec::new(),
             }
             .command("sh")?

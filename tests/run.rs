@@ -101,7 +101,9 @@ fn lab_with(behaviour: &str, test_script: &str) -> Lab {
 impl Lab {
     fn create(&self) -> RunDir {
         let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-        self.runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: false }).unwrap()
+        self.runs
+            .create(design, Options { model: None, budget_usd: 1.0, team: false, review: false, ..Options::default() })
+            .unwrap()
     }
 }
 
@@ -287,7 +289,9 @@ async fn a_repository_planted_over_a_subfolder_repo_is_not_used() {
     sh(&lab.repo, "mkdir app; git mv behaviour ok.txt package.json package-lock.json test.sh app; git commit -qm move");
     let runs = Runs::open(&lab.repo.join("app"), &lab._dir.path().join("other")).unwrap();
     let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-    let run = runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: false }).unwrap();
+    let run = runs
+        .create(design, Options { model: None, budget_usd: 1.0, team: false, review: false, ..Options::default() })
+        .unwrap();
     run.drive().await.unwrap();
     assert_eq!(run.run().unwrap().state, State::Ready);
     let workspace = run.run().unwrap().workspace;
@@ -579,7 +583,10 @@ async fn a_lead_that_waits_for_its_members_is_not_checked() {
 async fn findings_can_be_fixed_or_dismissed() {
     let lab = lab("work");
     let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-    let run = lab.runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: true }).unwrap();
+    let run = lab
+        .runs
+        .create(design, Options { model: None, budget_usd: 1.0, team: false, review: true, ..Options::default() })
+        .unwrap();
     let workspace = run.run().unwrap().workspace;
     let finding = |file: &str, line: u32, title: &str| serde_json::json!({ "file": file, "line": line, "severity": "bug", "title": title, "why": "w", "fix": "f" });
     let answer = |findings: Vec<serde_json::Value>| {
@@ -651,7 +658,10 @@ async fn a_run_becomes_a_pull_request_only_when_told_to() {
     ] } });
     fs::write(lab.repo.join("../data/review.json"), answer.to_string()).unwrap();
     let design = Design { title: "Test".into(), goal: "Goal".into(), blocks: Vec::new(), links: Vec::new() };
-    let run = lab.runs.create(design, Options { model: None, budget_usd: 1.0, team: false, review: true }).unwrap();
+    let run = lab
+        .runs
+        .create(design, Options { model: None, budget_usd: 1.0, team: false, review: true, ..Options::default() })
+        .unwrap();
     run.drive().await.unwrap();
 
     let plan = run.pull_request_plan().unwrap();
@@ -680,7 +690,7 @@ async fn a_pull_request_is_checked_without_an_agent() {
          git push -q origin HEAD:refs/pull/7/head; git checkout -q -; git branch -qD theirs
          echo later > later.txt; git add -A; git commit -qm later; git push -q origin HEAD:main",
     );
-    let options = Options { model: None, budget_usd: 1.0, team: false, review: false };
+    let options = Options { model: None, budget_usd: 1.0, team: false, review: false, ..Options::default() };
     let run = lab.runs.take_in(github::fetch(&lab.repo, 7).unwrap(), options).unwrap();
     run.drive().await.unwrap();
     let state = run.run().unwrap();
@@ -707,7 +717,7 @@ async fn own_work_is_reviewed_without_touching_the_folder() {
     assert_eq!(branches, [("idea", 1, "Add an idea")]);
 
     for (branch, expected) in [(None, vec!["loose.txt", "staged.txt"]), (Some("idea"), vec!["idea.txt"])] {
-        let options = Options { model: None, budget_usd: 1.0, team: false, review: false };
+        let options = Options { model: None, budget_usd: 1.0, team: false, review: false, ..Options::default() };
         let run = lab.runs.take_in(local::take(&lab.repo, branch).unwrap(), options).unwrap();
         run.drive().await.unwrap();
         assert_eq!(run.run().unwrap().state, State::Ready, "{:?}", run.run().unwrap().checks);
@@ -1559,7 +1569,7 @@ async fn a_ticket_that_others_already_made_is_done_after_taking_in_work_twice() 
         .runs
         .assign(Assignment {
             design: Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() },
-            options: Options { model: None, budget_usd: 5.0, team: false, review: false },
+            options: Options { model: None, budget_usd: 5.0, team: false, review: false, ..Options::default() },
             part: PartOf { feature: "f".into(), ticket: Some(1) },
             commit: start.clone(),
             base: start,
@@ -1583,7 +1593,7 @@ async fn several_attempts_are_measured_and_one_is_kept() {
     sh(&lab.repo, &format!("head -c 100 /dev/zero | tr '\\0' x > big.txt; {COMMIT_ALL} big"));
     let measure = Measure { command: "echo size; cat big* | wc -c".into(), is_lower_better: true, target: None };
     let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-    let options = Options { model: None, budget_usd: 5.0, team: false, review: false };
+    let options = Options { model: None, budget_usd: 5.0, team: false, review: false, ..Options::default() };
     let way = |text: &str| Way { text: text.into(), model: None };
     let start = |ways: Vec<Way>| lab.runs.attempt(&design, &options, ways, Some(&measure));
     assert!(start(vec![way("only one")]).is_err());
@@ -1616,7 +1626,7 @@ async fn a_number_is_improved_round_after_round_until_nothing_helps() {
     sh(&lab.repo, &format!("head -c 100 /dev/zero | tr '\\0' x > big.txt; {COMMIT_ALL} big"));
     let measure = |target| Measure { command: "cat big* | wc -c".into(), is_lower_better: true, target };
     let design = || Design { title: "Test".into(), goal: "Smaller".into(), blocks: Vec::new(), links: Vec::new() };
-    let options = || Options { model: None, budget_usd: 5.0, team: false, review: false };
+    let options = || Options { model: None, budget_usd: 5.0, team: false, review: false, ..Options::default() };
     let finish = async |first: RunDir| {
         let mut rounds = vec![first];
         loop {
@@ -1659,7 +1669,7 @@ async fn a_number_is_improved_round_after_round_until_nothing_helps() {
 async fn one_attempt_takes_over_a_part_of_another() {
     let lab = lab("sh:echo $PWD > mine.txt");
     let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
-    let options = Options { model: None, budget_usd: 5.0, team: false, review: false };
+    let options = Options { model: None, budget_usd: 5.0, team: false, review: false, ..Options::default() };
     let way = |text: &str| Way { text: text.into(), model: None };
     let runs = lab.runs.attempt(&design, &options, vec![way("nice"), way("fast")], None).unwrap();
     let id = |run: &RunDir| run.run().unwrap().id;
@@ -1683,6 +1693,67 @@ async fn one_attempt_takes_over_a_part_of_another() {
     assert!(!runs[1].run().unwrap().attempt.unwrap().is_dropped, "the choice is open again");
     both.drive().await.unwrap();
     assert_eq!(both.run().unwrap().state, State::Ready);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_said_is_kept_for_finding_rules() {
+    let lab = lab("work");
+    let (run, _) = ended(&lab).await;
+    assert!(lab.runs.remarks().unwrap().is_empty(), "nobody has said anything");
+    run.resume("sh:echo again > made.txt").unwrap();
+    run.drive().await.unwrap();
+    let remarks = lab.runs.remarks().unwrap();
+    assert_eq!((remarks.len(), remarks[0].text.as_str()), (1, "sh:echo again > made.txt"));
+    assert_eq!(remarks[0].task, "Test");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tests_for_a_file_have_to_notice_mistakes_in_it() {
+    let lab = lab("work");
+    let code = "export const isAdult = (age) => age >= 18;\nexport const total = (a, b) => a + b;\n";
+    fs::write(lab.repo.join("calc.mjs"), code).unwrap();
+    sh(&lab.repo, &format!("echo '{{\"scripts\":{{\"test\":\"node --test\"}}}}' > package.json; {COMMIT_ALL} calc"));
+    let start = |files: &[&str]| {
+        let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
+        let tests_for = files.iter().map(|file| (*file).to_owned()).collect();
+        lab.runs.create(design, Options { budget_usd: 9.0, review: false, tests_for, ..Options::default() })
+    };
+    let write = |checks: &str| {
+        let test = format!(
+            "import test from \"node:test\"; import assert from \"node:assert\"; import * as c from \"./calc.mjs\"; \
+             test(\"calc\", () => {{ {checks} }});"
+        );
+        fs::write(lab.repo.join("behaviour"), format!("sh:cat > calc.test.mjs <<'E'\n{test}\nE")).unwrap();
+        sh(&lab.repo, &format!("{COMMIT_ALL} behaviour"));
+    };
+    let check = |run: &RunDir, name: &str| {
+        let checks = run.run().unwrap().checks;
+        checks.into_iter().find(|check| check.name == name).unwrap_or_else(|| panic!("no check {name}"))
+    };
+
+    write("c.isAdult(3); c.total(1, 2);");
+    let weak = start(&["calc.mjs"]).unwrap();
+    weak.drive().await.unwrap();
+    let found = check(&weak, "the tests notice mistakes");
+    assert!(found.output.contains("no test failed after 2 of 2 mistakes"), "{}", found.output);
+    assert!(found.output.contains("line 1: `export const isAdult = (age) => age < 18;`"), "{}", found.output);
+
+    write("assert.ok(c.isAdult(18)); assert.equal(c.total(1, 2), 3);");
+    let good = start(&["calc.mjs"]).unwrap();
+    good.drive().await.unwrap();
+    assert_eq!(good.run().unwrap().state, State::Ready, "{:?}", good.run().unwrap().checks);
+    assert!(good.mistakes().unwrap().iter().all(|mistake| mistake.is_noticed));
+    assert_eq!(fs::read_to_string(good.run().unwrap().workspace.join("calc.mjs")).unwrap(), code);
+    let brief = hooks::handle(Event::SessionStart, &good, &Input::default()).unwrap().unwrap().to_string();
+    assert!(brief.contains("- calc.mjs"), "{brief}");
+
+    fs::write(lab.repo.join("behaviour"), "sh:echo '// more' >> calc.mjs").unwrap();
+    sh(&lab.repo, &format!("{COMMIT_ALL} behaviour"));
+    let other = start(&["calc.mjs"]).unwrap();
+    other.drive().await.unwrap();
+    assert!(check(&other, "only tests were changed").output.contains("calc.mjs"));
+    assert!(check(&other, "a test reaches every file").output.contains("calc.mjs"));
+    assert!(start(&["notes.txt", "a", "b", "c", "d", "e"]).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

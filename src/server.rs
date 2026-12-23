@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs::{self, OpenOptions},
     io::Write,
     net::{Ipv4Addr, SocketAddr},
@@ -34,7 +34,9 @@ use crate::{
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::{Certainty, Graph, LinkKey, Node, NodeId},
     health::{Health, examine},
+    learn::{self, Learned, Lesson},
     local::{self, MergePlan, Work},
+    mistakes::Mistake,
     point::{self, Page, Picture},
     preview::Preview,
     progress::Step,
@@ -188,6 +190,8 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/optimise", post(optimise))
         .route("/api/health", get(health))
         .route("/api/rules", get(show_rules).post(save_rules))
+        .route("/api/rules/learn", post(learn_rules))
+        .route("/api/rules/decline", post(decline_rule))
         .route("/api/setup", get(read_setup).post(save_setup))
         .route("/api/setup/draft", post(draft_setup))
         .route("/api/setup/trial", post(try_setup))
@@ -416,13 +420,14 @@ struct RunView {
     is_over_limit: bool,
     progress: Vec<Step>,
     measured: Option<Measured>,
+    mistakes: Option<Vec<Mistake>>,
 }
 
 impl RunView {
     fn of(run: &RunDir) -> Result<Self> {
-        let (progress, measured) = (run.progress(), run.measured());
+        let (progress, measured, mistakes) = (run.progress(), run.measured(), run.mistakes());
         let run = run.run()?;
-        Ok(Self { is_over_limit: run.is_over_limit(), run, progress, measured })
+        Ok(Self { is_over_limit: run.is_over_limit(), run, progress, measured, mistakes })
     }
 }
 
@@ -850,19 +855,30 @@ struct RulesReply {
     rules: Vec<Rule>,
     breaks: Vec<Break>,
     suggestions: Vec<Suggestion>,
+    lessons: Vec<Lesson>,
+    /// How much the user has said about the work of agents, and about how many tasks.
+    remarks: usize,
+    tasks: usize,
+    /// How much of it Claude has read.
+    read: usize,
 }
 
 impl RulesReply {
-    fn of(root: &Path) -> anyhow::Result<Self> {
+    fn of(project: &Project) -> anyhow::Result<Self> {
+        let root = &project.root;
         let rules = Rules::read(root)?;
         let analysis = analyze(root)?;
         let (breaks, suggestions) = (rules.breaks(&analysis)?, rules::suggest(&analysis, &rules));
-        Ok(Self { rules: rules.rules, breaks, suggestions })
+        let remarks = project.runs.remarks()?;
+        let tasks = remarks.iter().map(|remark| &remark.subject).collect::<BTreeSet<_>>().len();
+        let learned = Learned::read(project.runs.folder());
+        let (read, lessons) = (learned.read, learned.open(&rules));
+        Ok(Self { rules: rules.rules, breaks, suggestions, lessons, remarks: remarks.len(), tasks, read })
     }
 }
 
 async fn show_rules(State(project): State<Arc<Project>>) -> Result<Json<RulesReply>, Failure> {
-    Ok(Json(tokio::task::spawn_blocking(move || RulesReply::of(&project.root)).await??))
+    Ok(Json(tokio::task::spawn_blocking(move || RulesReply::of(&project)).await??))
 }
 
 async fn save_rules(
@@ -871,7 +887,31 @@ async fn save_rules(
 ) -> Result<Json<RulesReply>, Failure> {
     let work = move || {
         rules.save(&project.root)?;
-        RulesReply::of(&project.root)
+        RulesReply::of(&project)
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
+async fn learn_rules(State(project): State<Arc<Project>>) -> Result<Json<RulesReply>, Failure> {
+    let work = move || {
+        learn::learn(&project.root, project.runs.folder(), &project.runs.remarks()?)?;
+        RulesReply::of(&project)
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
+#[derive(Deserialize)]
+struct Declined {
+    name: String,
+}
+
+async fn decline_rule(
+    State(project): State<Arc<Project>>,
+    Json(Declined { name }): Json<Declined>,
+) -> Result<Json<RulesReply>, Failure> {
+    let work = move || {
+        learn::decline(project.runs.folder(), &name)?;
+        RulesReply::of(&project)
     };
     Ok(Json(tokio::task::spawn_blocking(work).await??))
 }

@@ -32,7 +32,7 @@ pub struct Rules {
 }
 
 /// Without `from` and `never`, only the agents that build and review can follow it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     /// In the words of the user.
@@ -108,7 +108,7 @@ impl Rule {
         Ok((Side::parse(&self.from)?, Side::parse(&self.never)?, except))
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         ensure!(!self.name.trim().is_empty(), "a rule needs words that say what it is");
         ensure!(self.from.is_empty() == self.never.is_empty(), "`{}` needs both `from` and `never`", self.name);
         if self.is_checked() {

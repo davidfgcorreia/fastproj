@@ -75,6 +75,7 @@ impl Surroundings {
                 workspace,
                 directory: Path::new(&step.dir),
                 shared: data.map(Path::to_owned).into_iter().chain(self.shared()).collect(),
+                instead: None,
                 variables: self.variables.iter().map(|(name, value)| (name.clone(), fill(value, &values))).collect(),
             };
             let output = sandbox.command("sh")?.args(["-c", &fill(&step.command, &values)]).output()?;

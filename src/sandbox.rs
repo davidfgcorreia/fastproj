@@ -61,6 +61,8 @@ pub struct Sandbox<'a> {
     /// Folders outside the worktree that the command may change.
     pub shared: Vec<PathBuf>,
     pub variables: Vec<(String, String)>,
+    /// A file that is shown in the place of another one.
+    pub instead: Option<(&'a Path, &'a Path)>,
 }
 
 impl Sandbox<'_> {
@@ -118,6 +120,10 @@ impl Sandbox<'_> {
         }
         // Rewriting this would point git commands in the worktree at another repository.
         command.arg("--ro-bind").arg(worktree.join(".git")).arg(worktree.join(".git"));
+
+        if let Some((other, real)) = self.instead {
+            command.arg("--ro-bind").arg(other).arg(real);
+        }
 
         command.arg("--clearenv");
         for name in KEPT_VARIABLES {

@@ -27,9 +27,9 @@ function Search(props: Omit<ComponentProps<typeof Palette>, "files">) {
   return <Palette {...props} files={useCode("modules").graph} />;
 }
 
-function Files({ block, onStarted }: { block: string | undefined; onStarted: (run: Run) => void }) {
+function Files({ block, showsHealth, onStarted }: { block: string | undefined; showsHealth: boolean; onStarted: (run: Run) => void }) {
   const { graph, error } = useCode("modules");
-  if (graph) return <FilesView graph={graph} block={block} onStarted={onStarted} />;
+  if (graph) return <FilesView graph={graph} block={block} showsHealth={showsHealth} onStarted={onStarted} />;
   return error ? <main className="message"><h1>Could not read the code</h1><pre>{error}</pre></main> : <Reading />;
 }
 
@@ -63,7 +63,7 @@ export function App() {
       {route.type === "home" && <Home graph={graph} tasks={tasks} store={features} onStarted={started} />}
       {needsGraph && !graph && (error ? <main className="message"><h1>Could not read the code</h1><pre>{error}</pre></main> : <Reading />)}
       {graph && route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={graph} block={route.block} onStarted={started} />}
-      {route.type === "repo" && route.view === "modules" && <Files block={route.block} onStarted={started} />}
+      {route.type === "repo" && route.view === "modules" && <Files block={route.block} showsHealth={route.showsHealth ?? false} onStarted={started} />}
       {graph && route.type === "design" && <DesignView graph={graph} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}
       {route.type === "rules" && <RulesView onStarted={started} />}

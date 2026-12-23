@@ -3,6 +3,7 @@ import { fetchHealth, type Graph, type GraphNode, type Health, type Run } from "
 import { Find } from "./Find";
 import { folderMap, folderOf } from "./folders";
 import type { Drawn } from "./gallery";
+import { go } from "./route";
 import { HealthPanel, marksFrom, OwnHealth } from "./HealthPanel";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
@@ -27,11 +28,10 @@ function List({ title, rows, empty, isTop, onChoose }: { title: string; /** Only
 }
 
 /** The code as a map of folders. A box is a folder, and the arrows say which folders it uses. */
-export function FilesView({ graph, block, onStarted }: { graph: Graph; /** The file to go to first. */ block: string | undefined; onStarted: (run: Run) => void }) {
+export function FilesView({ graph, block, showsHealth, onStarted }: { graph: Graph; /** The file to go to first. */ block: string | undefined; showsHealth: boolean; onStarted: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
   const [target, setTarget] = useState<{ ids: string[]; count: number } | undefined>(block ? { ids: [block], count: 1 } : undefined);
   const live = useLivePages(noApp, true);
-  const [showsHealth, setShowsHealth] = useState(false);
   const [health, setHealth] = useState<Health>();
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -76,8 +76,8 @@ export function FilesView({ graph, block, onStarted }: { graph: Graph; /** The f
       <section className="framed" aria-label="Map of the files">
         <div className="bar">
           <span className="switch" role="group" aria-label="What the map shows">
-            <button aria-pressed={!showsHealth} onClick={() => setShowsHealth(false)}>Folders</button>
-            <button aria-pressed={showsHealth} onClick={() => { setShowsHealth(true); setSelection(undefined); }}>Health</button>
+            <button aria-pressed={!showsHealth} onClick={() => go({ type: "repo", view: "modules" })}>Folders</button>
+            <button aria-pressed={showsHealth} onClick={() => { go({ type: "repo", view: "modules", showsHealth: true }); setSelection(undefined); }}>Health</button>
           </span>
           <Find graph={graph} what="file" onChoose={goTo} />
           <button className="action" onClick={showAll}>Whole project</button>
@@ -109,7 +109,7 @@ export function FilesView({ graph, block, onStarted }: { graph: Graph; /** The f
         </> : <>
           <h2>Your folders as a map</h2>
           <p>Each box is a folder. Point at one to see which folders it uses and which use it. Click it to see its files, and click a file to read it.</p>
-          <List isTop title="Most used files" rows={rows(mostUsed, (node) => `used by ${users(node.id)} files · ${folder(node)}`)} empty="No file uses another." onChoose={goTo} />
+          <List isTop title="Most used files" rows={rows(mostUsed, (node) => `used by ${users(node.id)} ${users(node.id) === 1 ? "file" : "files"} · ${folder(node)}`)} empty="No file uses another." onChoose={goTo} />
           <List isTop title="Largest files" rows={rows(largest([...byId.keys()]).slice(0, FIRST), lines)} empty="" onChoose={goTo} />
         </>}
       </aside>

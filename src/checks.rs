@@ -324,6 +324,15 @@ impl Package {
     }
 
     pub fn run_for(&self, purpose: Purpose, place: &Place, command: &[String]) -> Outcome {
+        self.run_in(purpose, place, command, None)
+    }
+
+    /// Runs it with the first file in the place of the second.
+    pub fn run_with(&self, place: &Place, command: &[String], instead: (&Path, &Path)) -> Outcome {
+        self.run_in(Purpose::Check, place, command, Some(instead))
+    }
+
+    fn run_in(&self, purpose: Purpose, place: &Place, command: &[String], instead: Option<(&Path, &Path)>) -> Outcome {
         let is_offline = if purpose == Purpose::Check { "true" } else { "false" };
         let sandbox = Sandbox {
             purpose,
@@ -335,6 +344,7 @@ impl Package {
                 .into_iter()
                 .chain(place.surroundings.variables.clone())
                 .collect(),
+            instead,
         };
         let process = sandbox.command("timeout").map(|mut process| {
             process.args(["--kill-after=5", TIME_LIMIT_SECONDS]).args(command);
@@ -629,6 +639,16 @@ pub fn is_check_setting(file: &str) -> bool {
         .expect("valid pattern")
     });
     NAME.is_match(file)
+}
+
+/// How to run the tests that can reach a file. The nearest package that has some knows best.
+pub fn test_command<'a>(packages: &'a [Package], file: &str) -> Option<(&'a Package, &'a [String])> {
+    let near = packages.iter().filter(|package| is_inside(file, &package.dir));
+    let of_package = |package: &'a Package| {
+        let is_test = |command: &&Vec<String>| command.iter().any(|word| word == "test" || word == "pytest");
+        Some((package, package.on_finish.iter().find(is_test)?.as_slice()))
+    };
+    near.filter_map(of_package).max_by_key(|(package, _)| package.dir.len())
 }
 
 pub fn is_test(file: &str) -> bool {

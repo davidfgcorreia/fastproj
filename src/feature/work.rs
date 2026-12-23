@@ -290,6 +290,7 @@ impl Features {
                     budget_usd: ticket.budget_usd,
                     team: false,
                     review: true,
+                    ..Options::default()
                 },
                 part,
                 commit: tip.to_owned(),

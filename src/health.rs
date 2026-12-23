@@ -17,6 +17,7 @@ use crate::{
     checks::{is_check_setting, is_test},
     git::git,
     graph::Location,
+    mistakes::OWN_TESTS,
 };
 
 const SINCE: &str = "6 months ago";
@@ -75,10 +76,7 @@ pub fn examine(root: &Path, analysis: &Analysis) -> Result<Health> {
         .filter(|file| fs::metadata(root.join(file)).is_ok_and(|info| info.is_file() && info.len() < TEXT_LIMIT))
         .filter_map(|file| Some((file, fs::read_to_string(root.join(file)).ok()?)))
         .collect();
-    let has_own_tests = |file: &str| {
-        file.ends_with(".rs") && texts.iter().any(|(name, text)| *name == file && text.contains("#[cfg(test)]"))
-    };
-    let tested = tested(analysis, &has_own_tests);
+    let tested = tested(root, analysis)?;
     let users: HashSet<&str> = analysis.modules.links.iter().map(|link| link.key.to.label()).collect();
     // The framework or the server opens these.
     let blocks =
@@ -136,7 +134,10 @@ fn often(mut counts: Vec<usize>) -> usize {
 }
 
 /// Everything that a test loads, directly or through other files.
-fn tested(analysis: &Analysis, has_own_tests: &dyn Fn(&str) -> bool) -> HashSet<String> {
+pub fn tested(root: &Path, analysis: &Analysis) -> Result<HashSet<String>> {
+    let has_own_tests = |file: &str| {
+        file.ends_with(".rs") && fs::read_to_string(root.join(file)).is_ok_and(|text| text.contains(OWN_TESTS))
+    };
     let mut uses: HashMap<&str, Vec<&str>> = HashMap::new();
     for link in &analysis.modules.links {
         uses.entry(link.key.from.label()).or_default().push(link.key.to.label());
@@ -151,7 +152,7 @@ fn tested(analysis: &Analysis, has_own_tests: &dyn Fn(&str) -> bool) -> HashSet<
             }
         }
     }
-    seen.into_iter().map(str::to_owned).collect()
+    Ok(seen.into_iter().map(str::to_owned).collect())
 }
 
 /// Whether people write and change the file by hand.

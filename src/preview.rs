@@ -162,6 +162,7 @@ impl Services {
                 workspace,
                 directory: Path::new(&service.dir),
                 shared: iter::once(data.clone()).chain(surroundings.shared()).collect(),
+                instead: None,
                 variables: surroundings
                     .variables
                     .iter()

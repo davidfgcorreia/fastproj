@@ -53,3 +53,6 @@ aside .findings .row .action { flex: none; }
 .look.difference img + img { mix-blend-mode: difference; }
 aside li dialog .row > * { flex: none; width: auto; margin: 0; }
 aside li dialog .row > :last-child { margin-left: auto; }
+.diffs { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 40px; background: var(--surface); }
+.diffs > * { max-width: 980px; }
+main > .framed > .bar:empty { display: none; }

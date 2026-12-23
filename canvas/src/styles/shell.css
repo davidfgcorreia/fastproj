@@ -153,3 +153,6 @@ aside .notice .action { margin-top: 8px; }
 .tip { position: absolute; translate: -50% calc(-100% - 12px); padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--round); background: var(--raised); box-shadow: var(--float); font-size: 13px; white-space: nowrap; pointer-events: none; }
 .comparison td:is(.failed, .passed) { white-space: normal; }
 .comparison td > .row { margin: 0; }
+.quotes { list-style: none; margin: 8px 0 0; padding: 0; }
+.quotes li { display: block; padding: 8px 0; border-top: 1px solid var(--line); }
+.quotes p { margin: 2px 0 0; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
