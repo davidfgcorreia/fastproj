@@ -1,6 +1,8 @@
 import { Intro } from "./Intro";
 import { ago } from "./ago";
 import { go } from "./route";
+import { TaskCard } from "./TaskCard";
+import { tasksOf } from "./tasks";
 import { verdictOf } from "./verdict";
 import { type ReactNode, useEffect, useState } from "react";
 import { fetchPullRequests, fetchWork, type OpenRequest, type Run, takeIn, takeInWork, type Work } from "./api";
@@ -46,6 +48,9 @@ export function ReviewStart({ runs, onStarted }: { runs: Run[]; onStarted: (run:
     );
   };
   const own = work.value;
+  const isListed = ({ branch }: { branch: string | null }) => (branch === null ? (own?.uncommitted ?? 0) > 0 : own?.branches.some(({ name }) => name === branch));
+  // What was reviewed can be committed or merged since. The review is still worth finding.
+  const earlier = own ? tasksOf(runs, []).filter(({ run }) => run?.source?.type === "local" && !isListed(run.source)) : [];
   return (
     <main className="page">
       <Intro scene="review" title="Look before you keep it" steps={[["Choose code", "Your own branch, what you have not committed, or a pull request."], ["fastproj tries it", "It runs the checks on a copy, and Claude reads the change. That usually costs less than a dollar."], ["You see what it does", "Pages before and after, what can break, and the new version running."]]}>
@@ -59,6 +64,10 @@ export function ReviewStart({ runs, onStarted }: { runs: Run[]; onStarted: (run:
         {own && own.uncommitted > 0 && row("uncommitted", "Uncommitted changes", count(own.uncommitted, "file"), () => takeInWork(null), (source) => source.type === "local" && source.branch === null)}
         {own?.branches.map(({ name, commits, subject }) => row(`branch ${name}`, name, `${count(commits, "commit")}, the last is “${subject}”`, () => takeInWork(name), (source) => source.type === "local" && source.branch === name))}
       </ul>
+      {earlier.length > 0 && <>
+        <h2>Reviewed earlier</h2>
+        <ul className="task-cards">{earlier.map((task) => <TaskCard key={task.id} task={task} isSmall />)}</ul>
+      </>}
       <h2>Open pull requests</h2>
       {requests.error && <p className="quiet">{requests.error}</p>}
       {!requests.value && !requests.error && <p className="quiet">Asking GitHub…</p>}

@@ -35,8 +35,10 @@ function walk(start: string, next: (id: string) => GraphLink[], end: "from" | "t
 const kindOf = (id: string) => id.slice(0, id.indexOf(":"));
 const DEEDS: Record<string, Deed> = { GET: "see", POST: "create", PUT: "change", PATCH: "change", DELETE: "remove" };
 const WORDS: Record<Exclude<Deed, "other">, RegExp> = { see: /list|view|show|table|detail/i, create: /build|add|create|new|sign ?up|register/i, change: /edit|update|change|rename|settings/i, remove: /delete|remove|trash/i };
+/** `Menu (settings/members)` without the place that tells it from other components called `Menu`. */
+export const bareName = (label: string) => label.replace(/ \(.*\)$/, "");
 /** The parts of a name, without what every name has: `ItemsTable` is about items. */
-const partsOf = (id: string) => new Set((id.slice(id.indexOf(":") + 1).match(/[A-Z]?[a-z]+|[A-Z]+/g) ?? []).map((part) => part.toLowerCase().replace(/s$/, "")).filter((part) => part.length > 2 && part !== "api"));
+const partsOf = (id: string) => new Set((bareName(id.slice(id.indexOf(":") + 1)).match(/[A-Z]?[a-z]+|[A-Z]+/g) ?? []).map((part) => part.toLowerCase().replace(/s$/, "")).filter((part) => part.length > 2 && part !== "api"));
 
 /** How well an end fits the name of the block the trail is about. */
 function fit(id: string, { id: table, via, deed }: Pick<End, "id" | "via" | "deed">): number {
@@ -76,6 +78,20 @@ export function trailsOf({ links }: ShownGraph, id: string): Trails {
   // A deed that writes is about what it writes. What it reads on the way is a detail.
   const isDetail = ({ deed, does }: End) => (does === "reads" && deed !== "see" && deed !== "other" ? 1 : 0);
   return { starts: pages(above), ends: [...ends.values()].sort((a, b) => fit(id, b) - fit(id, a) || order[a.does] - order[b.does] || isDetail(a) - isDetail(b) || a.trail.length - b.trail.length || a.key.localeCompare(b.key)) };
+}
+
+/** What is on the same screen as a block and does what the name of the block says: `CreateLinkButton` only opens a `LinkBuilder`. */
+export type Near = { id: string; end: End };
+export function nearTo(graph: ShownGraph, id: string): Near[] {
+  const shown = graph.links.filter(({ kind, change }) => kind === "renders" && change !== "removed");
+  const parents = new Set(shown.filter(({ to }) => to === id).map(({ from }) => from));
+  const beside = new Set(shown.filter(({ from, to }) => parents.has(from) && to !== id).map(({ to }) => to));
+  const found = [...beside].flatMap((other): Near[] => {
+    const end = trailsOf(graph, other).ends.filter((end) => end.via !== "").sort((a, b) => fit(id, b) - fit(id, a))[0];
+    return end && fit(id, end) > 0 ? [{ id: other, end }] : [];
+  });
+  // `POST /api/links` is more about a link than `POST /api/links/:id/transfer`.
+  return found.sort((a, b) => fit(id, b.end) - fit(id, a.end) || a.end.via.length - b.end.via.length || a.end.trail.length - b.end.trail.length).slice(0, 3);
 }
 
 /** A page that goes all the way to the data and is quickly explained. `isLiked` is what makes one page better than another. */

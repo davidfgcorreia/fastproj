@@ -1,5 +1,6 @@
 import type { GraphNode, PointedAt } from "./api";
 import { type ShownGraph, visualOnly } from "./simplify";
+import { bareName } from "./trail";
 
 /**
  * The components of the project that are around what was chosen, the nearest first. Those of libraries are not on the map.
@@ -7,8 +8,8 @@ import { type ShownGraph, visualOnly } from "./simplify";
  */
 export function componentsOf(pick: PointedAt, graph: ShownGraph): GraphNode[] {
   const shared = visualOnly(graph);
-  const rank = (node: GraphNode) => (shared.has(node.id) ? pick.components.length : 0) + pick.components.indexOf(node.label);
-  return graph.nodes.filter((node) => node.kind === "component" && pick.components.includes(node.label)).sort((a, b) => rank(a) - rank(b));
+  const rank = (node: GraphNode) => (shared.has(node.id) ? pick.components.length : 0) + pick.components.indexOf(bareName(node.label));
+  return graph.nodes.filter((node) => node.kind === "component" && pick.components.includes(bareName(node.label))).sort((a, b) => rank(a) - rank(b));
 }
 
 /** What the agent is told about the place, after what the user wrote. */

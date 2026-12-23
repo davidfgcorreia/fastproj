@@ -223,8 +223,20 @@ Each page was held against three questions: which question of the developer does
 | Speed | Which page is slow today? | Began with an empty form, although every check of a task had measured pages. It now begins with those numbers, the slowest first, and measures all pages of the last commit in one go. |
 | Rules, Proofs | What can no longer go wrong? | Two rare pages about one thing. They are part of *Safety net*. |
 | Safety net (new) | Can I trust what comes back? | Shows what the checks and the reviewer stopped, what runs on every change, and which parts of the project nothing checks. |
-| Setup | How does my app start? | Kept, as the last one. |
+| Setup | What can fastproj do with my app? | Began with the raw file. It now says what works, what is not proven and what is missing. It offered to add a way to sign in when it could sign in already. The file is folded below. |
 
 The sidebar went from eleven pages to eight. All old addresses still work.
 
 *Safety net* counts a check once for each task, however often it sent the agent back. It reads this from the record of each task, so it knows what happened before the page existed. A problem in the environment of a test counts as well, because nothing can tell it from a real one.
+
+### What a new tester found in the new version (2026-12-23)
+
+A tester who knew nothing about the changes used all pages on two projects. Pages that have something to show scored 7 to 9. On a project without tasks and without a setup, Speed, Review and Proofs still scored 2 or 3 for "I want to use this". Proofs stayed weak on both.
+
+The worst finding was about the map. A tag such as `<LinkBuilder />` was linked to the first component with that name anywhere in the project, and components with one name were one block. On dub, about 320 of 2,824 links between components were wrong, and 206 of those were tags of libraries, such as `<Link>` of Next.js. A tag now stands for a component in its own file, then for one that the file uses, then for the only one in a file that it uses something from. Anything else comes from a library and makes no link. Compared with the import lines of dub, this keeps every right link but three. Those three get their component from their caller.
+
+The component that most files use keeps the bare name, and the others say where they are: `LinkBuilder (links/[...link])`. When another one becomes the most used, their names change, and a review then shows them as removed and added.
+
+*Follow the data* no longer draws a way that does not fit the name of the block. It offers what is on the same screen and does fit. `CreateLinkButton` leads to `LinkBuilder` and `POST /api/links`.
+
+Known gaps: *Proofs* gives nothing for free. The code of a step is cut on the right. *Design a feature* and *Architecture* look alike. A table such as `DefaultDomains` is under *Other*.

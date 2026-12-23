@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{fs, path::Path, process::Command};
 
 use axum::{
     body::Body,
@@ -67,4 +67,29 @@ async fn the_safety_net_knows_the_checks_of_each_part() {
         "{net}"
     );
     assert_eq!(net["stops"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn setup_opens_when_the_file_is_broken_and_says_what_it_can_do_when_it_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    let commit = "git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m first";
+    assert!(Command::new("sh").args(["-c", commit]).current_dir(&repo).status().unwrap().success());
+    let router = router(Project::open(&repo, &dir.path().join("data")).unwrap(), "secret".into());
+    let setup = async |toml: &str| -> serde_json::Value {
+        fs::write(repo.join("fastproj.toml"), toml).unwrap();
+        let request = Request::get("/api/setup").header(LOCAL.0, LOCAL.1).header(KEY.0, KEY.1);
+        let reply = router.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        serde_json::from_slice(&axum::body::to_bytes(reply.into_body(), usize::MAX).await.unwrap()).unwrap()
+    };
+    let broken = setup("[[service]]").await;
+    assert!(broken["problem"].as_str().unwrap().contains("unknown field"), "{broken}");
+    let service = "[[services]]\nname = \"web\"\ncommand = \"true\"\n";
+    let known = setup(&format!("{service}[[sign_in]]\ndo = \"visit\"\npath = \"/login\"\n")).await;
+    assert_eq!(
+        (&known["services"], &known["way_in"], &known["is_committed"]),
+        (&serde_json::json!(["web"]), &"file".into(), &false.into())
+    );
+    assert_eq!(setup(service).await["way_in"], "unknown");
 }

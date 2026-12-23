@@ -15,9 +15,10 @@ export function useSimplified<G extends ShownGraph>(whole: G, kept: string[] = [
     const chosen = showsVisual ? whole : without(whole, visual);
     return showsShared ? chosen : withoutShared(chosen);
   }, [whole, visual, showsVisual, showsShared]);
-  const hidden = (showsVisual ? 0 : visual.size) + (showsShared ? 0 : shared.length);
+  const hidden = [[showsVisual ? 0 : visual.size, "component"], [showsShared ? 0 : shared.length, "link"]] as const;
+  const told = hidden.filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}${count === 1 ? "" : "s"}`).join(" and ");
   const notice = visual.size + shared.length > 0 && (
-    <Menu className="action plain" title="What the map leaves out" label={<><Icon name="options" />Display{hidden > 0 && <small>{hidden} small things hidden</small>}</>}>
+    <Menu className="action plain" title="What the map leaves out" label={<><Icon name="options" />Display{told && <small>{told} hidden</small>}</>}>
       <div className="options">
         {visual.size > 0 && (
           <label><input type="checkbox" checked={showsVisual} onChange={(event) => setShowsVisual(event.target.checked)} /><span>Purely visual components<small>{visual.size} that load no data, such as buttons and icons</small></span></label>

@@ -43,6 +43,11 @@ impl Edge {
         Self { source, target, kind: "references".to_owned(), line: Some(line), synthesized_by: None }
     }
 
+    /// Whether the code itself says so. The others are found by looking for a name that fits.
+    pub fn is_direct(&self) -> bool {
+        self.synthesized_by.is_none()
+    }
+
     pub fn is_render(&self) -> bool {
         self.synthesized_by.as_deref() == Some("jsx-render")
     }

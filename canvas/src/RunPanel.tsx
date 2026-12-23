@@ -1,5 +1,5 @@
 import { ActivityFeed } from "./ActivityFeed";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Mistakes } from "./Mistakes";
 import { ProvenList } from "./PromiseItem";
 import { type Activity, checkRun, type CheckResult, deleteRun, nextLimit, raiseLimit, type FileDiff, type Reached, type Results, type Run } from "./api";
@@ -14,6 +14,7 @@ import { relative } from "./paths";
 import { ReachList } from "./Reach";
 import { Working } from "./Working";
 import { Prose } from "./Prose";
+import { storyOf } from "./story";
 import { Team } from "./Team";
 import { isInProgress } from "./states";
 import { Answer } from "./Answer";
@@ -107,6 +108,7 @@ export function RunPanel({ onTry, isOnlyNew, run, usual, notes, files, reached, 
   tables: string[];
 }) {
   const { state, workspace } = run;
+  const { said } = useMemo(() => storyOf(activity.items, workspace), [activity.items, workspace]);
   const open = run.checks.filter(({ passed }) => !passed);
   const passed = run.checks.filter((check) => check.passed);
   const list = (checks: CheckResult[]) => <ul className="checks">{checks.map((check) => <Check key={check.name} check={check} workspace={workspace} />)}</ul>;
@@ -125,6 +127,7 @@ export function RunPanel({ onTry, isOnlyNew, run, usual, notes, files, reached, 
     <>
       <h2>{run.design.title}</h2>
       <Answer run={run} results={results} tables={tables} files={files?.length} onTry={onTry} />
+      {!run.source && said && <><h3>What the agent says about it</h3><blockquote className="own-words"><Prose text={said} /></blockquote></>}
       {state.name === "needs-you" && state.reason.trim() !== verdictOf(run).why && <details><summary>What stopped it</summary><pre className="reason">{relative(state.reason, workspace)}</pre></details>}
       {run.is_over_limit && !run.part?.ticket && <RaiseLimit run={run} onChange={onChange} />}
       {state.name === "needs-you" && run.source && run.checks.length === 0 && <TryAgain run={run} onChange={onChange} />}

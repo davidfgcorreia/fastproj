@@ -2,6 +2,7 @@ import { Icon } from "./Icons";
 import { useState } from "react";
 import type { Circle, FileHealth, Health, Run } from "./api";
 import type { Mark } from "./marks";
+import { fileName } from "./paths";
 import { TaskForm } from "./TaskForm";
 
 const FIRST = 6;
@@ -39,7 +40,7 @@ function Files({ title, about, files, note, onChoose }: { title: string; about: 
       <summary><b>{title}</b> <span className="quiet">{files.length}</span></summary>
       <p className="quiet">{about}</p>
       <ul>{(showsAll ? files : files.slice(0, FIRST)).map((file) => (
-        <li key={file.file}><button title={file.file} onClick={() => onChoose(file.file)}>{nameOf(file.file)}<small className="quiet">{note(file)}</small></button></li>
+        <li key={file.file}><button title={file.file} onClick={() => onChoose(file.file)}>{fileName(file.file)}<small className="quiet">{note(file)}</small></button></li>
       ))}</ul>
       {!showsAll && files.length > FIRST && <button className="action" onClick={() => setShowsAll(true)}>Show {files.length - FIRST} more</button>}
     </details>
@@ -54,12 +55,12 @@ function Circles({ circles, onChoose, onStarted }: { circles: Circle[]; onChoose
   return (
     <details className="group">
       <summary><b>Folders that use each other in a circle</b> <span className="quiet">{circles.length}</span></summary>
-      <p className="quiet">To open a circle, only the uses below have to go.</p>
+      <p className="quiet">Only the uses below have to go, and the folders stand on their own.</p>
       {(showsAll ? circles : circles.slice(0, FIRST)).map((circle, index) => (
         <details key={circle.folders.join(" ")}>
           <summary title={circle.folders.join(" → ")}>{describe(circle)}</summary>
           <ul>{circle.closing.map(({ from, to, location }) => (
-            <li key={`${from} ${to}`}><button onClick={() => onChoose(from)}>{nameOf(from)} <em>uses</em> {nameOf(to)}<small className="quiet">{from}:{location.line}</small></button></li>
+            <li key={`${from} ${to}`}><button onClick={() => onChoose(from)}>{fileName(from)} <em>uses</em> {fileName(to)}<small className="quiet">{from}:{location.line}</small></button></li>
           ))}</ul>
           {asking === index
             ? <TaskForm title={`Open the circle ${circle.folders.map(nameOf).join(", ")}`} goal={goal(circle)} onStarted={onStarted} onCancel={() => setAsking(undefined)} />
@@ -78,10 +79,10 @@ function MissingTests({ files, onStarted }: { files: FileHealth[]; onStarted: (r
   const [isAsking, setIsAsking] = useState(false);
   const chosen = files.filter((file) => file.is_untested && !file.is_unused).slice(0, MOST_AT_ONCE).map(({ file }) => file);
   if (chosen.length === 0) return null;
-  if (isAsking) return <TaskForm title={`Test ${chosen.map(nameOf).join(", ")}`} goal={testGoal(chosen)} testsFor={chosen} onStarted={onStarted} onCancel={() => setIsAsking(false)} />;
+  if (isAsking) return <TaskForm title={`Test ${chosen.map(fileName).join(", ")}`} goal={testGoal(chosen)} testsFor={chosen} onStarted={onStarted} onCancel={() => setIsAsking(false)} />;
   return (
     <div className="panel-offer">
-      <p>{chosen.length === 1 ? "The most urgent file without a test is" : `The ${chosen.length} most urgent files without a test are`} {chosen.map(nameOf).join(", ")}.</p>
+      <p>{chosen.length === 1 ? "The most urgent file without a test is" : `The ${chosen.length} most urgent files without a test are`} {chosen.map(fileName).join(", ")}.</p>
       <button className="action primary" onClick={() => setIsAsking(true)}><Icon name="sparkle" />Let an agent write the tests…</button>
       <p><small className="quiet">You set the limit before it starts.</small></p>
     </div>
@@ -99,12 +100,12 @@ export function HealthPanel({ health: { files, circles }, usersOf, onChoose, onS
   const first = mostUrgent(files, usersOf);
   return (
     <>
-      <p>Each box is a folder. The redder it is, the more often its code changes, breaks, or is used without a test. Click one to see its files.</p>
+      <p>Each box is a folder. It is redder when files in it have no test, are long, or were often changed and fixed. Click one to see its files.</p>
       <div className="scale" aria-hidden="true"><span>Fine</span>{[0, 1, 2, 3].map((heat) => <i key={heat} data-heat={heat} />)}<span>Look here first</span></div>
       {first.length > 0 && <>
         <h3>Look at these first</h3>
         <ol className="first-files">{first.map((file) => (
-          <li key={file.file}><button title={file.file} onClick={() => onChoose(file.file)}><b>{nameOf(file.file)}</b><small>{reasons(file, usersOf(file.file)).join(", ")}</small></button></li>
+          <li key={file.file}><button title={file.file} onClick={() => onChoose(file.file)}><b>{fileName(file.file)}</b><small>{reasons(file, usersOf(file.file)).join(", ")}</small></button></li>
         ))}</ol>
         <p className="quiet">“No test” means that no test loads the file. A test that only talks to the running app is not seen here.</p>
         <MissingTests files={first} onStarted={onStarted} />

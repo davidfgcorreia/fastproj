@@ -9,7 +9,7 @@ import { fit, wordsOf } from "../src/fit";
 import { layout } from "../src/layout";
 import { compare, groupsOf, pointsOf } from "../src/attempts";
 import { componentsOf, describePick, titleOf } from "../src/point";
-import { blocksOn, trailsOf } from "../src/trail";
+import { blocksOn, fitsName, nearTo, trailsOf } from "../src/trail";
 import { onlyNew } from "../src/since";
 import { newsIn } from "../src/news";
 import type { Task } from "../src/tasks";
@@ -27,6 +27,7 @@ import { tasksOf } from "../src/tasks";
 import { heatIn } from "../src/marks";
 import { verdictOf } from "../src/verdict";
 import { ago } from "../src/ago";
+import { worksIn } from "../src/works";
 import { visualOnly, without, withoutShared } from "../src/simplify";
 import { exampleOf } from "../src/trail";
 import { blamed, codeChange, dotsOf } from "../src/speeds";
@@ -111,6 +112,25 @@ test("work that nobody drew marks the blocks of the files it changes", () => {
   const shown = touched(graph, [used("x", "Edit", "a.tsx"), used("x", "Edit", "many.tsx")], "/w");
   expect(shown.nodes.filter(({ change }) => change).map(({ id }) => id)).toEqual(["a"]);
   expect(touched(graph, [used("x", "Read", "a.tsx")], "/w").nodes.some(({ change }) => change)).toBe(false);
+});
+
+test("setup only calls something proven that fastproj has done", () => {
+  const facts = { toml: "x", problem: null, services: ["api", "web"], containers: ["db"], browser_tests: [], way_in: "demo" as const, is_committed: false };
+  expect(worksIn(facts, 3).map(({ isGood }) => isGood)).toEqual([true, true, false, false]);
+  expect(worksIn(facts, 0)[0]).toMatchObject({ isGood: false, note: expect.stringContaining("api and web, with db") });
+  const [start, wayIn] = worksIn({ ...facts, way_in: "unknown" }, 0, "/login");
+  expect([start?.isGood, wayIn?.note.includes("/login")]).toEqual([true, true]);
+  expect(worksIn({ ...facts, way_in: "unknown", is_committed: true }, 3).filter(({ ask }) => ask)).toHaveLength(1);
+});
+
+test("a button that only opens something leads to what it opens", () => {
+  const link = (from: string, to: string, kind: GraphLink["kind"]): GraphLink => ({ from, to, kind, certainty: "proven", evidence: [] });
+  const graph = { nodes: [], links: [
+    link("page:/links", "component:CreateLinkButton", "renders"), link("page:/links", "component:LinkBuilder (ui/links)", "renders"), link("page:/links", "component:Help", "renders"),
+    link("component:CreateLinkButton", "endpoint:POST /api/billing", "http"), link("component:LinkBuilder (ui/links)", "endpoint:POST /api/links", "http"), link("component:Help", "endpoint:GET /api/help", "http"),
+  ] };
+  expect(fitsName("component:CreateLinkButton", trailsOf(graph, "component:CreateLinkButton").ends[0]!)).toBe(false);
+  expect(nearTo(graph, "component:CreateLinkButton").map(({ id, end }) => [id, end.via])).toEqual([["component:LinkBuilder (ui/links)", "endpoint:POST /api/links"]]);
 });
 
 test("agents are shown at the block whose name fits the file", () => {

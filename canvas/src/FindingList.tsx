@@ -35,7 +35,7 @@ export function FindingList({ run, findings, onResults, onChange, onOpenFile }: 
     <>
       <h3>What the review found</h3>
       {findings.problem
-        ? <><p className="failed">The code was not reviewed.</p><pre className="reason">{findings.problem}</pre></>
+        ? <><p className="failed">No second agent has read this code. Its answer could not be used, so look at the changes yourself.</p><details><summary>What went wrong</summary><pre className="reason">{findings.problem}</pre></details></>
         : null}
       {!findings.problem && open.length === 0 && <p className="passed">Nothing left to look at.</p>}
       <ul className="findings">{open.map((finding) => (

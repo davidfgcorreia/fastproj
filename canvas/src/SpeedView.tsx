@@ -102,7 +102,7 @@ function Now({ history, onStarted, onError }: { history: SpeedHistory; onStarted
   return (
     <section>
       <div className="row"><h2>Your pages today</h2>{history.can_run && history.doing === null && <button className={`action${now.length === 0 || unknown > 0 ? " primary" : ""}`} onClick={() => void measureSpeed(history.pages.slice(0, MOST_NOW), 1).catch(onError)}>{now.length === 0 ? "Measure my pages" : "Measure them all now"}</button>}</div>
-      {slowest && <p className="quiet">{feelOf(slowest.speed.shown) === "fast" ? `All of them feel fast. The slowest is ${slowest.page}.` : `${slowest.page} is the slowest, and people notice it.`} The time until the main content shows, and the thin line goes from the fastest load to the slowest.</p>}
+      {slowest && <p className="quiet">{feelOf(slowest.speed.shown) === "fast" ? `All of them feel fast. The slowest is ${slowest.page}.` : `${slowest.page} is the slowest, and people notice it.`} The time until the main content shows, and the thin line goes from the fastest load to the slowest. A task measures while its tests need the computer too, so its numbers are higher.</p>}
       {now.length === 0 && <p className="quiet">fastproj starts your last commit, opens every page a few times and puts the slowest on top. It is free.</p>}
       <ol className="now">{now.map((it) => {
         const { page, speed, at, task, behind } = it;

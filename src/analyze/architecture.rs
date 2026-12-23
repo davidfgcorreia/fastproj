@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+};
 
 use super::{
     bundles::{Bundles, Unused},
@@ -105,6 +108,8 @@ struct Functions<'a> {
     /// The constants and variables of each file.
     values: HashMap<&'a str, Vec<&'a Symbol>>,
     used_by_file: HashSet<(&'a str, &'a str)>,
+    /// The files that each file uses something from.
+    files_used: HashSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Functions<'a> {
@@ -119,12 +124,10 @@ impl<'a> Functions<'a> {
         for symbol in symbols.sorted().into_iter().filter(|symbol| symbol.is_value()) {
             values.entry(symbol.file.as_str()).or_default().push(symbol);
         }
-        let used_by_file = symbols
-            .edges
-            .iter()
-            .filter_map(|edge| Some((symbols.get(&edge.source)?.file.as_str(), edge.target.as_str())))
-            .collect();
-        Self { by_file, by_name, values, used_by_file }
+        let direct = || symbols.edges.iter().filter(|edge| edge.is_direct()).filter_map(|edge| symbols.ends(edge));
+        let used_by_file = direct().map(|(source, target)| (source.file.as_str(), target.id.as_str())).collect();
+        let files_used = direct().map(|(source, target)| (source.file.as_str(), target.file.as_str())).collect();
+        Self { by_file, by_name, values, used_by_file, files_used }
     }
 
     /// The innermost function around a line, or the value it belongs to, as in `const GET = withUser(async () => ...)`.
@@ -135,6 +138,23 @@ impl<'a> Functions<'a> {
             around.min_by_key(|symbol| symbol.end - symbol.start).copied()
         };
         innermost(&self.by_file).or_else(|| innermost(&self.values))
+    }
+
+    /// The component that a tag in `file` stands for. CodeGraph takes any component whose name fits `found`.
+    ///
+    /// `None` when nothing in the file leads to one with that name. The tag then comes from a library, such as `<Link>`.
+    fn rendered(&self, file: &str, found: &'a Symbol) -> Option<&'a Symbol> {
+        if !found.is_function() {
+            return Some(found);
+        }
+        let named = &self.by_name[found.name.as_str()];
+        let imported = |symbol: &&&Symbol| self.used_by_file.contains(&(file, symbol.id.as_str()));
+        if let Some(symbol) = named.iter().find(|symbol| symbol.file == file).or_else(|| named.iter().find(imported)) {
+            return Some(symbol);
+        }
+        // A hook can hand it out, as in `const { Dialog } = useDialog()`.
+        let mut near = named.iter().filter(|symbol| self.files_used.contains(&(file, symbol.file.as_str())));
+        near.next().filter(|_| near.next().is_none()).copied()
     }
 
     /// The function `name` as seen from `file`: defined there, then imported there, then the only one with that name.
@@ -176,6 +196,53 @@ fn held_components(symbols: &SymbolGraph, functions: &Functions, facts: &Facts) 
         }
     }
     edges
+}
+
+/// Words that say nothing about what is in a file.
+const PLAIN_FILES: [&str; 6] = ["index", "page", "page-client", "client", "layout", "route"];
+
+/// What to call each component, by the id of its symbol. One name can stand for different components.
+///
+/// The one that most files use has the bare name. The others say where they are, as in `Menu (settings/members)`.
+fn component_names(rendered: &[(&Symbol, &Symbol)]) -> HashMap<String, String> {
+    let mut files_of = BTreeMap::<&str, BTreeMap<(&str, &str), HashSet<&str>>>::new();
+    for (source, target) in rendered {
+        let component = (target.file.as_str(), target.id.as_str());
+        files_of.entry(&target.name).or_default().entry(component).or_default().insert(&source.file);
+    }
+    let mut names = HashMap::new();
+    for (name, components) in files_of {
+        let mut components: Vec<_> = components.into_iter().collect();
+        components.sort_by_key(|(_, users)| Reverse(users.len()));
+        let mut taken = HashSet::new();
+        for (index, ((file, id), _)) in components.into_iter().enumerate() {
+            let label = match index {
+                0 => name.to_owned(),
+                _ => places(file)
+                    .map(|place| format!("{name} ({place})"))
+                    .find(|label| !taken.contains(label))
+                    .unwrap_or_else(|| format!("{name} ({file} {index})")),
+            };
+            taken.insert(label.clone());
+            names.insert(id.to_owned(), label);
+        }
+    }
+    names
+}
+
+/// Ways to say where a file is, the shortest first: `settings/members`, then `app/settings/members`.
+fn places(file: &str) -> impl Iterator<Item = String> {
+    let (folders, name) = file.rsplit_once('/').unwrap_or(("", file));
+    let stem = name.split('.').next().unwrap_or(name);
+    let own = (!PLAIN_FILES.contains(&stem)).then_some(stem);
+    // Next.js groups such as `(dashboard)` are not part of any address.
+    let parts: Vec<_> = folders
+        .split('/')
+        .filter(|part| !part.is_empty() && !part.starts_with('('))
+        .chain(own)
+        .map(str::to_owned)
+        .collect();
+    (2..=parts.len().max(2)).map(move |length| parts[parts.len().saturating_sub(length)..].join("/"))
 }
 
 pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
@@ -237,10 +304,29 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         }
     }
 
+    let ends = |edge| {
+        let (source, target) = symbols.ends(edge)?;
+        let target = if edge.is_render() { functions.rendered(&source.file, target)? } else { target };
+        Some((source, target))
+    };
+    // A list of tabs or columns holds components, and something else renders them.
+    let is_held = |edge: &Edge, source: &Symbol, target: &Symbol| {
+        edge.kind == "references" && source.is_value() && target.is_component()
+    };
+    let is_shown = |edge: &Edge, source: &Symbol, target: &Symbol| {
+        (edge.is_render() || is_held(edge, source, target)) && !page_symbols.contains(target.id.as_str())
+    };
+    let shown = symbols
+        .edges
+        .iter()
+        .chain(&held)
+        .filter_map(|edge| ends(edge).filter(|(source, target)| is_shown(edge, source, target)));
+    let names = component_names(&shown.collect::<Vec<_>>());
+
     let mut steps = HashMap::<&str, Vec<Step>>::new();
     let mut unresolved = Vec::new();
     for edge in symbols.edges.iter().chain(&held) {
-        let Some((source, target)) = symbols.ends(edge) else { continue };
+        let Some((source, target)) = ends(edge) else { continue };
         let location = Location { file: source.file.clone(), line: edge.line.unwrap_or(source.start) };
         // CodeGraph reads a method it cannot see as GET.
         if endpoint_of_route.contains_key(target.id.as_str())
@@ -248,15 +334,13 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         {
             continue;
         }
-        // A list of tabs or columns holds components, and something else renders them.
-        let is_held = edge.kind == "references" && source.is_value() && target.is_component();
-        let certainty = if is_held { Certainty::Guessed } else { Certainty::Proven };
+        let certainty = if is_held(edge, source, target) { Certainty::Guessed } else { Certainty::Proven };
         let (to, kind) =
             if let Some(endpoint) = endpoint_of_route.get(target.id.as_str()).filter(|_| edge.kind == "calls") {
                 (endpoint.clone(), LinkKind::Http)
-            } else if (edge.is_render() || is_held) && !page_symbols.contains(target.id.as_str()) {
+            } else if is_shown(edge, source, target) {
                 let defined = Location { file: target.file.clone(), line: target.start };
-                let id = blocks.add(NodeKind::Component, &target.name, &target.language, defined, Some(target));
+                let id = blocks.add(NodeKind::Component, &names[&target.id], &target.language, defined, Some(target));
                 (id, LinkKind::Renders)
             } else {
                 continue;

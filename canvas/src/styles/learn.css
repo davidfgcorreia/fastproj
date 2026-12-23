@@ -168,7 +168,7 @@
 .how-far li[data-at="now"] { border-color: var(--focus); color: var(--ink); }
 .now-doing { display: flex; align-items: baseline; gap: 9px; margin: 14px 0 8px; font-weight: 600; overflow-wrap: anywhere; }
 .now-doing::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--focus); animation: pulse 1.6s ease-in-out infinite; }
-.working blockquote { margin: 8px 0 14px; padding: 10px 14px; border-radius: var(--round-large); background: var(--sunken); overflow-wrap: anywhere; }
+:is(.working blockquote, .own-words) { margin: 8px 0 14px; padding: 10px 14px; border-radius: var(--round-large); background: var(--sunken); overflow-wrap: anywhere; }
 
 /* The safety net */
 .stops summary { display: flex; align-items: center; gap: 12px; }
@@ -207,3 +207,20 @@
 .task-card[data-small="true"] .says > small { grid-area: 1 / 2; }
 .task-card[data-small="true"] .verdict-line { grid-column: 1 / -1; }
 .task-card em { color: var(--muted); font-style: normal; font-weight: 460; }
+
+/* Setup */
+.works { margin: 12px 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--round-large); background: var(--raised); }
+.works li { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
+.works li + li { border-top: 1px solid var(--line); }
+.works li > .icon { flex: none; width: 20px; height: 20px; color: var(--changed); }
+.works li[data-good="true"] > .icon { color: var(--added); }
+.works li > span { flex: 1; min-width: 0; }
+.works b { font-weight: 580; }
+.works small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+
+/* Another block that a trail can go through */
+.near { display: block; width: 100%; margin: 0 0 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--round); background: var(--raised); text-align: left; overflow-wrap: anywhere; }
+.near:hover { border-color: var(--edge); }
+.near b { font-weight: 580; }
+.near small { display: block; color: var(--muted); }
+.own-words { max-height: 230px; overflow: auto; }

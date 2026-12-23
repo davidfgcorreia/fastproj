@@ -1,3 +1,4 @@
+import { momentOf } from "../tasks";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildFeature, createFeature, createTickets, deleteFeature, type Design, type Feature, type Graph, pauseFeature, resumeFeature, type Run, say, saveDesign, stopThinking, unplanFeature,
@@ -316,7 +317,7 @@ export function DesignView({ graph: whole, runs, store, id }: { graph: Graph; ru
             <Transcript feature={feature} onChange={store.replace} />
           </> : <>
             {unfinished.length > 0 && <><h2>Go on with your design</h2><div className="offers">{unfinished.map((feature) => (
-              <button key={feature.id} className="offer" onClick={() => go({ type: "design", id: feature.id })}><Icon name="changed" /><span><b>{titleOf(feature)}</b><small>{STAGES[feature.stage.name]}</small></span><Icon name="next" /></button>
+              <button key={feature.id} className="offer" onClick={() => go({ type: "design", id: feature.id })}><Icon name="changed" /><span><b>{titleOf(feature)}</b><small>{STAGES[feature.stage.name]}, started {momentOf(feature.created_at)}</small></span><Icon name="next" /></button>
             ))}</div></>}
             <Scene name="design" />
             <h2>Draw what you want, then let agents build it</h2>
@@ -327,7 +328,7 @@ export function DesignView({ graph: whole, runs, store, id }: { graph: Graph; ru
             </ol>
             <p className="quiet">About one part of the app? Click a box or the name of a row first. The map finds the place for each block by itself.</p>
             {older.length > 0 && <><h3>Your other features</h3><ul>{older.map((feature) => (
-              <li key={feature.id}><button onClick={() => go({ type: "design", id: feature.id })}>{titleOf(feature)}<small className="quiet">{STAGES[feature.stage.name]}</small></button></li>
+              <li key={feature.id}><button onClick={() => go({ type: "design", id: feature.id })}>{titleOf(feature)}<small className="quiet">{STAGES[feature.stage.name]}, started {momentOf(feature.created_at)}</small></button></li>
             ))}</ul></>}
           </>)}
         </div>

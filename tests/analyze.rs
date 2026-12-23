@@ -418,3 +418,46 @@ fn a_block_renders_what_is_in_the_columns_it_hands_to_a_table() {
     assert_eq!(targets(&graph, "component:List"), ["component:Done Guessed", "component:Table Proven"]);
     assert_eq!(targets(&graph, "component:Other"), ["component:Table Proven"]);
 }
+
+#[test]
+fn a_tag_stands_for_the_component_that_its_file_leads_to() {
+    let graph = graph_of(&[
+        ("package.json", r#"{"dependencies":{"next":"15","react":"19"}}"#),
+        (
+            "app/a/[id]/page.tsx",
+            "function Dialog() { fetch('/api/other', { method: 'POST' }); return <p />; }\nexport default function A() { return <Dialog />; }",
+        ),
+        (
+            "app/b/page.tsx",
+            "import Link from 'next/link';\nimport { useDialog } from '../../ui/dialog';\nexport default function B() { const { Dialog } = useDialog(); return <div><Link href='/' /><Dialog /></div>; }",
+        ),
+        (
+            "ui/dialog.tsx",
+            "export function Dialog() { fetch('/api/dialog', { method: 'POST' }); return <p />; }\nexport function useDialog() { return { Dialog }; }",
+        ),
+        ("ui/link.tsx", "export function Link() { return <svg />; }"),
+        ("ui/icons.tsx", "import { Link } from './link';\nexport function Icons() { return <Link />; }"),
+        (
+            "app/c/page.tsx",
+            "import { Icons } from '../../ui/icons';\nexport default function C() { return <Icons />; }",
+        ),
+        ("app/api/dialog/route.ts", "export async function POST() { return Response.json({}); }"),
+        ("app/api/other/route.ts", "export async function POST() { return Response.json({}); }"),
+    ]);
+    let shown = |from: &str| {
+        let links =
+            graph.links.iter().filter(|link| link.key.kind == LinkKind::Renders && link.key.from.to_string() == from);
+        links.map(|link| link.key.to.clone()).collect::<Vec<_>>()
+    };
+    let requested = |from: &[fastproj::graph::NodeId]| {
+        from.iter().flat_map(|id| targets(&graph, &id.to_string())).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        requested(&shown("page:/b")),
+        ["endpoint:POST /api/dialog Proven"],
+        "and `Link` of Next.js is not the icon"
+    );
+    assert_eq!(requested(&shown("page:/a/:id")), ["endpoint:POST /api/other Proven"]);
+    assert_eq!(shown("component:Icons").len(), 1);
+    assert_ne!(shown("page:/a/:id"), shown("page:/b"));
+}

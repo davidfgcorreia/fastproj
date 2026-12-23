@@ -1,3 +1,4 @@
+import { fileName } from "./paths";
 import { useEffect, useMemo, useState } from "react";
 import { fetchHealth, type Graph, type GraphNode, type Health, type Run } from "./api";
 import { Find } from "./Find";
@@ -58,7 +59,7 @@ export function FilesView({ graph, block, onStarted }: { graph: Graph; /** The f
   }, [graph]);
   const rows = (ids: string[], note: (node: GraphNode) => string) => ids.flatMap((id) => {
     const node = byId.get(id);
-    return node ? [{ id, name: nameOf(node.label), note: note(node) }] : [];
+    return node ? [{ id, name: fileName(node.label), note: note(node) }] : [];
   });
   const folder = (node: GraphNode) => folderOf(node.label) || "Top folder";
   const largest = (ids: string[]) => [...ids].sort((a, b) => (byId.get(b)?.end ?? 0) - (byId.get(a)?.end ?? 0));

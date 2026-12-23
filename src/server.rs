@@ -24,7 +24,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::{
     analyze::{analyze, memory},
     assistant::{self, Answer},
-    config::Config,
+    config::{self, Config},
     design::{Block, Design},
     feature::{Features, Ticket, View},
     findings::Status,
@@ -1108,8 +1108,54 @@ struct SetupText {
     problem: String,
 }
 
-async fn read_setup(State(project): State<Arc<Project>>) -> Json<SetupText> {
-    Json(SetupText { toml: setup::current(&project.root), problem: String::new() })
+/// The saved `fastproj.toml`, and what fastproj can do with it.
+#[derive(Serialize)]
+struct SetupReply {
+    toml: String,
+    /// Why the file cannot be read.
+    problem: Option<String>,
+    services: Vec<String>,
+    containers: Vec<String>,
+    browser_tests: Vec<String>,
+    way_in: WayIn,
+    /// Whether the last commit has the same file. Agents begin with that commit.
+    is_committed: bool,
+}
+
+/// How fastproj gets past a page that asks to sign in.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WayIn {
+    File,
+    /// The steps with which the latest demo began.
+    Demo,
+    Unknown,
+}
+
+async fn read_setup(State(project): State<Arc<Project>>) -> Json<SetupReply> {
+    let toml = setup::current(&project.root);
+    // The user can have broken the file by hand. The page still has to open, so that they can repair it.
+    let (config, problem) = match config::parse(&toml) {
+        Ok(config) => (config, None),
+        Err(error) => (Config::default(), Some(format!("{error:#}"))),
+    };
+    let way_in = if !config.sign_in.is_empty() {
+        WayIn::File
+    } else if project.runs.demo().is_some_and(|demo| !demo.start.is_empty()) {
+        WayIn::Demo
+    } else {
+        WayIn::Unknown
+    };
+    let committed = git(&project.root, &["show", &format!("HEAD:./{}", config::FILE)]).unwrap_or_default();
+    Json(SetupReply {
+        problem,
+        services: config.services.into_iter().map(|service| service.name).collect(),
+        containers: config.containers.into_iter().map(|container| container.name).collect(),
+        browser_tests: config.browser_tests.into_iter().map(|test| test.command).collect(),
+        way_in,
+        is_committed: committed.trim() == toml.trim(),
+        toml,
+    })
 }
 
 async fn save_setup(State(project): State<Arc<Project>>, Json(text): Json<SetupText>) -> Result<Json<()>, Failure> {

@@ -48,7 +48,7 @@ function ofAttempts({ id, title, runs, created }: Attempts): Task {
 
 const rankOf = ({ group, verdict, isIdle }: Task) => (group === "finished" ? 0 : verdict?.rank ?? (isIdle ? 9 : 2));
 
-const momentOf = (time: number) => new Date(time).toLocaleString("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+export const momentOf = (time: number) => new Date(time).toLocaleString("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 /** Everything that is going on, what needs the user first. The run of a ticket shows in its feature. */
 export function tasksOf(runs: Run[], features: Feature[]): Task[] {
