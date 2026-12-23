@@ -104,6 +104,11 @@ impl Project {
 pub async fn serve(project: Project, port: u16) -> Result<()> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let listener = tokio::net::TcpListener::bind(address).await.with_context(|| format!("listen on {address}"))?;
+    if let Err(error) = local::recover(&project.root) {
+        eprintln!("{error:#}");
+    }
+    let features = project.features.clone();
+    tokio::task::spawn_blocking(move || features.stop_paused()).await??;
     for run in project.runs.list()? {
         drive(run);
     }

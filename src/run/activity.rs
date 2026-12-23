@@ -109,6 +109,12 @@ pub fn outcome(path: &Path, from: u64) -> Result<Option<Outcome>> {
     }))
 }
 
+/// Whether the agent said anything since `from`. Before that it can have died without reading its message.
+pub fn has_answered(path: &Path, from: u64) -> Result<bool> {
+    let (turn, _) = events(path, from)?;
+    Ok(turn.iter().any(|event| event["type"] == "assistant" || event["type"] == "result"))
+}
+
 pub fn effort(path: &Path) -> Result<Effort> {
     let (events, _) = events(path, 0)?;
     let results: Vec<_> = events.iter().filter(|event| event["type"] == "result").collect();

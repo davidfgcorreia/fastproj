@@ -25,6 +25,8 @@ use tempfile::TempDir;
 const AGENT: &str = r#"#!/bin/sh
 case "$*" in *--json-schema*) cat > "$(dirname "$PWD")/asked.md"; cat ../../../review.json; exit;; esac
 for prompt; do :; done
+case "$prompt" in ????????-????-*) prompt=$(cat);; esac
+printf "%s\n" "--- $prompt" >> ../prompts.txt
 case "$prompt" in "A reviewer"*) act=work;; Build*) act=$(cat behaviour);; *) act=$prompt;; esac
 echo '{"type":"system","subtype":"init"}'
 result() { echo "{\"type\":\"result\",\"subtype\":\"$1\",\"is_error\":$2,\"total_cost_usd\":0.5,\"num_turns\":2}"; }
@@ -36,6 +38,7 @@ case "$act" in
   break) rm ok.txt; result success false;;
   sh:*) sh -c "${act#sh:}"; result success false;;
   hang) echo part > part.txt; trap '' TERM; while :; do sleep 0.1; done;;
+  *) echo '{"type":"assistant","message":{"content":[]}}';;
 esac
 "#;
 

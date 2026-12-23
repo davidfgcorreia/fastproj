@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub use self::activity::{Activity, ActivityPage, Effort};
 use self::claude::Process;
-use self::worktree::{Conflict, Unsettled};
+use self::worktree::{Conflict, Traces, Unsettled};
 use crate::{
     analyze::{Analysis, analyze},
     browser::Browser,
@@ -35,16 +35,17 @@ use crate::{
     design::Design,
     findings::{self, Findings, Status, Subject},
     git::IGNORED,
-    git::git,
+    git::{git, worktree_of, write_inside},
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::Graph,
+    installed,
     local::{self, MergePlan},
     preview::Preview,
     progress::{Progress, Step},
     report::{self, App, Report, Shot, Side},
     review::{self, News, Review},
     rules::{self, Break, BreakKey, Rule, Rules},
-    sandbox::Purpose,
+    sandbox::{DOWNLOADS, Purpose},
     surroundings::Surroundings,
 };
 
@@ -54,9 +55,11 @@ const FINDINGS: &str = "findings.json";
 /// What the last checks asked a person, see `RunDir::question`.
 const ASKED: &str = "asked.json";
 const BASE_GRAPH: &str = "base-graph.json";
-/// The version of fastproj that made the base graph.
 /// Where the code from before the run breaks the rules.
 const OLD_BREAKS: &str = "old-breaks.json";
+/// What was written to in the installed packages, in words.
+const REWRITTEN: &str = "rewritten.json";
+/// The version of fastproj that made the base graph.
 const ANALYZER: &str = "analyzer.json";
 /// What the review of an earlier turn said.
 const EARLIER_FINDINGS: &str = "earlier-findings.json";
@@ -201,6 +204,9 @@ pub struct Run {
     /// What its agent still has to be told. Kept until an agent has started with it.
     #[serde(default)]
     pub unheard: Vec<String>,
+    /// What its agent was started with, until it has answered.
+    #[serde(default)]
+    pub telling: Vec<String>,
     /// Whether its work was on the branch of the user when they last looked at it.
     #[serde(default)]
     pub is_merged: bool,
@@ -605,7 +611,12 @@ impl Runs {
         let layers = fs::read_dir(dir.file("cargo")).into_iter().flatten().flatten().map(|layer| layer.path());
         // Older runs have a single layer, which is the folder itself.
         let layers = layers.chain([dir.file("cargo")]);
-        for locked in layers.map(|layer| layer.join("scratch/work")).filter(|folder| folder.exists()) {
+        let scratch = layers.map(|layer| layer.join("scratch"));
+        let locked = scratch.flat_map(|scratch| {
+            let parts = DOWNLOADS.map(|name| scratch.join(name).join("work"));
+            parts.into_iter().chain([scratch.join("work")])
+        });
+        for locked in locked.filter(|folder| folder.exists()) {
             fs::set_permissions(locked, Permissions::from_mode(0o700))?;
         }
         fs::remove_dir_all(&dir.0).with_context(|| format!("remove {}", dir.0.display()))
@@ -679,10 +690,14 @@ impl Runs {
         let Assignment { design, options, part, commit, base, mockups } = assignment;
         let dir = self.add(design, options, Origin { commit, base: Some(base), source: None, part: Some(part) })?;
         if !mockups.is_empty() {
-            let folder = dir.run()?.workspace.join(demo::FOLDER).join("mockups");
-            fs::create_dir_all(&folder)?;
+            let workspace = dir.run()?.workspace;
+            let folder = workspace.join(demo::FOLDER);
+            // An agent can have committed a link in its place.
+            if folder.is_symlink() {
+                fs::remove_file(folder)?;
+            }
             for (name, page) in mockups {
-                fs::write(folder.join(name), page)?;
+                write_inside(&workspace, &format!("{}/mockups/{name}", demo::FOLDER), page.as_bytes())?;
             }
         }
         Ok(dir)
@@ -736,6 +751,7 @@ impl Runs {
             review_usd: 0.0,
             incoming: None,
             unheard: Vec::new(),
+            telling: Vec::new(),
             is_merged: false,
             taken_in: None,
             accepted: BTreeSet::new(),
@@ -843,8 +859,14 @@ impl RunDir {
                     worktree::commit(&run)?;
                     let outcome = activity::outcome(&self.file("events.jsonl"), from)?;
                     let effort = activity::effort(&self.file("events.jsonl"))?;
+                    let is_heard = activity::has_answered(&self.file("events.jsonl"), from)?;
                     self.update(|run| {
                         run.effort = effort;
+                        let told = std::mem::take(&mut run.telling);
+                        if !is_heard {
+                            let later = std::mem::replace(&mut run.unheard, told);
+                            later.iter().for_each(|message| run.tell(message));
+                        }
                         // A cancelled run also ends its process, and must stay cancelled.
                         if matches!(run.state, State::Working { .. }) {
                             run.state = match &outcome {
@@ -916,9 +938,7 @@ impl RunDir {
         let before = if run.is_whole() { worktree::base_code(run, &self.bases()?)? } else { run.workspace.clone() };
         self.save_base_graph(run, &before)?;
         let packages = checks::detect(&before)?;
-        for step in checks::set_up(&run.workspace, &checks::detect(&run.workspace)?) {
-            ensure!(step.passed, "{} failed: {}", step.name, step.output);
-        }
+        self.install(run)?;
         self.write("packages.json", &packages)
     }
 
@@ -928,16 +948,21 @@ impl RunDir {
         let before = worktree::base_code(run, &bases)?;
         self.save_base_graph(run, &before)?;
         self.write("packages.json", &checks::detect(&before)?)?;
+        self.install(run)
+    }
+
+    /// Installs the dependencies of the code that is in the worktree now.
+    fn install(&self, run: &Run) -> Result<()> {
         let place = Place {
             root: &run.workspace,
             surroundings: &Surroundings::default(),
             is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
             progress: &Progress::new(self.file(PROGRESS)),
         };
-        for step in checks::set_up_untrusted(&place, &checks::detect(&run.workspace)?) {
-            ensure!(step.passed, "{} failed: {}", step.name, step.output);
-        }
-        Ok(())
+        // A pull request can be on a branch of the user without being read.
+        let commit = git(&run.workspace, &["rev-parse", "HEAD"])?;
+        let is_of_user = run.source.is_none() && worktree::is_of_user(&run.workspace, &commit)?;
+        worktree::install(&place, is_of_user)
     }
 
     /// Runs every finish check and compares the code with the design.
@@ -950,29 +975,36 @@ impl RunDir {
         }
         let progress = Progress::new(self.file(PROGRESS));
         let surroundings = progress.follow("start the containers", || Surroundings::start(&config), Result::is_ok)?;
-        let round = Round {
-            place: Place {
-                root: &run.workspace,
-                surroundings: &surroundings,
-                is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
-                progress: &progress,
-            },
-            purpose: Purpose::Check,
-            formats: run.source.is_none(),
-            before: &|package, command| self.check_before(run, package, command),
+        let checking = |traces: &Traces| {
+            let round = Round {
+                place: Place {
+                    root: &run.workspace,
+                    surroundings: &surroundings,
+                    is_cancelled: &|| self.run().is_ok_and(|run| run.state == State::Cancelled),
+                    progress: &progress,
+                },
+                purpose: Purpose::Check,
+                formats: run.source.is_none(),
+                tidy: &|| traces.restore().map(drop),
+                before: &|package, command| self.check_before(run, package, command),
+            };
+            let prepare = || surroundings.prepare(&config, &run.workspace, Purpose::Check, None);
+            match progress.follow("prepare", prepare, Result::is_ok) {
+                Ok(()) => checks::before_finish(&round, &packages, &changed),
+                Err(error) => vec![CheckResult {
+                    name: "the prepare commands work".to_owned(),
+                    passed: false,
+                    failed_before: false,
+                    is_for_agent: true,
+                    output: format!("{error:#}"),
+                }],
+            }
         };
-        let prepare = || surroundings.prepare(&config, &run.workspace, Purpose::Check, None);
-        let checking = || match progress.follow("prepare", prepare, Result::is_ok) {
-            Ok(()) => checks::before_finish(&round, &packages, &changed),
-            Err(error) => vec![CheckResult {
-                name: "the prepare commands work".to_owned(),
-                passed: false,
-                failed_before: false,
-                is_for_agent: true,
-                output: format!("{error:#}"),
-            }],
-        };
+        let worktree = worktree_of(&run.workspace)?;
+        let installed = installed::settle(&worktree)?;
         let mut results = worktree::without_traces(run, &self.file(IGNORED), true, checking)?;
+        self.note_rewritten(&installed::rewritten(&installed, &installed::settle(&worktree)?))?;
+        edited.extend(self.rewritten());
         drop(surroundings);
         let mut result = |name: &str, is_for_agent, output: String| {
             results.push(CheckResult {
@@ -1034,7 +1066,7 @@ impl RunDir {
         // One ticket is only a part of the app, so the whole feature is what these open.
         if !is_broken && !changed.is_empty() && !run.is_ticket() {
             for test in &config.browser_tests {
-                let work = || self.browser_test(run, test, &progress);
+                let work = |_: &Traces| self.browser_test(run, test, &progress);
                 results.extend(worktree::without_traces(run, &self.file(IGNORED), false, work)?);
             }
         }
@@ -1050,6 +1082,22 @@ impl RunDir {
             });
         }
         Ok(results)
+    }
+
+    /// Remembers installed packages that the checks wrote to. Later checks run what is there now.
+    fn note_rewritten(&self, files: &[PathBuf]) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let first = files[0].display();
+        let others = if files.len() > 1 { format!(" and {} more files", files.len() - 1) } else { String::new() };
+        let mut known = self.rewritten();
+        known.insert(format!("Something changed installed packages while the checks ran: {first}{others}."));
+        self.write(REWRITTEN, &known)
+    }
+
+    fn rewritten(&self) -> BTreeSet<String> {
+        self.read(REWRITTEN).unwrap_or_default()
     }
 
     /// Names a question together with what the files in it say now, so that an answer only counts for that.
@@ -1098,6 +1146,7 @@ impl RunDir {
             },
             purpose: Purpose::Serve,
             formats: false,
+            tidy: &|| Ok(()),
             before: &|package, command| {
                 // Two tests can have the same command with other variables.
                 let name = format!("{} with the app {:?}", package.name(command), test.env);
@@ -1463,9 +1512,11 @@ impl RunDir {
     /// Tells the agent something right away. What it was doing is stopped, and it knows how far it got.
     pub fn interrupt(&self, message: &str) -> Result<()> {
         ensure!(!message.trim().is_empty(), "write a message first");
+        // Saved first, so that it is not lost when stopping takes too long.
+        self.update(|run| run.tell(message))?;
+        self.remember(message)?;
         self.cancel()?;
-        self.go_on(message)?;
-        self.remember(message)
+        self.go_on("")
     }
 
     /// Whether it waits, and nothing works on it any more.
@@ -1535,13 +1586,18 @@ impl RunDir {
             if message.is_empty() {
                 message = "Continue where you stopped.".to_owned();
             }
+            if let Err(error) = worktree::remove_agent_settings(run) {
+                run.state = State::NeedsYou { reason: format!("{error:#}") };
+                self.save(run)?;
+                return Ok(true);
+            }
             // An agent that never got going has no conversation to continue.
             let start =
                 if self.has_conversation() { claude::Start::Resume(&message) } else { claude::Start::New(&message) };
             match claude::start(self, run, start) {
                 Ok(process) => {
                     run.state = State::Working { process: Some(process), from };
-                    run.unheard.clear();
+                    run.telling = std::mem::take(&mut run.unheard);
                 }
                 Err(error) => {
                     run.state = State::NeedsYou { reason: format!("{error:#}") };

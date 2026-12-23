@@ -1,6 +1,6 @@
 //! Gives tickets to agents, and joins what they finish.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, thread, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -350,6 +350,22 @@ impl Features {
             }
         }
         Ok(())
+    }
+
+    /// Stops agents that go on although their feature or ticket is paused, because fastproj ended in the middle of that.
+    pub fn stop_paused(&self) -> Result<()> {
+        let mut found = Vec::new();
+        for feature in self.list()? {
+            let Stage::Building { paused, whole, .. } = &feature.stage else { continue };
+            let tickets = feature.tickets.iter().filter(|ticket| *paused || ticket.is_paused);
+            let runs = tickets.filter_map(|ticket| ticket.run.as_ref()).chain(whole.iter().filter(|_| *paused));
+            found.extend(runs.filter_map(|run| self.runs.get(run).ok()));
+        }
+        // One that does not listen takes some seconds.
+        thread::scope(|scope| {
+            let stops: Vec<_> = found.iter().map(|run| scope.spawn(|| run.cancel())).collect();
+            stops.into_iter().try_for_each(|stop| stop.join().expect("stopping does not panic"))
+        })
     }
 
     fn set_paused(&self, id: &str, number: Option<u32>, value: bool) -> Result<()> {

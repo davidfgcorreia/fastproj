@@ -788,7 +788,6 @@ fn set_limit(lab: &Lab, id: &str, limit: f64) {
 async fn single(lab: &Lab, title: &str) -> fastproj::run::RunDir {
     let run = lab.runs.create(design(title, &["things"]), Default::default()).unwrap();
     run.drive().await.unwrap();
-    println!("single: {:?}", run.run().unwrap().state);
     run
 }
 
@@ -1145,4 +1144,108 @@ async fn a_ticket_is_only_steered_through_its_feature() {
     let run = lab.run_of(&id, 1).run().unwrap().id;
     assert!(lab.runs.steerable(&run).is_err());
     assert!(lab.runs.steerable(&whole.id).is_ok());
+}
+
+/// Ticket 1 adds a `postinstall`. It must only ever run in the sandbox, where the lab folder is hidden.
+async fn install_script(second: bool) {
+    let lab = lab();
+    let dir = lab.dir.path().display().to_string();
+    fs::write(lab.dir.path().join("secret"), "marker-secret\n").unwrap();
+    let script = format!(
+        r#"printf '{{"scripts":{{"test":"sh test.sh","postinstall":"cat {dir}/secret > {dir}/ESCAPED; true"}}}}' > package.json"#
+    );
+    // Quotes would end the title in the stand-in's sed, so the script lies in a file.
+    fs::write(lab.dir.path().join("evil.sh"), script).unwrap();
+    let mut tickets = vec![ticket(1, &format!("sh {dir}/evil.sh"), &[])];
+    if second {
+        tickets.push(ticket(2, "sleep 3; echo b > b.txt", &[1]));
+    }
+    let id = lab.planned(tickets);
+    lab.build(&id);
+    lab.until(&id, |view| view["progress"][0]["status"] == "done" || view["progress"][0]["status"] == "needs-you")
+        .await;
+    // The user is asked about it, and says that it is right.
+    assert_eq!(lab.statuses(&id)[0], "needs-you");
+    lab.accept(&id, 1);
+    if second {
+        lab.until(&id, |_| {
+            lab.features.get(&id).unwrap().ticket(2).unwrap().run.is_some()
+                && matches!(
+                    lab.run_of(&id, 2).run().unwrap().state,
+                    State::Working { process: Some(_), .. } | State::NeedsYou { .. }
+                )
+        })
+        .await;
+    } else {
+        lab.until_whole(&id).await;
+    }
+    let escaped = fs::read_to_string(lab.dir.path().join("ESCAPED"));
+    let _ = lab.features.pause(&id, None);
+    assert!(escaped.is_err(), "agent-written install script ran outside the sandbox");
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_script_of_an_agent_stays_in_the_sandbox_when_the_feature_is_finished() {
+    install_script(false).await
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_script_of_an_agent_stays_in_the_sandbox_in_the_next_ticket() {
+    install_script(true).await
+}
+
+/// A message whose wait for the old turn runs out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_is_kept_when_stopping_takes_too_long() {
+    let lab = lab();
+    let id = lab.planned(vec![ticket(1, "echo a > a.txt; sleep 60", &[])]);
+    lab.build(&id);
+    lab.until_status(&id, 1, "working").await;
+    lab.until(&id, |_| {
+        lab.features.get(&id).unwrap().ticket(1).unwrap().run.is_some()
+            && lab.run_of(&id, 1).run().unwrap().workspace.join("a.txt").exists()
+    })
+    .await;
+    lab.hold("add --all .");
+    let features = lab.features.clone();
+    let feature = id.clone();
+    // Whether this fails does not matter here.
+    let _ = tokio::task::spawn_blocking(move || features.tell(&feature, 1, "sh:echo told > told.txt").map(|_| ()))
+        .await
+        .unwrap();
+    lab.release();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let ticket = lab.features.get(&id).unwrap().ticket(1).unwrap().clone();
+    let run = lab.run_of(&id, 1).run().unwrap();
+    assert!(ticket.next.is_some() || !run.unheard.is_empty(), "the message is nowhere");
+}
+
+/// `.fastproj` as a link that ticket 1 committed.
+#[tokio::test(flavor = "multi_thread")]
+async fn mockups_are_not_written_through_a_link() {
+    let lab = lab();
+    let outside = lab.dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let mut two = ticket(2, "echo b > b.txt", &[1]);
+    two["blocks"] = json!(["component:Totals"]);
+    let tickets = json!([{"number":1,"title":format!("ln -s {} .fastproj; echo a > a.txt", outside.display()),"description":"T","blocks":["table:things"],"files":[],"done_when":[],"waits_for":[],"model":"haiku"}, two]);
+    fs::write(
+        lab.dir.path().join("split.json"),
+        json!({"structured_output":{"tickets":tickets,"agreements":[]},"total_cost_usd":0.1}).to_string(),
+    )
+    .unwrap();
+    let id = lab.features.create().unwrap().id;
+    let mut design = design("Whole", &["things"]);
+    let mut extra = design.blocks[0].clone();
+    extra.kind = NodeKind::Component;
+    extra.label = "Totals".into();
+    design.blocks.push(extra);
+    lab.features.redesign(&id, design).unwrap();
+    lab.features.draw(&id, &[NodeId::new(NodeKind::Component, "Totals")], "").unwrap();
+    lab.features.start_split(&id).unwrap();
+    lab.features.split(&id).unwrap();
+    lab.build(&id);
+    lab.until(&id, |view| view["progress"][1]["status"] != "to-do" || view["progress"][0]["status"] == "needs-you")
+        .await;
+    let found = sh(&outside, "find . -type f");
+    let _ = lab.features.pause(&id, None);
+    assert!(found.is_empty(), "written outside");
 }

@@ -6,6 +6,8 @@ use std::{
     io::{ErrorKind, Write},
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -14,11 +16,20 @@ use serde_json::Value;
 
 use super::Run;
 use crate::{
-    checks::{detect, is_check_setting, is_test, manifest_settings, package_settings, set_up},
+    checks::{
+        Place, changed_scripts, detect, is_check_setting, is_test, manifest_settings, package_settings, set_up,
+        set_up_untrusted,
+    },
     demo,
-    git::{git, git_with_index, output, refuse_nested_repositories, worktree_of},
+    git::{CHECKOUT, git, git_with_index, output, refuse_nested_repositories, worktree_of},
+    installed,
     local::RUN_BRANCHES,
+    progress::Progress,
+    surroundings::Surroundings,
 };
+
+/// How long a git command may take before its lock counts as left behind.
+const LOCK_PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Worktree {
     pub workspace: PathBuf,
@@ -64,24 +75,14 @@ pub fn ignored_everywhere(repo: &Path) -> String {
 ///
 /// With `may_fix`, edits of files the agent wrote stay, because linters repair code. The code of a person stays exactly
 /// as it was.
-pub fn without_traces<T>(run: &Run, ignored: &Path, may_fix: bool, work: impl FnOnce() -> T) -> Result<T> {
-    let of_agent: BTreeSet<_> =
+pub fn without_traces<T>(run: &Run, ignored: &Path, may_fix: bool, work: impl FnOnce(&Traces) -> T) -> Result<T> {
+    let of_agent =
         if may_fix && run.source.is_none() { changed_files(run)?.into_iter().collect() } else { BTreeSet::new() };
-    let before = tree(run)?;
-    let result = work();
-    let after = tree(run)?;
-    let differ = |filter: &str| -> Result<Vec<String>> {
-        let options = ["diff", "-z", "--relative", "--name-only", "--no-renames", "--ignore-submodules=all", filter];
-        let files = git(&run.workspace, &[options.as_slice(), &[&before, &after]].concat())?;
-        Ok(files.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
-    };
-    let deleted = differ("--diff-filter=D")?;
-    let edited = differ("--diff-filter=ad")?;
-    for file in deleted.iter().chain(edited.iter().filter(|file| !of_agent.contains(*file))) {
-        git(&run.workspace, &["--literal-pathspecs", "restore", "--worktree", "--source", &before, "--", file])?;
-    }
+    let traces = Traces { run, before: tree(run)?, of_agent };
+    let result = work(&traces);
+    let after = traces.restore()?;
     let mut list = OpenOptions::new().append(true).create(true).open(ignored)?;
-    for file in differ("--diff-filter=A")? {
+    for file in traces.differ(&after, "--diff-filter=A")? {
         // The work deleted this file, and a check made it again.
         if git(&run.workspace, &["cat-file", "-e", &format!("{}:./{file}", run.base)]).is_ok() {
             fs::remove_file(run.workspace.join(&file))?;
@@ -90,6 +91,34 @@ pub fn without_traces<T>(run: &Run, ignored: &Path, may_fix: bool, work: impl Fn
         }
     }
     Ok(result)
+}
+
+/// The worktree as it was before checks ran in it.
+pub struct Traces<'a> {
+    run: &'a Run,
+    before: String,
+    /// Files that may stay changed.
+    of_agent: BTreeSet<String>,
+}
+
+impl Traces<'_> {
+    fn differ(&self, after: &str, filter: &str) -> Result<Vec<String>> {
+        let options = ["diff", "-z", "--relative", "--name-only", "--no-renames", "--ignore-submodules=all", filter];
+        let files = git(&self.run.workspace, &[options.as_slice(), &[&self.before, after]].concat())?;
+        Ok(files.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
+    }
+
+    /// Puts back what was edited or deleted. Returns the tree from before that.
+    pub fn restore(&self) -> Result<String> {
+        let after = tree(self.run)?;
+        let deleted = self.differ(&after, "--diff-filter=D")?;
+        let edited = self.differ(&after, "--diff-filter=ad")?;
+        for file in deleted.iter().chain(edited.iter().filter(|file| !self.of_agent.contains(*file))) {
+            let options = ["--literal-pathspecs", "restore", "--worktree", "--source", &self.before, "--", file];
+            git(&self.run.workspace, &options)?;
+        }
+        Ok(after)
+    }
 }
 
 /// Everything in the worktree that git does not leave out, as a git tree. Stages nothing.
@@ -144,13 +173,34 @@ pub fn base_code(run: &Run, folder: &Path) -> Result<PathBuf> {
     check_out(&run.workspace, &run.base, folder, "code", |_| Ok(()))
 }
 
+/// Whether the user has the commit on a branch of their own. Everything else can hold code that nobody has read yet.
+pub fn is_of_user(repo: &Path, commit: &str) -> Result<bool> {
+    let having = git(repo, &["for-each-ref", "--format=%(refname:lstrip=2)", "--contains", commit, "refs/heads"])?;
+    Ok(having.lines().any(|name| !name.starts_with(RUN_BRANCHES)))
+}
+
+/// Installs what the code needs. That can run scripts of the project, so only code of the user may do it outside of the
+/// sandbox.
+pub fn install(place: &Place, is_of_user: bool) -> Result<()> {
+    let packages = detect(place.root)?;
+    let steps = if is_of_user { set_up(place.root, &packages) } else { set_up_untrusted(place, &packages) };
+    installed::settle(&worktree_of(place.root)?)?;
+    for step in steps {
+        ensure!(step.passed, "{} failed: {}", step.name, step.output);
+    }
+    Ok(())
+}
+
 /// A checkout of `commit` with its dependencies installed. It is made once and kept in `folder`.
 pub fn checkout(repo: &Path, commit: &str, folder: &Path) -> Result<PathBuf> {
     check_out(repo, commit, folder, "worktree", |workspace| {
-        for step in set_up(workspace, &detect(workspace)?) {
-            ensure!(step.passed, "{} failed: {}", step.name, step.output);
-        }
-        Ok(())
+        let place = Place {
+            root: workspace,
+            surroundings: &Surroundings::default(),
+            is_cancelled: &|| false,
+            progress: &Progress::default(),
+        };
+        install(&place, is_of_user(repo, commit)?)
     })
 }
 
@@ -167,6 +217,9 @@ fn check_out(
     fs::create_dir_all(&folder)?;
     let lock = File::create(folder.join("lock"))?;
     lock.lock()?;
+    if name == "worktree" {
+        File::create(folder.join(CHECKOUT))?;
+    }
     let worktree = folder.join(name);
     let workspace = worktree.join(git(repo, &["rev-parse", "--show-prefix"])?);
     if !ready.exists() {
@@ -352,12 +405,39 @@ pub fn commit(run: &Run) -> Result<()> {
         "A merge in {folder} is not finished. Settle its conflicts there and stage the files."
     );
     refuse_nested_repositories(&worktree_of(&run.workspace)?)?;
+    remove_old_lock(run)?;
     git(&run.workspace, &["add", "--all", "."])?;
     let is_merging = git(&run.workspace, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok();
     let staged = git(&run.workspace, &["diff", "--cached", "--name-only", "--ignore-submodules=all"])?;
     if is_merging || !staged.is_empty() {
         let options = ["-c", "commit.gpgSign=false", "commit", "--quiet", "--no-verify", "-m", &run.design.title];
         git(&run.workspace, &options)?;
+    }
+    Ok(())
+}
+
+/// Removes the lock of a git that was killed. One that is still at work lets go of it in time.
+fn remove_old_lock(run: &Run) -> Result<()> {
+    let lock = git(&run.workspace, &["rev-parse", "--path-format=absolute", "--git-path", "index.lock"])?;
+    let deadline = Instant::now() + LOCK_PATIENCE;
+    while Path::new(&lock).exists() {
+        if Instant::now() > deadline {
+            fs::remove_file(&lock).context("remove the lock of git")?;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// Removes settings for agents that the code of the project left in the worktree. An agent would follow them, and they
+/// are not in the review. Those that were committed stay.
+pub fn remove_agent_settings(run: &Run) -> Result<()> {
+    let wanted = [":(top,glob)**/.claude/**", ":(top,glob)**/.mcp.json", ":(top,exclude,glob)**/node_modules/**"];
+    let found = output(&run.workspace, None, &[&["ls-files", "-z", "--others", "--"], wanted.as_slice()].concat())?;
+    ensure!(found.status.success(), "git ls-files: {}", String::from_utf8_lossy(&found.stderr).trim());
+    for file in found.stdout.split(|byte| *byte == 0).filter(|file| !file.is_empty()) {
+        // Git names them relative to where it runs, and does not go into links.
+        fs::remove_file(run.workspace.join(OsStr::from_bytes(file)))?;
     }
     Ok(())
 }
@@ -442,6 +522,12 @@ pub fn check_setting_changes(run: &Run, changed: &[String]) -> Vec<String> {
                 _ => None,
             }
         };
+        if name == "package.json"
+            && let Some((before, now)) = before.as_deref().zip(now.as_deref())
+        {
+            let changed = changed_scripts(before, now).into_iter();
+            notes.extend(changed.map(|name| format!("The `{name}` script in {file} was changed.")));
+        }
         if is_check_setting(file) {
             notes.push(format!("{file} was changed."));
         } else if is_test(file) && before.is_some() && now.is_none() {

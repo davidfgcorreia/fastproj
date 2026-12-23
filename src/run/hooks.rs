@@ -18,6 +18,7 @@ use crate::{
     checks::{self, CheckResult},
     config::Config,
     demo,
+    git::git,
     graph::NodeKind,
 };
 
@@ -232,6 +233,15 @@ fn refusal(workspace: &Path, input: &Input) -> Option<String> {
         let command = input.tool_input["command"].as_str().unwrap_or_default();
         if let Some(files) = REMOVE_OR_MOVE.captures(command) {
             let mut files = WORD.captures_iter(files.get(1)?.as_str()).filter_map(|word| word.get(1).or(word.get(2)));
+            if command.starts_with("mv ")
+                && let Some(target) = WORD.captures_iter(command).last().and_then(|word| word.get(1).or(word.get(2)))
+                && is_ignored(workspace, target.as_str())
+            {
+                return Some(format!(
+                    "Git ignores {}, so what you move there would be missing from the branch.",
+                    target.as_str()
+                ));
+            }
             return files.find_map(|file| match file.as_str() {
                 option if option.starts_with('-') => Some("Only `-r` and `-f` are accepted.".to_owned()),
                 file => file_refusal(workspace, file),
@@ -246,12 +256,20 @@ fn refusal(workspace: &Path, input: &Input) -> Option<String> {
     file_refusal(workspace, input.tool_input["file_path"].as_str()?)
 }
 
+/// A folder that does not exist yet can be on the list as well, with a slash at its end.
+fn is_ignored(workspace: &Path, path: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    [path.to_owned(), format!("{path}/")].iter().any(|path| git(workspace, &["check-ignore", "-q", "--", path]).is_ok())
+}
+
 fn file_refusal(workspace: &Path, path: &str) -> Option<String> {
     let path = PathBuf::from(path);
     let path = if path.is_absolute() { path } else { workspace.join(path) };
     let is_plain = path.components().all(|part| part != Component::ParentDir);
     // The nearest folder that exists shows where a symlink leads.
-    let real = path.ancestors().find_map(|folder| fs::canonicalize(folder).ok());
+    // A link that leads nowhere yet counts as well.
+    let nearest = path.ancestors().find(|folder| folder.symlink_metadata().is_ok());
+    let real = nearest.and_then(|folder| fs::canonicalize(folder).ok());
     if !is_plain
         || !path.starts_with(workspace)
         || path == workspace

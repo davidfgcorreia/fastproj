@@ -1,6 +1,7 @@
 use std::{
     fs,
     fs::OpenOptions,
+    io::{Seek, Write},
     os::unix::process::CommandExt,
     process::Stdio,
     thread,
@@ -50,6 +51,9 @@ pub struct Process {
     started: u64,
 }
 
+/// Linux takes at most 128 KiB in one argument. A longer message goes through the input.
+const LONGEST_ARGUMENT: usize = 100_000;
+
 pub enum Start<'a> {
     New(&'a str),
     Resume(&'a str),
@@ -79,13 +83,23 @@ pub fn start(dir: &RunDir, run: &Run, start: Start) -> Result<Process> {
     if let Some(model) = &run.options.model {
         command.args(["--model", model]);
     }
-    match start {
-        Start::New(message) => command.args(["--session-id", &run.session, message]),
-        Start::Resume(message) => command.args(["--resume", &run.session, message]),
+    let (conversation, message) = match start {
+        Start::New(message) => ("--session-id", message),
+        Start::Resume(message) => ("--resume", message),
+    };
+    command.args([conversation, &run.session]);
+    let input = if message.len() < LONGEST_ARGUMENT {
+        command.arg(message);
+        Stdio::null()
+    } else {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(message.as_bytes())?;
+        file.rewind()?;
+        file.into()
     };
     command
         .current_dir(&run.workspace)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(append("events.jsonl")?)
         .stderr(append("agent-errors.txt")?);
     // Its own group: Ctrl+C on the server leaves the agent alone, and stopping the agent stops its children.

@@ -4,11 +4,13 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{Seek, Write},
+    os::unix::process::CommandExt,
     path::Path,
     process::Command,
 };
 
 use anyhow::{Context, Result, ensure};
+use nix::sys::{prctl::set_pdeathsig, signal::Signal};
 use serde_json::{Value, json};
 
 use crate::{
@@ -75,6 +77,11 @@ pub fn ask(question: &Question, is_cancelled: &dyn Fn() -> bool) -> Result<Answe
     }
     if let Some(model) = question.model {
         command.args(["--model", model]);
+    }
+    // Without the server nobody hears the answer, and it would ask again when it returns.
+    // SAFETY: between fork and exec this only makes one system call.
+    unsafe {
+        command.pre_exec(|| Ok(set_pdeathsig(Signal::SIGKILL)?));
     }
     let (status, text) = finish(command, is_cancelled)?;
     ensure!(!is_cancelled(), "this was stopped");

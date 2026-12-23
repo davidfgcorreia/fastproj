@@ -26,6 +26,10 @@ const TOOLS: [&str; 10] = [
     ".local/share/pnpm",
     ".local/share/uv",
 ];
+/// What cargo downloads, below its own folder.
+pub const DOWNLOADS: [&str; 2] = ["registry", "git"];
+/// Saved logins inside of the folders that the sandbox shows.
+const LOGINS: [&str; 3] = [".cargo/credentials", ".cargo/credentials.toml", ".local/share/uv/credentials"];
 /// Places where people keep files of their own.
 const PRIVATE: [&str; 3] = ["/mnt", "/media", "/srv"];
 const KEPT_VARIABLES: [&str; 5] = ["PATH", "HOME", "USER", "LANG", "TERM"];
@@ -95,6 +99,13 @@ impl Sandbox<'_> {
         if cargo.is_dir() {
             self.mount_cargo(&mut command, &cargo, &worktree)?;
         }
+        for login in LOGINS.iter().map(|login| home.join(login)) {
+            if login.is_dir() {
+                command.arg("--tmpfs").arg(login);
+            } else if login.exists() {
+                command.args(["--ro-bind", "/dev/null"]).arg(login);
+            }
+        }
         let path = env::var_os("PATH").unwrap_or_default();
         for folder in env::split_paths(&path).filter(|folder| folder.is_dir()) {
             let is_hidden = hidden.iter().any(|parent| folder.starts_with(parent));
@@ -126,38 +137,48 @@ impl Sandbox<'_> {
     /// Each install writes to a layer of its own. A sandbox lets go of its layer some time after its command has ended,
     /// and until then no other sandbox can write there.
     fn mount_cargo(&self, command: &mut Command, cargo: &Path, worktree: &Path) -> Result<()> {
-        command.arg("--overlay-src").arg(cargo);
+        // Only downloads are kept. Settings that an install writes here would decide how later checks run.
+        command.arg("--overlay-src").arg(cargo).arg("--tmp-overlay").arg(cargo);
         let layers = git::run_folder(worktree).map(|run| run.join("cargo"));
-        for layer in layers.iter().flat_map(|layers| added(layers)) {
-            command.arg("--overlay-src").arg(layer);
-        }
-        match layers.filter(|_| self.purpose == Purpose::AddDependency) {
+        let known = DOWNLOADS.map(|name| layers.iter().flat_map(|layers| added(layers, name)).collect::<Vec<_>>());
+        let new = match layers.filter(|_| self.purpose == Purpose::AddDependency) {
             Some(layers) => {
                 std::fs::create_dir_all(&layers)?;
                 let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
                 // The time comes first, so that the names are in order.
                 let layer = tempfile::Builder::new().prefix(&format!("{time}-")).tempdir_in(layers)?.keep();
-                let [added, scratch] = [ADDED, "scratch"].map(|name| layer.join(name));
-                for folder in [&added, &scratch] {
-                    std::fs::create_dir(folder)?;
+                Some(layer)
+            }
+            None => None,
+        };
+        for (name, known) in DOWNLOADS.into_iter().zip(known) {
+            let folder = cargo.join(name);
+            std::fs::create_dir_all(&folder)?;
+            command.arg("--overlay-src").arg(&folder);
+            for layer in known {
+                command.arg("--overlay-src").arg(layer);
+            }
+            match &new {
+                Some(layer) => {
+                    let [added, scratch] = [ADDED, "scratch"].map(|part| layer.join(part).join(name));
+                    for folder in [&added, &scratch] {
+                        std::fs::create_dir_all(folder)?;
+                    }
+                    command.arg("--overlay").arg(added).arg(scratch).arg(folder);
                 }
-                command.arg("--overlay").arg(added).arg(scratch).arg(cargo);
+                None => {
+                    command.arg("--tmp-overlay").arg(folder);
+                }
             }
-            None => {
-                command.arg("--tmp-overlay").arg(cargo);
-            }
-        }
-        let credentials = cargo.join("credentials.toml");
-        if credentials.exists() {
-            command.args(["--ro-bind", "/dev/null"]).arg(credentials);
         }
         Ok(())
     }
 }
 
 /// What installs have added so far, the oldest first. Most of them add nothing here.
-fn added(layers: &Path) -> Vec<PathBuf> {
-    let entries = std::fs::read_dir(layers).into_iter().flatten().flatten().map(|entry| entry.path().join(ADDED));
+fn added(layers: &Path, name: &str) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(layers).into_iter().flatten().flatten();
+    let entries = entries.map(|entry| entry.path().join(ADDED).join(name));
     let mut found: Vec<_> =
         entries.filter(|layer| std::fs::read_dir(layer).is_ok_and(|mut files| files.next().is_some())).collect();
     found.sort();

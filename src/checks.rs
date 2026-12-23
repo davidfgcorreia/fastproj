@@ -26,6 +26,9 @@ use crate::{
 /// Keeps the end of long output, where compilers and test runners put the summary.
 const OUTPUT_LIMIT: usize = 3_000;
 
+/// The scripts of a `package.json` that check something, in the order they run in.
+const CHECK_SCRIPTS: [&str; 4] = ["lint", "typecheck", "test", "build"];
+
 /// A test that hangs must not keep a run busy forever.
 const TIME_LIMIT_SECONDS: &str = "900";
 const TIMED_OUT: i32 = 124;
@@ -96,6 +99,8 @@ pub struct Round<'a> {
     pub purpose: Purpose,
     /// Whether the formatter may change the code. A person only hears that it would.
     pub formats: bool,
+    /// Puts back code that the checks changed, so that none of them can decide what another one says.
+    pub tidy: &'a (dyn Fn() -> Result<()> + Sync),
     /// Runs a check on the untouched code. Only needed when it fails now, to know whether the failure is new.
     pub before: &'a (dyn Fn(&Package, &[String]) -> Result<Outcome> + Sync),
 }
@@ -241,8 +246,7 @@ fn python(dir: &str, manifest: &str) -> Package {
 }
 
 fn javascript(dir: &str, manifest: &Value, manager: &str, owns_lockfile: bool) -> Package {
-    const CHECKS: [&str; 4] = ["lint", "typecheck", "test", "build"];
-    let scripts: BTreeMap<String, String> = CHECKS
+    let scripts: BTreeMap<String, String> = CHECK_SCRIPTS
         .iter()
         .filter_map(|name| Some(((*name).to_owned(), manifest["scripts"][*name].as_str()?.to_owned())))
         .collect();
@@ -263,7 +267,7 @@ fn javascript(dir: &str, manifest: &Value, manager: &str, owns_lockfile: bool) -
         format: None,
         scripts: scripts.clone(),
         on_edit: commands(&["typecheck"]),
-        on_finish: commands(&CHECKS),
+        on_finish: commands(&CHECK_SCRIPTS),
     }
 }
 
@@ -556,12 +560,13 @@ pub fn finish_checks(round: &Round, packages: &[&Package]) -> Vec<CheckResult> {
         let commands = package.on_finish.iter();
         commands.map(|command| excuse_old_failure(round, package, command, run(package, command))).collect()
     });
+    let is_tidy = LazyLock::new(|| (round.tidy)().is_ok());
     // One package can need what another one builds, and some tests fail by chance. Now everything is built.
     let commands = packages.iter().flat_map(|package| package.on_finish.iter().map(move |command| (package, command)));
     let settled = commands.zip(results).map(|((package, command), outcome)| {
         // Browser tests repeat what fails by themselves, and the app is not fresh any more.
         let is_final = round.purpose == Purpose::Serve;
-        if !outcome.result.is_blocking() || is_final || (round.place.is_cancelled)() {
+        if !outcome.result.is_blocking() || is_final || (round.place.is_cancelled)() || !*is_tidy {
             return outcome.result;
         }
         let again = run(package, command).result;
@@ -655,12 +660,36 @@ pub fn package_settings(text: &str) -> Option<Value> {
     Some(manifest)
 }
 
+/// Scripts that other scripts can call and that say something else now, and new ones that run by themselves. The scripts
+/// of the checks are compared in `combine`.
+pub fn changed_scripts(before: &str, now: &str) -> Vec<String> {
+    static BY_ITSELF: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^((pre|post).+|install|prepare|dependencies)$").expect("valid pattern"));
+    let scripts = |text: &str| -> BTreeMap<String, Value> {
+        let manifest: Value = serde_json::from_str(text).unwrap_or_default();
+        let scripts = manifest["scripts"].as_object().cloned().unwrap_or_default();
+        scripts.into_iter().filter(|(name, _)| !CHECK_SCRIPTS.contains(&name.as_str())).collect()
+    };
+    let (before, now) = (scripts(before), scripts(now));
+    let edited = before.iter().filter(|(name, script)| now.get(*name) != Some(script)).map(|(name, _)| name);
+    let new = now.keys().filter(|name| !before.contains_key(*name) && BY_ITSELF.is_match(name));
+    edited.chain(new).cloned().collect()
+}
+
 /// The parts of a `Cargo.toml` or `pyproject.toml` that set up checks. Dependencies are not among them.
 pub fn manifest_settings(text: &str) -> Option<toml::Table> {
     let mut manifest: toml::Table = text.parse().ok()?;
     let mut settings = toml::Table::new();
     for name in ["tool", "lints", "profile", "test", "lib", "bin"] {
         settings.extend(manifest.remove(name).map(|value| (name.to_owned(), value)));
+    }
+    // Which files are tests, and which program builds them. The rest is about the package itself.
+    let decides = |name: &str| name.starts_with("auto") || matches!(name, "build" | "lints" | "exclude" | "metadata");
+    for name in ["package", "workspace"] {
+        if let Some(toml::Value::Table(mut table)) = manifest.remove(name) {
+            table.retain(|name, _| decides(name));
+            settings.insert(name.to_owned(), table.into());
+        }
     }
     if let Some(tools) = settings.get_mut("tool").and_then(toml::Value::as_table_mut) {
         // `uv add` keeps its own notes here.

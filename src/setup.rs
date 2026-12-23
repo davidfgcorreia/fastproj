@@ -13,7 +13,7 @@ use crate::{
     checks::{self, Place},
     config::{self, Config},
     gallery,
-    git::git,
+    git::{git, write_inside},
     preview::Preview,
     progress::Progress,
     run::worktree,
@@ -135,7 +135,7 @@ pub fn start_app(root: &Path, data: &Path, name: &str, toml: &str) -> Result<Pre
     let commit = git(root, &["rev-parse", "--verify", "HEAD"]).context("the repo needs at least one commit")?;
     let folder = data.join("setup");
     let workspace = worktree::checkout(root, &commit, &folder)?;
-    fs::write(workspace.join(config::FILE), toml)?;
+    write_inside(&workspace, config::FILE, toml.as_bytes())?;
     let app = folder.join(name);
     let start = || {
         if app.exists() {

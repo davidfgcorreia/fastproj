@@ -13,6 +13,7 @@ mod git;
 pub mod github;
 pub mod graph;
 pub mod health;
+mod installed;
 pub mod local;
 pub mod preview;
 pub mod progress;

@@ -4,18 +4,22 @@ use std::{
     collections::BTreeSet,
     ffi::OsStr,
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
+    ops::Deref,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     git::{copy_index, git, git_with_index, output, worktree_of},
     run::{Source, TakenIn},
 };
+
+/// The first word in the lock of a merge. The number of the process follows.
+const OWNER: &str = "fastproj ";
 
 /// The start of the names of the branches that runs make.
 pub const RUN_BRANCHES: &str = "fastproj/";
@@ -225,6 +229,7 @@ fn try_merge(repo: &Path, branch: &str, base: &str) -> Result<(MergePlan, Option
 /// writes the files that differ, after checking that each of them is as it was committed.
 pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<MergePlan> {
     let top = &worktree_of(repo)?;
+    recover(repo)?;
     let index = Index::lock(top)?;
     refuse_half_done_work(repo)?;
     let (plan, tree) = try_merge(repo, branch, base)?;
@@ -244,17 +249,84 @@ pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<Merge
     let new = git(top, &[settings.as_slice(), &["-p", &old, "-p", &format!("refs/heads/{branch}")]].concat())?;
     // The lock does not stop `git switch --create`.
     ensure!(git(top, &["branch", "--show-current"])? == plan.into, "You switched branches just now. Try again.");
+    let journal = Journal { old: old.clone(), new: new.clone(), made: made.clone() };
+    let note = journal.write(top)?;
     let work = || {
         git_with_index(top, &index.new, &["read-tree", "-m", "-u", &old, &new])?;
         touched.check_deleted(top)?;
         git(top, &["update-ref", "-m", &format!("merge {branch}"), "HEAD", &new, &old])
     };
     if let Err(error) = work() {
-        touched.restore(top, &old, &new, &made)?;
+        let restored = touched.restore(top, &old, &new, &made);
+        fs::remove_file(note)?;
+        restored?;
         return Err(error.context("nothing was merged"));
     }
     index.save()?;
+    fs::remove_file(note)?;
     plan_merge(repo, branch, base)
+}
+
+/// Lies next to the index while a merge writes files, so that one that was cut short can be ended later.
+#[derive(Serialize, Deserialize)]
+struct Journal {
+    old: String,
+    new: String,
+    /// Folders that the merge makes.
+    made: Vec<PathBuf>,
+}
+
+impl Journal {
+    fn path(top: &Path) -> Result<PathBuf> {
+        let name = "fastproj-merge.json";
+        Ok(PathBuf::from(git(top, &["rev-parse", "--path-format=absolute", "--git-path", name])?))
+    }
+
+    fn write(&self, top: &Path) -> Result<PathBuf> {
+        let path = Self::path(top)?;
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().context("the journal lies in a folder")?)?;
+        serde_json::to_writer(&mut file, self)?;
+        file.as_file().sync_all()?;
+        file.persist(&path)?;
+        Ok(path)
+    }
+}
+
+/// Ends a merge that was cut short: it is completed when the branch had moved already, and taken back otherwise.
+pub fn recover(repo: &Path) -> Result<()> {
+    let top = &worktree_of(repo)?;
+    let index = Index::at(top)?;
+    match index.owner() {
+        Owner::Nobody => {}
+        // It is still at work, or another program is.
+        Owner::Running | Owner::Other => return Ok(()),
+        Owner::Gone => {
+            // The git that it started can have outlived it for a moment.
+            let _ = fs::remove_file(index.new.with_extension("fastproj.lock"));
+        }
+    }
+    let path = Journal::path(top)?;
+    let ended = match fs::read(&path) {
+        Ok(text) => serde_json::from_slice(&text).context("read what was merged").and_then(|it| index.end(top, &it)),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            if index.lock.exists() {
+                index.let_go();
+            }
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    index.let_go();
+    fs::remove_file(path)?;
+    ended.context("a merge was cut short, and could not be taken back completely")
+}
+
+enum Owner {
+    Nobody,
+    /// A merge of fastproj that is not there any more.
+    Gone,
+    Running,
+    Other,
 }
 
 /// Keeps other git commands from committing, staging or switching branches in the user's folder.
@@ -266,32 +338,82 @@ struct Index {
 }
 
 impl Index {
-    fn lock(top: &Path) -> Result<Self> {
+    fn at(top: &Path) -> Result<Self> {
         let path = PathBuf::from(git(top, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
-        let lock = path.with_extension("lock");
-        if let Err(error) = fs::File::create_new(&lock) {
-            ensure!(
-                error.kind() != ErrorKind::AlreadyExists,
-                "Another git command is at work in your folder. Try again in a moment. If none is, remove {}.",
-                lock.display()
-            );
-            return Err(error).with_context(|| format!("create {}", lock.display()));
-        }
-        // From here on the lock goes away by itself.
-        let index = Self { new: path.with_extension("fastproj"), path, lock };
-        copy_index(&index.path, &index.new).context("copy the git index")?;
-        Ok(index)
+        Ok(Self { new: path.with_extension("fastproj"), lock: path.with_extension("lock"), path })
     }
 
+    fn lock(top: &Path) -> Result<Locked> {
+        let index = Self::at(top)?;
+        // The name of the owner is in it from the start, so that it is never taken for the lock of somebody else.
+        let folder = index.path.parent().context("the index lies in a folder")?;
+        let mut file = tempfile::NamedTempFile::new_in(folder)?;
+        write!(file, "{OWNER}{}", std::process::id())?;
+        if let Err(error) = file.persist_noclobber(&index.lock) {
+            ensure!(
+                error.error.kind() != ErrorKind::AlreadyExists,
+                "Another git command is at work in your folder. Try again in a moment. If none is, remove {}.",
+                index.lock.display()
+            );
+            return Err(error.error).with_context(|| format!("create {}", index.lock.display()));
+        }
+        // From here on the lock goes away by itself.
+        let locked = Locked(index);
+        copy_index(&locked.path, &locked.new).context("copy the git index")?;
+        Ok(locked)
+    }
+
+    fn owner(&self) -> Owner {
+        let Ok(text) = fs::read_to_string(&self.lock) else {
+            return if self.lock.exists() { Owner::Other } else { Owner::Nobody };
+        };
+        match text.strip_prefix(OWNER) {
+            None => Owner::Other,
+            Some(id) if Path::new("/proc").join(id).exists() => Owner::Running,
+            Some(_) => Owner::Gone,
+        }
+    }
+
+    /// Ends the merge in the journal. The files of the user that it did not write stay.
+    fn end(&self, top: &Path, Journal { old, new, made }: &Journal) -> Result<()> {
+        let head = git(top, &["rev-parse", "--verify", "HEAD"])?;
+        if head == *old {
+            return Touched::between(top, old, new)?.restore(top, old, new, made);
+        }
+        // The branch moved, and only the index was not saved. The user can have staged something since.
+        let is_as_before = || git(top, &["diff", "--cached", "--quiet", "--ignore-submodules=all", old]).is_ok();
+        if head == *new && self.new.exists() && is_as_before() {
+            fs::rename(&self.new, &self.path).context("save the git index")?;
+        }
+        Ok(())
+    }
+
+    fn let_go(&self) {
+        let _ = fs::remove_file(&self.new);
+        let _ = fs::remove_file(&self.lock);
+    }
+}
+
+/// An index that nobody else can change.
+struct Locked(Index);
+
+impl Deref for Locked {
+    type Target = Index;
+
+    fn deref(&self) -> &Index {
+        &self.0
+    }
+}
+
+impl Locked {
     fn save(self) -> Result<()> {
         fs::rename(&self.new, &self.path).context("save the git index")
     }
 }
 
-impl Drop for Index {
+impl Drop for Locked {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.new);
-        let _ = fs::remove_file(&self.lock);
+        self.let_go();
     }
 }
 

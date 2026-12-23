@@ -1,6 +1,8 @@
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    fs::{self, Permissions},
+    io::{ErrorKind, Write},
+    os::unix::fs::PermissionsExt,
+    path::{Component, Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -64,9 +66,16 @@ pub fn output(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Res
     command.args(arguments).output().context("run git")
 }
 
-/// The folder of the run that `path` belongs to: the outermost one, because agent code only controls inner ones.
+/// Lies next to the worktree of a checkout that belongs to no run.
+pub const CHECKOUT: &str = "checkout";
+
+/// The folder of the run or checkout that `path` belongs to: the outermost one, because agent code only controls inner
+/// ones.
 pub fn run_folder(path: &Path) -> Option<PathBuf> {
-    let is_run = |folder: &&Path| folder.join("run.json").is_file() && path.starts_with(folder.join("worktree"));
+    let is_run = |folder: &&Path| {
+        ["run.json", CHECKOUT].iter().any(|name| folder.join(name).is_file())
+            && path.starts_with(folder.join("worktree"))
+    };
     path.ancestors().filter(is_run).last().map(Path::to_owned)
 }
 
@@ -94,5 +103,28 @@ pub fn refuse_nested_repositories(worktree: &Path) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Writes a file into a worktree where agent code has run. Links that it left there are not followed.
+pub fn write_inside(workspace: &Path, file: &str, content: &[u8]) -> Result<()> {
+    let top = worktree_of(workspace)?;
+    let mut folder = top.canonicalize()?;
+    let inside = workspace.strip_prefix(&top).context("the project lies in its worktree")?.join(file);
+    let name = inside.file_name().context("a file has a name")?;
+    for part in inside.parent().into_iter().flat_map(Path::components) {
+        ensure!(matches!(part, Component::Normal(_)), "{file} leads out of the worktree");
+        folder.push(part);
+        match folder.symlink_metadata() {
+            Ok(found) => ensure!(found.is_dir(), "{} is not a folder", folder.display()),
+            Err(error) if error.kind() == ErrorKind::NotFound => fs::create_dir(&folder)?,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let mut draft = tempfile::NamedTempFile::new_in(&folder)?;
+    draft.write_all(content)?;
+    draft.as_file().set_permissions(Permissions::from_mode(0o644))?;
+    // This replaces a link, and not what it leads to.
+    draft.persist(folder.join(name)).with_context(|| format!("write {file}"))?;
     Ok(())
 }
