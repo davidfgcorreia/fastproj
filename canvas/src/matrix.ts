@@ -21,6 +21,11 @@ const PADDING = 28;
 /** Room for the name of a cell. */
 const HEAD = 70;
 const GAP = 60;
+/** Seen from far away, an arrow needs this part of the width between two boxes. */
+const ARROW = 0.026;
+/** The map is about as tall as a window, as long as its rows are not higher than this part of its width. */
+const WINDOW_HEIGHT = 0.9;
+const TALLEST_ROW = 0.2;
 const COLUMN_HEAD = 90;
 const LEAST: Size = { width: 260, height: 130 };
 
@@ -86,22 +91,23 @@ function arranged(sizeOf: (node: GraphNode) => Size, hasEmptyCells: boolean, { s
   const narrowest = 0.11 * [...widths.values()].reduce((sum, width) => sum + width, 0);
   for (const [column, width] of widths) widths.set(column, Math.max(width, narrowest));
   const label = Math.max(300, 0.14 * [...widths.values()].reduce((sum, width) => sum + width, 0));
+  const gap = Math.max(GAP, ARROW * [...widths.values()].reduce((sum, width) => sum + width, 0));
   let x = label + GAP;
   for (const [column, width] of widths) {
     columns.push({ id: `column:${column}`, column, x, y: 0, width, height: COLUMN_HEAD });
-    x += width + GAP;
+    x += width + gap;
   }
   // Seen from far away, the names of all rows and columns must still have room.
   const head = Math.max(COLUMN_HEAD, x * 0.03);
   for (const column of columns) column.height = head;
-  const least = (0.55 * x) / names.length;
+  const least = Math.max((0.55 * x) / names.length, Math.min((WINDOW_HEIGHT * x - head) / names.length - GAP, TALLEST_ROW * x));
   const blocks = new Map<string, Box>();
   const rows: Row[] = [];
   const cells: Cell[] = [];
   let y = head + GAP / 2;
   for (const flow of names) {
     const height = Math.max(least, ...used.map((column) => sizes.get(cellId(flow, column))?.height ?? 0));
-    rows.push({ id: `row:${flow}`, name: flow, label, count: counts.get(flow) ?? 0, x: 0, y: y - GAP / 4, width: x - GAP / 2, height: height + GAP / 2 });
+    rows.push({ id: `row:${flow}`, name: flow, label, count: counts.get(flow) ?? 0, x: 0, y: y - GAP / 4, width: x - gap + GAP / 2, height: height + GAP / 2 });
     for (const { column, x, width } of columns) {
       const id = cellId(flow, column);
       const nodes = members.get(id) ?? [];

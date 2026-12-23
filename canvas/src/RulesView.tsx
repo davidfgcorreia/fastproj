@@ -1,3 +1,4 @@
+import { Intro } from "./Intro";
 import { type FormEvent, useEffect, useState } from "react";
 import { declineRule, fetchRules, learnRules, type Rule, type Run, type RulesReply, saveRules } from "./api";
 import { Source } from "./Source";
@@ -83,8 +84,9 @@ export function RulesView({ onStarted }: { onStarted: (run: Run) => void }) {
   );
   return (
     <main className="page">
-      <h1>Rules of this project</h1>
-      <p>Every agent is told these rules, and work that breaks one goes back to the agent. What was already there before does not hold the work back. New rules count for tasks that start after you add them.</p>
+      <Intro scene="rules" title="What agents must never do" steps={[["Add a rule", "fastproj suggests those that your code already keeps."], ["Every agent is told", "From the next task on."], ["Broken means back", "Work that breaks a rule goes back to the agent before you see it. Old code does not count."]]}>
+        Such as: pages never use the database directly. You say it once, and nobody has to remember it.
+      </Intro>
       {isBusy && <p role="status">{reply ? "One moment…" : "Reading the code…"}</p>}
       {error && <pre role="alert">{error}</pre>}
       {reply && rules.length === 0 && <p className="quiet">There are no rules yet.</p>}

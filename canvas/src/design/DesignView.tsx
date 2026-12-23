@@ -4,6 +4,8 @@ import {
 } from "../api";
 import { Details } from "../Details";
 import { Find } from "../Find";
+import { Icon } from "../Icons";
+import { Scene } from "../Scene";
 import { useGallery } from "../gallery";
 import { useLivePages } from "../live";
 import { startRepoPreview } from "../api";
@@ -15,9 +17,10 @@ import { useSimplified } from "../Simplified";
 import { BlockPanel, Field, Links } from "./BlockPanel";
 import { Composer, type Place, Transcript } from "./Chat";
 import { type FeatureStore, isDrawing, useSketches } from "./features";
-import { addBlock, changeBlock, connect, type DrawnKind, idOf, KINDS, planned } from "./model";
+import { addBlock, changeBlock, connect, type DrawnKind, idOf, KINDS, planned, removeBlock } from "./model";
 import { Board, NEW_TICKET, TicketPanel } from "./Tickets";
 
+const STAGES: Record<Feature["stage"]["name"], string> = { designing: "Being designed", planned: "Its tickets are ready", building: "Being built, or done" };
 const NO_DESIGN: Design = { title: "", goal: "", blocks: [], links: [] };
 /** Until Claude names a feature, it is called by the first words of what the user asked. */
 const shorten = (text: string) => (text.length <= 40 ? text : `${text.slice(0, 40).replace(/\s+\S*$/, "")}…`);
@@ -37,7 +40,6 @@ function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, i
   const limit = tickets.reduce((sum, ticket) => sum + ticket.budget_usd, 0);
   const isWaiting = isBusy || feature.busy !== null;
   const done = progress.filter(({ status }) => status === "done").length;
-  const drawing = isDrawing(feature);
   const remove = () => {
     if (!window.confirm(stage.name === "building" ? "Delete this feature, its tickets and everything the agents built for it?" : "Delete this design?")) return;
     deleteFeature(feature.id).then(onDeleted, (reason: Error) => setError(reason.message));
@@ -46,18 +48,11 @@ function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, i
     <div className="head">
       <h2>{titleOf(feature)}</h2>
       {design.goal && <p>{design.goal}</p>}
-      {stage.name === "designing" && design.blocks.length > 0 && (
-        <p className="row left">
-          <button className="action primary" disabled={isWaiting || drawing || !design.title} onClick={() => act(createTickets(feature.id))}>Create tickets</button>
-          {drawing && <small className="quiet">After the mockups are drawn</small>}
-        </p>
-      )}
       {stage.name === "planned" && <>
-        <p>{tickets.length} {tickets.length === 1 ? "ticket" : "tickets"}, at most ${limit} together. Click one to read or change it. The last step, testing everything together, can cost up to $30 more.</p>
+        <p>{tickets.length === 1 ? "One ticket" : `${tickets.length} tickets`}. Click one to read or change it before the agents start.</p>
         <p className="row left">
-          <button className="action primary" disabled={isWaiting} onClick={() => act(buildFeature(feature.id))}>Start the agents</button>
           <button className="action" onClick={onAddTicket}>Add a ticket</button>
-          <button className="action" disabled={isWaiting} onClick={() => act(unplanFeature(feature.id))}>Back to the design</button>
+          <button className="action" disabled={isWaiting} onClick={() => { if (window.confirm("Change the design again? These tickets are thrown away, and Claude writes new ones from the changed design.")) act(unplanFeature(feature.id)); }}>Change the design again</button>
         </p>
       </>}
       {stage.name === "building" && <>
@@ -66,7 +61,6 @@ function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, i
           {" "}${feature.spent_usd.toFixed(2)} spent of at most ${limit + 30}.
         </p>
         <p className="row left">
-          {stage.whole && <button className="action primary" onClick={() => stage.whole && go({ type: "run", id: stage.whole })}>Open the whole feature</button>}
           {!stage.whole && (stage.paused
             ? <button className="action primary" disabled={isBusy} onClick={() => act(resumeFeature(feature.id, null))}>Resume all</button>
             : <button className="action" disabled={isBusy} onClick={() => act(pauseFeature(feature.id, null))}>Pause all</button>)}
@@ -75,7 +69,7 @@ function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, i
       </>}
       {stage.name !== "designing" && (
         <p className="switch" role="group" aria-label="Show the tickets">
-          <button aria-pressed={!isBoard} onClick={() => onBoard(false)}>On the map</button><button aria-pressed={isBoard} onClick={() => onBoard(true)}>On a board</button>
+          <button aria-pressed={isBoard} onClick={() => onBoard(true)}>In order</button><button aria-pressed={!isBoard} onClick={() => onBoard(false)}>On the map</button>
         </p>
       )}
       {stage.name === "building" && feature.problem && <p role="alert">{feature.problem}</p>}
@@ -87,6 +81,40 @@ function Head({ feature, onDesign, isLocked, onChange, onDeleted, onAddTicket, i
         </details>
       )}
       <details><summary>More</summary><p>{feature.cost_usd > 0 && <>Designing cost ${feature.cost_usd.toFixed(2)}. </>}<button className="action" onClick={remove}>Delete this feature</button></p></details>
+    </div>
+  );
+}
+
+/** Where the feature is on its way, and the one thing to do next. It stays in view. */
+function Steps({ feature, onChange }: { feature: Feature; onChange: (feature: Feature) => void }) {
+  const [error, setError] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  const act = (work: Promise<Feature>) => {
+    setIsBusy(true);
+    setError(undefined);
+    work.then(onChange, (reason: Error) => setError(reason.message)).finally(() => setIsBusy(false));
+  };
+  const { stage, design, tickets, progress, busy } = feature;
+  const limit = tickets.reduce((sum, { budget_usd }) => sum + budget_usd, 0);
+  const whole = stage.name === "building" ? stage.whole : undefined;
+  const at = stage.name === "designing" ? (busy === "splitting" ? 1 : 0) : stage.name === "planned" ? 1 : whole ? 3 : 2;
+  const drawing = Object.values(feature.mockups).filter(({ name }) => name === "drawing").length;
+  const done = progress.filter(({ status }) => status === "done").length;
+  const [note, button] = stage.name === "designing"
+    ? busy === "splitting" ? ["Claude writes the tickets. This takes a minute or two.", null]
+      : busy ? ["Claude is reading the code and drawing.", null]
+      : design.blocks.length === 0 ? ["Say what you want on the right.", null]
+      : drawing > 0 ? [`Claude is drawing ${drawing === 1 ? "one screen" : `${drawing} screens`}. Then you can go on.`, null]
+      : !design.title ? ["Give the feature a name on the right, then go on.", null]
+      : ["Happy with it? Claude splits it into tickets, for up to $3.", <button key="tickets" className="action primary" disabled={isBusy} onClick={() => act(createTickets(feature.id))}>Create tickets</button>]
+    : stage.name === "planned" ? [`The agents stop at $${limit} together, and testing it as a whole at $30 more. Most features cost far less.`, <button key="start" className="action primary" disabled={isBusy || busy !== null} onClick={() => act(buildFeature(feature.id))}><Icon name="sparkle" />Start the agents</button>]
+    : whole ? ["All tickets are done and joined.", <button key="open" className="action primary" onClick={() => go({ type: "run", id: whole })}><Icon name="review" />Review the feature</button>]
+    : [`${done} of ${tickets.length} tickets done, $${feature.spent_usd.toFixed(2)} spent.`, null] as const;
+  return (
+    <div className="stages">
+      <ol>{["Design", "Tickets", "Build", "Review"].map((name, index) => <li key={name} aria-current={index === at ? "step" : undefined} data-done={index < at}><i>{index < at ? <Icon name="done" /> : index + 1}</i>{name}</li>)}</ol>
+      <p role={error ? "alert" : "status"}>{error ?? note}</p>
+      {button}
     </div>
   );
 }
@@ -110,7 +138,14 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
   const used = design.blocks.map(idOf).concat(design.links.flatMap((link) => [link.from, link.to]));
   const { graph: useful, notice } = useSimplified(whole, used);
   const key = JSON.stringify(design);
-  const graph = useMemo(() => planned(useful, design), [useful, key]);
+  const [isAlone, setIsAlone] = useState(true);
+  const inApp = useMemo(() => planned(useful, design), [useful, key]);
+  // The rest of the app hides a small feature. Its own blocks, and what they work with, are what it is about.
+  const graph = useMemo(() => {
+    if (!isAlone || design.blocks.length === 0) return inApp;
+    const own = new Set(used);
+    return { ...inApp, nodes: inApp.nodes.filter(({ id }) => own.has(id)), links: inApp.links.filter(({ from, to }) => own.has(from) && own.has(to)) };
+  }, [inApp, isAlone]);
   const goTo = (ids: string[]) => setTarget((old) => ({ ids, count: (old?.count ?? 0) + 1 }));
 
   // A feature that starts with what the user just did keeps what is selected.
@@ -141,7 +176,11 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
     return created.id;
   };
   const saving = useRef(Promise.resolve());
-  function save(next: Design) {
+  const past = useRef<Design[]>([]);
+  useEffect(() => { past.current = []; }, [id]);
+  const undo = () => { const last = past.current.pop(); if (last) { setSelection(undefined); save(last, true); } };
+  function save(next: Design, isUndo = false) {
+    if (!isUndo) past.current = [...past.current.slice(-49), design];
     setMine(next);
     setError(undefined);
     saving.current = saving.current.then(async () => {
@@ -173,17 +212,37 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
   const clear = () => { setSelection(undefined); setPlace(undefined); setTicket(undefined); };
   const showBlock = (id: string) => { setIsBoard(false); setTicket(undefined); setSelection({ type: "node", id }); goTo([id]); };
 
+  const keys = useRef<(event: KeyboardEvent) => void>(undefined);
+  keys.current = (event) => {
+    if (isLocked || (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, dialog"))) return;
+    if ((event.ctrlKey || event.metaKey) && event.key === "z") { event.preventDefault(); undo(); }
+    if ((event.key === "Delete" || event.key === "Backspace") && block) { event.preventDefault(); save(removeBlock(design, whole, idOf(block))); setSelection(undefined); }
+  };
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => keys.current?.(event);
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, []);
+  // Tickets are read in the order in which they are built.
+  const stage = feature?.stage.name;
+  useEffect(() => { if (stage === "planned") setIsBoard(true); }, [stage, id]);
+
   return (
     <main>
-      <section className="framed" aria-label="Design on the map">
+      <section className="framed designing" aria-label="Design on the map">
+        {feature && <Steps feature={{ ...feature, design }} onChange={store.replace} />}
         <div className="bar">
           <ModeSwitch mode="design" />
           <select aria-label="Feature" value={feature?.id ?? ""} onChange={(event) => go({ type: "design", id: event.target.value || undefined })}>
             <option value="">New feature</option>
             {store.features?.map((feature) => <option key={feature.id} value={feature.id}>{titleOf(feature)}</option>)}
           </select>
-          {!isLocked && <span className="add" role="toolbar" aria-label="Add a block">Add {KINDS.map((kind) => <button key={kind} className="action" data-kind={kind} onClick={() => add(kind)}>{kind}</button>)}</span>}
-          {!isBoard && <><Find graph={graph} onChoose={showBlock} />{notice}</>}
+          {!isLocked && <span className="add" role="toolbar" aria-label="Add a block">Add {KINDS.map((kind) => <button key={kind} className="action" data-kind={kind} title={place ? `Adds it to ${place.name}` : "Click a row or a box first to add it there"} onClick={() => add(kind)}>{kind}</button>)}</span>}
+          {!isLocked && past.current.length > 0 && <button className="action" title="Take back the last change (Ctrl+Z)" onClick={undo}>Undo</button>}
+          {!isBoard && design.blocks.length > 0 && <span className="switch" role="group" aria-label="What the map shows">
+            <button aria-pressed={isAlone} onClick={() => { setIsAlone(true); goTo(used); }}>This feature</button><button aria-pressed={!isAlone} onClick={() => { setIsAlone(false); goTo(used); }}>In the whole app</button>
+          </span>}
+          {!isBoard && (!isAlone || design.blocks.length === 0) && <><Find graph={graph} onChoose={showBlock} />{notice}</>}
           {(error || store.error) && <p role="alert">{error ?? store.error}</p>}
         </div>
         {isBoard && feature
@@ -217,9 +276,17 @@ export function DesignView({ graph: whole, store, id }: { graph: Graph; store: F
             <Head feature={{ ...feature, design }} onDesign={save} isLocked={isLocked} onChange={store.replace} isBoard={isBoard} onBoard={setIsBoard} onAddTicket={() => setTicket(0)} onDeleted={() => { store.remove(feature.id); go({ type: "design", id: undefined }); }} />
             <Transcript feature={feature} onChange={store.replace} />
           </> : <>
-            <h2>Design a feature</h2>
-            <p>Say what you want below. Claude reads your code, asks what it needs to know, and draws it on the map.</p>
-            <p>Click a block, a box or the name of a row first when it is about that part. You can also add blocks yourself and connect them by dragging.</p>
+            <Scene name="design" />
+            <h2>Draw what you want, then let agents build it</h2>
+            <ol className="howto">
+              <li>Say it below in your own words. Claude reads your code and asks what it needs to know.</li>
+              <li>It draws the feature here, with its screens. Change what you like, or add blocks yourself.</li>
+              <li>It becomes tickets. A team of agents builds them, and you see the price before they start.</li>
+            </ol>
+            <p className="quiet">About one part of the app? Click a box or the name of a row first. The map finds the place for each block by itself.</p>
+            {(store.features?.length ?? 0) > 0 && <><h3>Go on with</h3><ul>{store.features?.map((feature) => (
+              <li key={feature.id}><button onClick={() => go({ type: "design", id: feature.id })}>{titleOf(feature)}<small className="quiet">{STAGES[feature.stage.name]}</small></button></li>
+            ))}</ul></>}
           </>)}
         </div>
         {!chosen && (!feature || feature.stage.name === "designing") && (

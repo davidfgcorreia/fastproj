@@ -9,6 +9,7 @@ import "./styles/panel.css";
 import "./styles/map.css";
 import "./styles/review.css";
 import "./styles/design.css";
+import "./styles/learn.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 

@@ -179,3 +179,24 @@ The user asked to go on without stopping for choices. Same way of working: one a
 - **What was broken before the task does not stop it**, unless the task was about exactly that.
 - **Dafny's counterexamples are guesses**, so a failure there counts as *Not proven* and never as *Not true*.
 - **Tried with real Claude agents** on a small shop: one corrected a page count that was wrong for `(2, 2)`, one wrote a new proof. $0.06 and $0.11. Finding promises cost $0.08.
+
+## Easier to learn (asked for on 2026-12-23)
+
+Four agents used the tool like people who had never seen it: one built something, one designed a feature, one judged finished work, one looked at every page of a large project. They agreed on this:
+
+- Pages without a map all looked the same, and names such as *Attempts* and *Promises* were read as something else.
+- A review did not say whether to accept. The worst problem was hidden behind the name of a command.
+- The best features (follow the data, ask, live pages, health) were plain buttons that nobody noticed.
+- A design that was not finished could not be found again.
+
+What changed because of it:
+
+- The sidebar is grouped by what you want to do: understand, build, check. *Attempts* is *Compare ways*, *Promises* is *Proofs*, and *Code health* has its own entry.
+- Every page has an introduction with its own picture and three steps. *Home* has first steps, ideas that fit the project, and real screens of the app.
+- *Show me an example* explains the map with one page of the project, for free.
+- Every task has a verdict in plain words. A review opens with it, with the page before and after under a slider, and with four answers: problems, checks, speed and data.
+- *Code health* colours the folders and names five files to begin with, with the reasons.
+- A feature has a bar with its four stages, the next step and its cost. The map shows only its own blocks, Ctrl+Z takes back a change, and tickets are shown in the order in which they are built.
+- An agent that finds that everything is there already is no longer sent back to change something. The user decides.
+
+Known gaps: blocks cannot be moved by hand, and a request whose address is put together while the app runs is missing on the map.

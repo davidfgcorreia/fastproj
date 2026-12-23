@@ -1,3 +1,4 @@
+import { Icon } from "./Icons";
 import { useState } from "react";
 import type { Circle, FileHealth, Health, Run } from "./api";
 import type { Mark } from "./marks";
@@ -12,6 +13,18 @@ export const marksFrom = ({ files }: Health): Map<string, Mark[]> => new Map(fil
   ...(file.is_busy ? ["busy" as const] : []), ...(file.is_untested ? ["untested" as const] : []), ...(file.is_unused ? ["unused" as const] : []),
 ]]));
 
+const LONG = 300;
+/** How likely a mistake is here, and how many would notice. From 0 to 1. */
+export function heatOf({ is_busy, is_untested, is_unused, lines, fixes }: FileHealth): number {
+  if (is_unused) return 0.2;
+  return Math.min(1, (is_busy ? 0.45 : 0) + (is_untested ? (is_busy ? 0.35 : 0.2) : 0) + (is_untested && lines > LONG ? 0.25 : 0) + (fixes > 2 ? 0.2 : 0));
+}
+
+/** The few files to begin with. */
+export const mostUrgent = (files: FileHealth[], usersOf: (file: string) => number) => (
+  files.filter((file) => !file.is_unused && heatOf(file) > 0).sort((a, b) => heatOf(b) - heatOf(a) || usersOf(b.file) - usersOf(a.file) || b.lines - a.lines).slice(0, 5)
+);
+
 const history = ({ changes, fixes }: FileHealth) => `${changes} ${changes === 1 ? "change" : "changes"} in six months${fixes > 0 ? `, ${fixes} to fix something` : ""}`;
 
 function describe(circle: Circle) {
@@ -22,14 +35,14 @@ function Files({ title, about, files, note, onChoose }: { title: string; about: 
   const [showsAll, setShowsAll] = useState(false);
   if (files.length === 0) return null;
   return (
-    <>
-      <h3>{title} · {files.length}</h3>
+    <details className="group">
+      <summary><b>{title}</b> <span className="quiet">{files.length}</span></summary>
       <p className="quiet">{about}</p>
       <ul>{(showsAll ? files : files.slice(0, FIRST)).map((file) => (
         <li key={file.file}><button title={file.file} onClick={() => onChoose(file.file)}>{nameOf(file.file)}<small className="quiet">{note(file)}</small></button></li>
       ))}</ul>
       {!showsAll && files.length > FIRST && <button className="action" onClick={() => setShowsAll(true)}>Show {files.length - FIRST} more</button>}
-    </>
+    </details>
   );
 }
 
@@ -39,8 +52,8 @@ function Circles({ circles, onChoose, onStarted }: { circles: Circle[]; onChoose
   if (circles.length === 0) return null;
   const goal = (circle: Circle) => `These folders use each other in a circle, so none of them can be understood or changed on its own:\n${circle.folders.map((folder) => `- ${folder}`).join("\n")}\n\nOpen the circle by removing these uses. Move the shared code to where both sides can use it, or turn the use around:\n${circle.closing.map(({ from, to, location }) => `- ${from}:${location.line} uses ${to}`).join("\n")}\n\nWhat the app does must stay the same.`;
   return (
-    <>
-      <h3>Folders that use each other in a circle · {circles.length}</h3>
+    <details className="group">
+      <summary><b>Folders that use each other in a circle</b> <span className="quiet">{circles.length}</span></summary>
       <p className="quiet">To open a circle, only the uses below have to go.</p>
       {(showsAll ? circles : circles.slice(0, FIRST)).map((circle, index) => (
         <details key={circle.folders.join(" ")}>
@@ -54,7 +67,7 @@ function Circles({ circles, onChoose, onStarted }: { circles: Circle[]; onChoose
         </details>
       ))}
       {!showsAll && circles.length > FIRST && <button className="action" onClick={() => setShowsAll(true)}>Show {circles.length - FIRST} more</button>}
-    </>
+    </details>
   );
 }
 
@@ -68,19 +81,33 @@ function MissingTests({ files, onStarted }: { files: FileHealth[]; onStarted: (r
   if (isAsking) return <TaskForm title={`Test ${chosen.map(nameOf).join(", ")}`} goal={testGoal(chosen)} testsFor={chosen} onStarted={onStarted} onCancel={() => setIsAsking(false)} />;
   return (
     <div className="panel-offer">
-      <p>{chosen.length === 1 ? "The riskiest file without a test is" : `The ${chosen.length} riskiest files without a test are`} {chosen.map(nameOf).join(", ")}.</p>
-      <button className="action primary" onClick={() => setIsAsking(true)}>Let an agent write the tests</button>
+      <p>{chosen.length === 1 ? "The most urgent file without a test is" : `The ${chosen.length} most urgent files without a test are`} {chosen.map(nameOf).join(", ")}.</p>
+      <button className="action primary" onClick={() => setIsAsking(true)}><Icon name="sparkle" />Let an agent write the tests</button>
     </div>
   );
 }
 
-export function HealthPanel({ health: { files, circles }, onChoose, onStarted }: { health: Health; onChoose: (file: string) => void; onStarted: (run: Run) => void }) {
+const reasons = (file: FileHealth, users: number) => [
+  ...(file.is_untested ? ["no test"] : []), ...(file.is_busy ? [`changed ${file.changes} times in six months`] : []), ...(file.fixes > 0 ? [`${file.fixes} ${file.fixes === 1 ? "fix" : "fixes"}`] : []),
+  ...(users > 0 ? [`used by ${users} ${users === 1 ? "file" : "files"}`] : []), ...(file.lines > LONG ? [`${file.lines} lines`] : []),
+];
+
+export function HealthPanel({ health: { files, circles }, usersOf, onChoose, onStarted }: { health: Health; /** How many files use one. */ usersOf: (file: string) => number; onChoose: (file: string) => void; onStarted: (run: Run) => void }) {
   if (files.length + circles.length === 0) return <p>Nothing stands out. Every file is used and reached by a test, and no folders use each other in a circle.</p>;
   const lines = ({ lines }: FileHealth) => `${lines} lines`;
+  const first = mostUrgent(files, usersOf);
   return (
     <>
-      <p>The marks on the map show the same. Click a file to read it, or to let an agent take care of it.</p>
-      <MissingTests files={files} onStarted={onStarted} />
+      <p>The redder a folder is, the more likely the next mistake is there.</p>
+      <div className="scale" aria-hidden="true"><span>Fine</span>{[0, 1, 2, 3].map((heat) => <i key={heat} data-heat={heat} />)}<span>Look here first</span></div>
+      {first.length > 0 && <>
+        <h3>Look at these first</h3>
+        <ol className="first-files">{first.map((file) => (
+          <li key={file.file}><button title={file.file} onClick={() => onChoose(file.file)}><b>{nameOf(file.file)}</b><small>{reasons(file, usersOf(file.file)).join(", ")}</small></button></li>
+        ))}</ol>
+        <MissingTests files={first} onStarted={onStarted} />
+      </>}
+      <h3>Everything that was found</h3>
       <Files title="Changes often, and no test reaches it" about="Start here. A mistake is most likely in these." files={files.filter((file) => file.is_busy && file.is_untested)} note={history} onChoose={onChoose} />
       <Files title="Changes often" about="Among the tenth of your files that change the most." files={files.filter((file) => file.is_busy && !file.is_untested)} note={history} onChoose={onChoose} />
       <Circles circles={circles} onChoose={onChoose} onStarted={onStarted} />

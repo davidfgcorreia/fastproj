@@ -1,5 +1,6 @@
 /*
- * The look of fastproj: white surfaces, thin lines, one ink. Colour only says what a block is, or what happened to it.
+ * The look of fastproj: white surfaces, one ink, and one bright blue for what moves the work on.
+ * Every other colour says what a block is, or what happened to it.
  * Hues are taken once. Blue, teal, violet and magenta say what a block is. Green, amber and red say what happened to it.
  */
 :root {
@@ -18,9 +19,10 @@
   --rail: light-dark(oklch(0.978 0.002 265), oklch(0.165 0.006 265));
 
   /* What the user acts on */
-  --action: light-dark(oklch(0.225 0.016 265), oklch(0.95 0.004 265));
-  --action-lift: light-dark(oklch(0.335 0.02 265), oklch(1 0 0));
-  --on-action: light-dark(oklch(0.99 0 0), oklch(0.19 0.01 265));
+  --action: light-dark(oklch(0.51 0.225 265), oklch(0.555 0.215 264));
+  --action-lift: light-dark(oklch(0.45 0.225 266), oklch(0.51 0.22 264));
+  --action-soft: light-dark(oklch(0.96 0.018 264), oklch(0.27 0.05 264));
+  --on-action: light-dark(oklch(1 0 0), oklch(1 0 0));
   --focus: light-dark(oklch(0.54 0.215 264), oklch(0.72 0.145 262));
 
   /* What a block is */

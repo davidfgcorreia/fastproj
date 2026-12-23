@@ -1,3 +1,4 @@
+import { Intro } from "./Intro";
 import { useEffect, useState } from "react";
 import { type Compared, fetchSpeed, measureSpeed, type PageSpeed, type Run, type SpeedHistory, stopSpeed } from "./api";
 import { ms, verdict } from "./Numbers";
@@ -98,8 +99,9 @@ export function SpeedView({ onStarted }: { onStarted: (run: Run) => void }) {
   const broken = history?.commits.filter(({ id }) => history.points[id]?.problem) ?? [];
   return (
     <main className="page">
-      <h1>Speed of your pages</h1>
-      <p>See how long each page took to show in earlier commits, and which commit made it slower.</p>
+      <Intro scene="speed" title="Find what made it slow" steps={[["Choose pages", "The ones people open most."], ["fastproj goes back", "It starts your app as it was in earlier commits and measures each page. Free, and it takes a few minutes."], ["The commit is named", "And an agent can undo the damage."]]}>
+        See how long the pages of your app took to show in earlier commits, and which commit changed that.
+      </Intro>
       {error && <pre role="alert">{error}</pre>}
       {!history && !error && <p role="status">Reading the history…</p>}
       {history?.problem && <pre role="alert">{history.problem}</pre>}

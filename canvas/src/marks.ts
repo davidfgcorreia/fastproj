@@ -29,6 +29,16 @@ export const findingsIn = ({ location, end, parts = [] }: GraphNode, findings: F
   [{ ...location, end }, ...parts].some((part) => file === part.file && line >= part.line && line <= part.end)
 ));
 
+/** A box is as urgent as the most urgent file in it, in steps that can be told apart. */
+export function heatIn(heat: ReadonlyMap<string, number>, areaOf: ReadonlyMap<string, string>): Map<string, number> {
+  const all = new Map<string, number>();
+  for (const [id, own] of heat) {
+    const area = areaOf.get(id);
+    if (area) all.set(area, Math.max(all.get(area) ?? 0, own === 1 ? 3 : own >= 0.45 ? 2 : own > 0 ? 1 : 0));
+  }
+  return all;
+}
+
 /** What happened in each box of the map. */
 export function marksOf(nodes: ShownGraph["nodes"], areaOf: ReadonlyMap<string, string>, findings: Finding[], reached: ReadonlySet<string>): Map<string, Marks> {
   const all = new Map<string, Marks>();

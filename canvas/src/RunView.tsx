@@ -18,8 +18,10 @@ import { useActivity, useNewSince, useResults, useReview } from "./runs";
 import { isInProgress } from "./states";
 import type { Selection } from "./selection";
 import { TrailPanel } from "./TrailPanel";
+import { useBack } from "./useBack";
+import { learn } from "./learned";
 import { useSimplified } from "./Simplified";
-import type { ShownGraph } from "./simplify";
+import { hasChanged, type ShownGraph } from "./simplify";
 import { onlyNew } from "./since";
 
 const NOTHING: ShownGraph = { nodes: [], links: [] };
@@ -82,6 +84,9 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   const lookAt = (ids: string[]) => setTarget((old) => ({ ids, count: (old?.count ?? 0) + 1 }));
   const goTo = (id: string) => { setSelection({ type: "node", id }); lookAt([id]); };
   const showAll = () => { setSelection(undefined); if (graph) lookAt(graph.nodes.map(({ id }) => id)); };
+  useBack(showAll);
+  const isBuilt = !isInProgress(run) && !run.source;
+  useEffect(() => { if (isBuilt) learn("looked"); }, [isBuilt]);
   /** Opens the page of the demo in its place on the map. */
   const tryPage = (path: string) => {
     const [address = path] = path.split(/[?#]/);
@@ -140,6 +145,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
           run={run} notes={notes} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
           onOpenFile={(file) => setSelection({ type: "file", file })}
           onOpenBlock={goTo}
+          tables={review?.nodes.filter(({ kind, change }) => kind === "table" && hasChanged({ change })).map(({ label }) => label) ?? []}
         /></div>
         <Decide run={run} results={results} isEmpty={files?.length === 0} onChange={onChange} onResults={setResults} />
       </aside>

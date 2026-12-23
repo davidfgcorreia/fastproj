@@ -15,7 +15,9 @@ import { ReachList } from "./Reach";
 import { Progress } from "./Progress";
 import { Prose } from "./Prose";
 import { Team } from "./Team";
-import { isInProgress, STATE_WORDS } from "./states";
+import { isInProgress } from "./states";
+import { Answer } from "./Answer";
+import { verdictOf } from "./verdict";
 
 function Check({ check, workspace }: { check: CheckResult; workspace: string }) {
   // An agent cannot answer this, so it is open for the user to read.
@@ -84,7 +86,7 @@ function DeleteRun({ run, onDeleted }: { run: Run; onDeleted: (id: string) => vo
   );
 }
 
-export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
+export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock, tables }: {
   onTry: ((path: string) => void) | undefined;
   /** `files` only has what is new. */
   isOnlyNew: boolean;
@@ -99,6 +101,8 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
   onDeleted: (id: string) => void;
   onOpenFile: (file: string) => void;
   onOpenBlock: (id: string) => void;
+  /** Those that the change touches. */
+  tables: string[];
 }) {
   const { state, workspace } = run;
   const open = run.checks.filter(({ passed }) => !passed);
@@ -107,9 +111,9 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
   return (
     <>
       <h2>{run.design.title}</h2>
-      <p className="state" data-state={state.name} role="status">{STATE_WORDS[state.name]}</p>
+      <Answer run={run} results={results} tables={tables} files={files?.length} onTry={onTry} />
       {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
-      {state.name === "needs-you" && <pre className="reason">{relative(state.reason, workspace)}</pre>}
+      {state.name === "needs-you" && state.reason.trim() !== verdictOf(run).why && <details><summary>What stopped it</summary><pre className="reason">{relative(state.reason, workspace)}</pre></details>}
       {run.is_over_limit && !run.part?.ticket && <RaiseLimit run={run} onChange={onChange} />}
       {state.name === "needs-you" && run.source && run.checks.length === 0 && <TryAgain run={run} onChange={onChange} />}
       {run.design.goal && (
@@ -126,7 +130,7 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
         <FindingList run={run} findings={results.findings} onResults={onResults} onChange={onChange} onOpenFile={onOpenFile} />
       )}
       <h3>Checks</h3>
-      {run.checks.length === 0 && <p className="quiet">No checks have run yet.</p>}
+      {run.checks.length === 0 && <p className="quiet">{isInProgress(run) ? "The checks of your project run when the agent is done. What it checks while it works is under Activity." : "No checks have run."}</p>}
       {list(open)}
       {passed.length > 0 && <details><summary><b className="passed">{passed.length} passed</b></summary>{list(passed)}</details>}
       {run.mistakes && run.mistakes.length > 0 && <Mistakes mistakes={run.mistakes} onOpenFile={onOpenFile} />}

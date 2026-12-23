@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchInquiries, inquire, type Inquiries, stopInquiry } from "./api";
+import { learn } from "./learned";
 import { poll } from "./poll";
 import { Prose } from "./Prose";
 import { go } from "./route";
@@ -27,6 +28,9 @@ export function AskPanel({ text: given, onAnswer, onOpen, onEnd }: { /** A quest
   const shown = isBusy ? undefined : answered.find(({ question }) => question === open);
   useEffect(() => { if (shown) onAnswer(shown.blocks); }, [shown]);
   const others = answered.filter((inquiry) => inquiry !== shown);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The question that was sent is at the bottom, and its answer starts at the top.
+  useEffect(() => { if (shown) { learn("asked"); heading.current?.closest("aside")?.scrollTo({ top: 0 }); } }, [shown]);
   const send = () => {
     const question = text.trim();
     if (!question || isBusy) return;
@@ -38,7 +42,7 @@ export function AskPanel({ text: given, onAnswer, onOpen, onEnd }: { /** A quest
     <>
       <p className="row"><b>Ask about this project</b><button className="link" onClick={() => { show(undefined); onEnd(); }}>Close</button></p>
       {shown && <>
-        <h2>{shown.question}</h2>
+        <h2 ref={heading}>{shown.question}</h2>
         {shown.answer.split(/\n\s*\n/).map((part, index) => <p key={index}><Prose text={part} /></p>)}
         {shown.blocks.length > 0 && <><h3>On the map</h3><Way blocks={shown.blocks} onOpen={onOpen} /></>}
         {shown.places.length > 0 && <><h3>In the code</h3>{shown.places.map((place) => (
@@ -53,7 +57,7 @@ export function AskPanel({ text: given, onAnswer, onOpen, onEnd }: { /** A quest
       {problem && <p role="alert">{problem}</p>}
       {!isBusy && <form className="ask-more" onSubmit={(event) => { event.preventDefault(); send(); }}>
         <textarea
-          autoFocus aria-label="Your question" rows={3} value={text} placeholder={shown ? "Ask something else, also about this answer" : "What happens when somebody signs in?"} onChange={(event) => setText(event.target.value)}
+          autoFocus={!shown} aria-label="Your question" rows={3} value={text} placeholder={shown ? "Ask something else, also about this answer" : "What happens when somebody signs in?"} onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }}
         />
         <p className="row"><small className="quiet">Costs up to $0.50</small><button className="action primary" disabled={!text.trim()}>Ask</button></p>

@@ -14,7 +14,7 @@ const STATES = { "": "Computer", "phone-": "Phone", "filled-": "With data" };
 type StateName = keyof typeof STATES;
 
 /** Loaded when it is first shown, because every request needs the key. */
-function usePicture(runId: string, page: number, version: Parameters<typeof fetchPagePicture>[2], isWanted: boolean) {
+export function usePagePicture(runId: string, page: number, version: Parameters<typeof fetchPagePicture>[2], isWanted: boolean) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -30,7 +30,11 @@ function usePicture(runId: string, page: number, version: Parameters<typeof fetc
   return { url, error };
 }
 
+/** The app sends whoever opens the page to another one, most often to sign in. */
+export const asksToSignIn = (loaded: PageSpeed["before"]) => loaded.result === "failed" && /^It leads to .*(login|sign-?in|auth)/i.test(loaded.problem);
+
 function summary({ before, after, look = "unknown", filled_look, phone_look, is_cut }: PageSpeed) {
+  if (asksToSignIn(after) && asksToSignIn(before)) return "not seen, because fastproj could not sign in";
   if (after.result === "failed") return before.result === "failed" && before.problem === after.problem ? `${after.problem} It did before, too.` : after.problem;
   if (before.result === "absent") return "new page";
   if (look !== "same") return WORDS[look];
@@ -94,8 +98,8 @@ function PageLook({ runId, page, index }: { runId: string; page: PageSpeed; inde
   };
   const states = Object.keys(looks) as StateName[];
   const [state, setState] = useState<StateName>(states.find((name) => looks[name] === "different") ?? "");
-  const before = usePicture(runId, index, `${state}before`, isOpen && hasBefore);
-  const after = usePicture(runId, index, `${state}after`, isOpen);
+  const before = usePagePicture(runId, index, `${state}before`, isOpen && hasBefore);
+  const after = usePagePicture(runId, index, `${state}after`, isOpen);
   const marks = useMarks(before.url, after.url);
   const dialog = useRef<HTMLDialogElement>(null);
   const error = before.error ?? after.error;
@@ -141,5 +145,33 @@ export function PageLooks({ runId, report }: { runId: string; report: Report }) 
       <h3>How pages look</h3>
       <ul>{report.pages.map((page, index) => <PageLook key={page.path} runId={runId} page={page} index={index} />)}</ul>
     </>
+  );
+}
+
+/** The page that shows the change best, large, with what was there before under a slider. */
+export function CoverLook({ runId, page, index, onTry }: { runId: string; page: PageSpeed; index: number; onTry: (() => void) | undefined }) {
+  const hasBefore = page.look === "different";
+  const [at, setAt] = useState(50);
+  const before = usePagePicture(runId, index, "before", hasBefore);
+  const after = usePagePicture(runId, index, "after", true);
+  const marks = useMarks(before.url, after.url);
+  // The slider starts in the middle of what is different, so both versions of it can be seen.
+  const spot = marks?.after.boxes[0] ?? marks?.before.boxes[0];
+  const width = marks?.after.width;
+  useEffect(() => { if (spot && width) setAt(Math.min(92, Math.max(8, (100 * (spot.x + spot.width / 2)) / width))); }, [spot, width]);
+  if (after.error || !after.url) return null;
+  return (
+    <figure className="cover-look">
+      <div className="pictures">
+        <Shown url={after.url} alt={`${page.path} after the change`} marked={marks?.after} />
+        {before.url && <>
+          <div className="over" style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }}><img src={before.url} alt={`${page.path} before the change`} /></div>
+          <i className="edge" style={{ left: `${at}%` }} />
+          <span className="side">Before</span><span className="side after">After</span>
+          <input type="range" min={0} max={100} value={at} aria-label="How much of the version from before shows" onChange={(event) => setAt(Number(event.target.value))} />
+        </>}
+      </div>
+      <figcaption><span>{page.path}{!hasBefore && ", a new page"}{before.url && ". Drag to compare."}</span>{onTry && <button className="action" onClick={onTry}>Try it live</button>}</figcaption>
+    </figure>
   );
 }

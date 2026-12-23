@@ -3,12 +3,12 @@ import { fetchHealth, type Graph, type GraphNode, type Health, type Run } from "
 import { Find } from "./Find";
 import { folderMap, folderOf } from "./folders";
 import type { Drawn } from "./gallery";
-import { go } from "./route";
-import { HealthPanel, marksFrom, OwnHealth } from "./HealthPanel";
+import { HealthPanel, heatOf, marksFrom, mostUrgent, OwnHealth } from "./HealthPanel";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
 import type { Area, Selection } from "./selection";
 import { Source } from "./Source";
+import { useBack } from "./useBack";
 
 const NO_PICTURES: ReadonlyMap<string, Drawn> = new Map();
 const noApp = () => Promise.reject(new Error("Files have no pages to show."));
@@ -43,10 +43,13 @@ export function FilesView({ graph, block, showsHealth, onStarted }: { graph: Gra
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
   };
   useEffect(() => { if (block) goTo(block); }, [block]);
+  // The two are pages of their own in the sidebar.
+  useEffect(() => { setSelection(undefined); }, [showsHealth]);
   const showAll = () => {
     setSelection(undefined);
     setTarget((old) => ({ ids: graph.nodes.map(({ id }) => id), count: (old?.count ?? 0) + 1 }));
   };
+  useBack(showAll);
   const { byId, uses, usedBy } = useMemo(() => {
     const [uses, usedBy] = [new Map<string, string[]>(), new Map<string, string[]>()];
     for (const { from, to } of graph.links) {
@@ -64,6 +67,12 @@ export function FilesView({ graph, block, showsHealth, onStarted }: { graph: Gra
   const largest = (ids: string[]) => [...ids].sort((a, b) => (byId.get(b)?.end ?? 0) - (byId.get(a)?.end ?? 0));
   const mostUsed = useMemo(() => [...usedBy].sort((a, b) => b[1].length - a[1].length).slice(0, FIRST).map(([id]) => id), [usedBy]);
   const users = (id: string) => usedBy.get(id)?.length ?? 0;
+  // The files to begin with are as red as it gets, so that the map and the list say the same.
+  const heat = useMemo(() => {
+    if (!showsHealth || !health) return undefined;
+    const first = new Set(mostUrgent(health.files, (file) => users(`module:${file}`)));
+    return new Map(health.files.map((file) => [`module:${file.file}`, first.has(file) ? 1 : Math.min(0.9, heatOf(file))]));
+  }, [showsHealth, health, usedBy]);
 
   const file = selection?.type === "node" ? byId.get(selection.id) : undefined;
   const area = selection?.type === "area" ? selection : undefined;
@@ -75,15 +84,11 @@ export function FilesView({ graph, block, showsHealth, onStarted }: { graph: Gra
     <main>
       <section className="framed" aria-label="Map of the files">
         <div className="bar">
-          <span className="switch" role="group" aria-label="What the map shows">
-            <button aria-pressed={!showsHealth} onClick={() => go({ type: "repo", view: "modules" })}>Folders</button>
-            <button aria-pressed={showsHealth} onClick={() => { go({ type: "repo", view: "modules", showsHealth: true }); setSelection(undefined); }}>Health</button>
-          </span>
           <Find graph={graph} what="file" onChoose={goTo} />
           <button className="action" onClick={showAll}>Whole project</button>
         </div>
         {graph.nodes.length > 0
-          ? <MapCanvas name="files" graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} marked={marked} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
+          ? <MapCanvas name="files" graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} marked={marked} heat={heat} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
           : <p className="message">No source files found.</p>}
       </section>
       <aside key={selection && JSON.stringify([selection.type, file?.id, area?.id])}>
@@ -105,7 +110,7 @@ export function FilesView({ graph, block, showsHealth, onStarted }: { graph: Gra
           <h2>Where the code needs care</h2>
           {error && <p role="alert">{error}</p>}
           {!health && !error && <p role="status">Reading the code and its history…</p>}
-          {health && <HealthPanel health={health} onChoose={(file) => goTo(`module:${file}`)} onStarted={onStarted} />}
+          {health && <HealthPanel health={health} usersOf={(file) => users(`module:${file}`)} onChoose={(file) => goTo(`module:${file}`)} onStarted={onStarted} />}
         </> : <>
           <h2>Your folders as a map</h2>
           <p>Each box is a folder. Point at one to see which folders it uses and which use it. Click it to see its files, and click a file to read it.</p>

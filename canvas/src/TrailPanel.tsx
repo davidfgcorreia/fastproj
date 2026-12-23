@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { type Code, Proof } from "./Details";
 import type { ShownGraph } from "./simplify";
-import { blocksOn, trailsOf } from "./trail";
+import { blocksOn, type Deed, type End, trailsOf } from "./trail";
 
 const name = (id: string) => id.slice(id.indexOf(":") + 1);
 const kind = (id: string) => id.slice(0, id.indexOf(":"));
 const VERB = { renders: "shows", http: "requests", reads: "reads from", writes: "writes to", imports: "uses" };
-const TO = { reads: "Reads", writes: "Writes", requests: "Requests" };
+const DEEDS: Record<Deed, string> = { see: "See something", create: "Create something", change: "Change something", remove: "Delete something", other: "Something else" };
+const described = ({ id, does, via }: End) => (does === "requests" || via === "" ? name(id) : `${name(via)}, which ${does === "reads" ? "reads" : "writes to"} ${name(id)}`);
 
 /** The way from a page to the data through one block, with the code of each step. */
 export function TrailPanel({ id, graph, code, onTrail, onOpen, onClose }: {
@@ -32,8 +33,12 @@ export function TrailPanel({ id, graph, code, onTrail, onOpen, onClose }: {
         </label>
       )}
       {ends.length > 1 && (
-        <label className="field">Go to
-          <select value={to?.key} onChange={(event) => setEnd(event.target.value)}>{ends.map(({ key, id, does }) => <option key={key} value={key}>{TO[does]} {name(id)}</option>)}</select>
+        <label className="field">What happens
+          <select value={to?.key} onChange={(event) => setEnd(event.target.value)}>{(Object.keys(DEEDS) as Deed[]).map((deed) => {
+            const own = ends.filter((end) => end.deed === deed);
+            return own.length > 0 && <optgroup key={deed} label={DEEDS[deed]}>{own.map((end) => <option key={end.key} value={end.key}>{described(end)}</option>)}</optgroup>;
+          })}</select>
+          <small>Is a request missing here? Its address may be put together while the app runs, which the map cannot see.</small>
         </label>
       )}
       {trail.length === 0 && <p className="quiet">Nothing was found that connects this block to a page or to data.</p>}

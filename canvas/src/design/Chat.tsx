@@ -105,7 +105,7 @@ export function Composer({ placeholder, label, about, isBusy, onClear, onSend }:
   }
   return (
     <form className="composer" onSubmit={send}>
-      {about && <p className="row"><span>About <strong>{about.name}</strong></span>{onClear && <button type="button" className="action" onClick={onClear}>About everything</button>}</p>}
+      {about && <p className="row"><span>About <strong>{about.name}</strong></span>{onClear && <button type="button" className="action" onClick={onClear}>About the whole feature</button>}</p>}
       <textarea
         rows={3} aria-label={label} placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }}

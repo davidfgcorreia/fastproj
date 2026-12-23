@@ -7,12 +7,14 @@
 .sidebar strong { font-size: 14.5px; font-weight: 640; letter-spacing: -0.006em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 33px; padding: 5px 9px; border: 0; border-radius: var(--round); background: none; color: var(--muted); font-weight: 520; text-align: left; transition: background var(--quick), color var(--quick); }
 .sidebar button:hover { background: color-mix(in oklab, var(--ink) 5%, transparent); color: var(--ink); }
-.sidebar button[aria-current] { background: color-mix(in oklab, var(--ink) 8%, transparent); color: var(--ink); font-weight: 600; }
+.sidebar button[aria-current] { background: var(--action-soft); color: var(--ink); font-weight: 600; }
+.sidebar button[aria-current] .icon { color: var(--focus); }
 .sidebar .search { margin: 6px 0 4px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--lift); font-weight: 440; }
 .sidebar .search:hover { border-color: var(--edge); background: var(--surface); }
 .sidebar .search kbd { margin-left: auto; border-color: transparent; }
-.pages { display: grid; gap: 1px; padding: 10px 0; }
-.pages + .pages { border-top: 1px solid var(--line); }
+.pages { display: grid; gap: 1px; padding: 9px 0; }
+.pages h2 { margin: 0; padding: 4px 9px 5px; color: var(--muted); font-size: 12.5px; font-weight: 560; }
+.pages:last-of-type { margin-top: auto; padding-bottom: 14px; }
 
 header { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 12px 4px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
 header > .action { flex: none; }
@@ -60,7 +62,7 @@ section { min-width: 0; position: relative; }
 .find li.quiet { padding: 6px 9px; }
 .find small { color: var(--accent); font-weight: 600; }
 
-.page { display: block; width: 100%; max-width: none; padding: 44px max(28px, 50% - 380px) 80px; overflow: auto; }
+.page { display: block; width: 100%; max-width: none; padding: 32px max(28px, 50% - 470px) 80px; overflow: auto; }
 .page h1 { margin: 0 0 8px; font-size: 26px; }
 .page h1 + p { max-width: 68ch; margin-top: 0; color: var(--muted); }
 .page h2 { margin: 40px 0 10px; font-size: 15.5px; font-weight: 640; }
@@ -83,7 +85,7 @@ section { min-width: 0; position: relative; }
 .shot { width: 100%; border: 1px solid var(--line); border-radius: var(--round-large); }
 .todo li { padding: 4px 0; color: var(--changed); }
 
-@media (max-width: 1100px) { .sidebar { width: auto; } .sidebar :is(strong, span, kbd) { display: none; } main { grid-template-columns: minmax(0, 1fr) 340px; } }
+@media (max-width: 1100px) { .sidebar { width: auto; } .sidebar :is(strong, span, kbd, h2) { display: none; } main { grid-template-columns: minmax(0, 1fr) 340px; } }
 @media (max-width: 900px) { main { grid-template: 1fr 45% / 1fr; } main > aside { border-left: 0; border-top: 1px solid var(--line); } }
 .rules li > details { margin: 8px 0 0; }
 .places { list-style: none; margin: 6px 0; padding: 0; }
@@ -114,17 +116,24 @@ form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 1
 .comparison tbody th[scope="row"] { padding-left: 16px; }
 
 /* Home */
-.home > h1 { margin: 4vh 0 18px; font-size: 30px; letter-spacing: -0.022em; }
+.home > h1 { margin: 3vh 0 18px; font-size: 32px; letter-spacing: -0.024em; }
 .page .wish { max-width: none; border: 1px solid var(--edge); border-radius: 16px; background: var(--raised); box-shadow: var(--rise); transition: border-color var(--quick), box-shadow var(--quick); }
 .wish:focus-within { border-color: var(--focus); box-shadow: var(--rise), 0 0 0 3px color-mix(in oklab, var(--focus) 16%, transparent); }
-.wish textarea { display: block; width: 100%; min-height: 92px; padding: 18px 20px 6px; border: 0; outline: 0; background: none; font-size: 16px; line-height: 1.5; resize: none; field-sizing: content; max-height: 40vh; }
-.wish fieldset { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0; padding: 8px 12px 12px; border: 0; }
-.wish fieldset label { display: grid; align-content: start; gap: 2px; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; cursor: pointer; transition: background var(--quick), border-color var(--quick); }
-.wish fieldset label:hover { background: var(--ground); }
-.wish fieldset label:has(:checked) { border-color: var(--edge); background: var(--sunken); }
-.wish fieldset label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.wish textarea { display: block; width: 100%; min-height: 76px; padding: 18px 20px 6px; border: 0; outline: 0; background: none; font-size: 17px; line-height: 1.5; resize: none; field-sizing: content; max-height: 40vh; }
+.wish fieldset { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0; padding: 8px 16px 16px; border: 0; }
+.wish fieldset label { position: relative; display: grid; grid-template-columns: 104px minmax(0, 1fr); align-content: center; column-gap: 12px; padding: 10px 12px 10px 8px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer; transition: background var(--quick), border-color var(--quick); }
+.wish fieldset label .scene { grid-row: 1 / 3; align-self: center; }
+.wish fieldset label b { align-self: end; }
+.wish fieldset label small { font-size: 12.5px; line-height: 1.4; }
+.wish fieldset label:hover { border-color: var(--edge); background: var(--ground); }
+.wish fieldset label:has(:checked) { border-color: var(--action); background: var(--action-soft); }
+.wish fieldset label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .wish fieldset input { position: absolute; opacity: 0; pointer-events: none; }
 .wish fieldset small { color: var(--muted); }
+.ideas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0 20px 12px; color: var(--muted); font-size: 13.5px; }
+.ideas span { margin-right: 4px; }
+.ideas button { padding: 4px 11px; border: 1px solid var(--line); border-radius: 99px; background: none; color: var(--ink); font-size: 13px; transition: background var(--quick), border-color var(--quick); }
+.ideas button:hover { border-color: var(--focus); background: var(--action-soft); }
 .wish > .row { min-height: 56px; padding: 10px 12px 10px 20px; border-top: 1px solid var(--line); }
 .fine { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--muted); font-size: 13.5px; }
 .fine :is(input, select) { border-color: transparent; background: none; color: var(--ink); font-weight: 540; }

@@ -12,10 +12,13 @@ import { go } from "./route";
 import type { Selection } from "./selection";
 import { useSimplified } from "./Simplified";
 import { Source } from "./Source";
+import { ExamplePanel } from "./ExamplePanel";
+import { Icon } from "./Icons";
+import { useBack } from "./useBack";
 import { TourPanel } from "./TourPanel";
 import { TrailPanel } from "./TrailPanel";
 
-export function ArchitectureView({ graph, block, isTour, ask, onStarted }: { graph: Graph; /** Where to go first. */ block: string | undefined; isTour: boolean; ask: string | undefined; onStarted: (run: Run) => void }) {
+export function ArchitectureView({ graph, block, isTour, isExample, ask, onStarted }: { graph: Graph; /** Where to go first. */ block: string | undefined; isTour: boolean; isExample: boolean; ask: string | undefined; onStarted: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
   const [target, setTarget] = useState<{ ids: string[]; count: number } | undefined>(block ? { ids: [block], count: 1 } : undefined);
   const [following, setFollowing] = useState<string>();
@@ -33,6 +36,12 @@ export function ArchitectureView({ graph, block, isTour, ask, onStarted }: { gra
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
   };
   useEffect(() => { if (block) goTo(block); }, [block]);
+  const showAll = () => {
+    select(undefined);
+    if (isTour || isExample || ask !== undefined) go({ type: "repo", view: "architecture" });
+    setTarget((old) => ({ ids: useful.nodes.map(({ id }) => id), count: (old?.count ?? 0) + 1 }));
+  };
+  useBack(showAll);
   const picture = selection?.type === "node" ? drawn.get(selection.id) : undefined;
   const page = useMemo(() => graph.nodes.find((node) => node.kind === "page" && drawn.get(node.id)?.page === picture?.page), [graph, drawn, picture]);
   const hasPages = graph.nodes.some((node) => node.kind === "page");
@@ -42,11 +51,13 @@ export function ArchitectureView({ graph, block, isTour, ask, onStarted }: { gra
         <div className="bar">
           <ModeSwitch mode="view" />
           <Find graph={useful} onChoose={goTo} />
+          <button className="action" title="Show all of it again (Esc)" onClick={showAll}>Whole project</button>
+          <button className="action asks-claude" onClick={() => { select(undefined); go({ type: "repo", view: "architecture", ask: "" }); }}><Icon name="chat" />Ask</button>
           {notice}
           {error && <p role="alert">{error}</p>}
         </div>
         {useful.nodes.length > 0
-          ? <MapCanvas name="architecture" graph={useful} drawn={drawn} live={live} selection={selection} onSelect={select} target={target} trail={trail} />
+          ? <MapCanvas name="architecture" graph={useful} drawn={drawn} live={live} isStill={gallery?.can_run === false} selection={selection} onSelect={select} target={target} trail={trail} />
           : <p className="message">No pages, endpoints or tables found. Try the Files view.</p>}
       </section>
       <aside>
@@ -54,6 +65,8 @@ export function ArchitectureView({ graph, block, isTour, ask, onStarted }: { gra
           <PointPanel key={live.pointed.count} pointed={live.pointed} graph={graph} onSent={onStarted} onClose={live.clearPointed} />
         ) : following ? (
           <TrailPanel key={following} id={following} graph={graph} code={{ type: "repo" }} onTrail={follow} onOpen={goTo} onClose={() => goTo(following)} />
+        ) : isExample && !selection ? (
+          <ExamplePanel graph={graph} drawn={drawn} onStep={(blocks, now) => { setTrail(blocks); setTarget((old) => ({ ids: now, count: (old?.count ?? 0) + 1 })); }} onEnd={showAll} />
         ) : isTour && !selection ? (
           <TourPanel onStop={follow} onOpen={goTo} onEnd={() => { select(undefined); go({ type: "repo", view: "architecture" }); }} />
         ) : ask !== undefined && !selection ? (
@@ -76,10 +89,11 @@ export function ArchitectureView({ graph, block, isTour, ask, onStarted }: { gra
             <li><b>Click</b> a box to go inside, and a block to read its code</li>
             <li><b>Scroll</b> to zoom, drag to move</li>
           </ul>
-          {graph.nodes.length > 0 && <p className="row left">
-            <button className="action" onClick={() => go({ type: "repo", view: "architecture", ask: "" })}>Ask a question</button>
-            <button className="action" onClick={() => go({ type: "repo", view: "architecture", isTour: true })}>Take a tour</button>
-          </p>}
+          {graph.nodes.length > 0 && <div className="offers">
+            <button className="offer" onClick={() => go({ type: "repo", view: "architecture", isExample: true })}><Icon name="way" /><span><b>Show me an example</b><small>One page, from the screen to the database. Free.</small></span><Icon name="next" /></button>
+            <button className="offer" onClick={() => go({ type: "repo", view: "architecture", ask: "" })}><Icon name="chat" /><span><b>Ask a question</b><small>Claude answers on the map, for up to $0.50</small></span><Icon name="next" /></button>
+            <button className="offer" onClick={() => go({ type: "repo", view: "architecture", isTour: true })}><Icon name="map" /><span><b>Take a tour</b><small>The important parts of the code. Costs up to $1.50, once.</small></span><Icon name="next" /></button>
+          </div>}
           {hasPages && gallery && (gallery.is_running || !gallery.can_run || gallery.pictures || gallery.problem) && (
             <div className="notice">
               {gallery.is_running && <span role="status">Starting your app to take pictures of its components…</span>}

@@ -19,7 +19,42 @@ export const NEW_TICKET: Ticket = {
   number: 0, title: "", description: "", blocks: [], files: [], done_when: [], waits_for: [], model: "sonnet", budget_usd: 30, run: null,
 };
 
+/** Tickets that can be built at the same time stand together. */
+export function wavesOf(tickets: Ticket[]): Ticket[][] {
+  const left = [...tickets];
+  const waves: Ticket[][] = [];
+  while (left.length > 0) {
+    const open = new Set(left.map(({ number }) => number));
+    const next = left.filter(({ waits_for }) => !waits_for.some((number) => open.has(number)));
+    // A circle cannot be put in order, so what is left comes together.
+    const wave = next.length > 0 ? next : [...left];
+    waves.push(wave);
+    for (const ticket of wave) left.splice(left.indexOf(ticket), 1);
+  }
+  return waves;
+}
+
+/** Before it starts: who goes first, and who works at the same time. */
+function Order({ feature, chosen, onChoose }: { feature: Feature; chosen: number | undefined; onChoose: (number: number) => void }) {
+  return (
+    <div className="board order">
+      {wavesOf(feature.tickets).map((wave, index) => (
+        <section key={index} aria-label={`Step ${index + 1}`}>
+          <h2>{index === 0 ? "First" : "Then"} {wave.length > 1 && <small>{wave.length} at the same time</small>}</h2>
+          <ul>{wave.map((ticket) => (
+            <li key={ticket.number}><button className="card" aria-pressed={ticket.number === chosen} onClick={() => onChoose(ticket.number)}>
+              <small>#{ticket.number}</small><strong>{ticket.title}</strong><span>{ticket.model ?? "Default model"}, stops at ${ticket.budget_usd}</span>
+            </button></li>
+          ))}</ul>
+        </section>
+      ))}
+      <section aria-label="At the end"><h2>At the end</h2><ul><li className="card"><strong>Join and test everything together</strong><span>By itself, stops at $30</span></li></ul></section>
+    </div>
+  );
+}
+
 export function Board({ feature, chosen, onChoose }: { feature: Feature; chosen: number | undefined; onChoose: (number: number) => void }) {
+  if (feature.stage.name === "planned") return <Order feature={feature} chosen={chosen} onChoose={onChoose} />;
   const cards = feature.tickets.map((ticket, index) => ({ ticket, view: feature.progress[index] }));
   return (
     <div className="board">

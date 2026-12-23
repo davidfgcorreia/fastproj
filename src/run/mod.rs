@@ -40,7 +40,7 @@ use crate::{
     config::{BrowserTest, Config},
     demo::{self, Demo, Recording},
     design::Design,
-    findings::{self, Findings, Status, Subject},
+    findings::{self, Findings, Severity, Status, Subject},
     git::IGNORED,
     git::{git, worktree_of, write_inside},
     github::{self, OpenRequest, Order, Plan, PullRequest},
@@ -50,7 +50,7 @@ use crate::{
     local::{self, MergePlan},
     preview::Preview,
     progress::{Progress, Step},
-    report::{self, App, Report, Shot, Side},
+    report::{self, App, Loaded, Look as PageLook, PageSpeed, Report, Shot, Side},
     review::{self, News, Review},
     rules::{self, Break, BreakKey, Rule, Rules},
     sandbox::{DOWNLOADS, Purpose},
@@ -279,6 +279,49 @@ pub struct Incoming {
 }
 
 const NOTHING_LOST: &str = "nothing of your branch is lost";
+/// The parts of the results that decide what to think of a run.
+#[derive(Debug, Serialize)]
+pub struct Digest {
+    /// Nobody read the change, although somebody should have.
+    pub is_unread: bool,
+    /// What the change does, in the words of the reviewer.
+    pub summary: String,
+    pub bugs: usize,
+    pub risks: usize,
+    pub suggestions: usize,
+    /// The title of the most serious finding.
+    pub worst: Option<String>,
+    /// The place in the report of the page that shows the change best.
+    pub cover: Option<usize>,
+    pub has_before: bool,
+}
+
+impl Digest {
+    fn new(findings: Option<Findings>, report: Option<Report>) -> Self {
+        let is_unread = findings.as_ref().is_some_and(|findings| findings.problem.is_some());
+        let findings = findings.unwrap_or_default();
+        let open: Vec<_> = findings.items.iter().filter(|item| item.status == Status::Open).collect();
+        let count = |severity| open.iter().filter(|item| item.severity == severity).count();
+        let pages = report.map(|report| report.pages).unwrap_or_default();
+        let is_shown = |loaded: &Loaded| matches!(loaded, Loaded::Shown(_));
+        let find =
+            |is_good: &dyn Fn(&PageSpeed) -> bool| pages.iter().position(|it| is_shown(&it.after) && is_good(it));
+        let cover = find(&|it| it.look == PageLook::Different)
+            .or_else(|| find(&|it| it.before == Loaded::Absent))
+            .or_else(|| find(&|it| it.filled_look == PageLook::Different || it.phone_look == PageLook::Different));
+        Self {
+            is_unread,
+            summary: findings.summary,
+            bugs: count(Severity::Bug),
+            risks: count(Severity::Risk),
+            suggestions: count(Severity::Suggestion),
+            worst: open.iter().min_by_key(|item| item.severity).map(|item| item.title.clone()),
+            has_before: cover.is_some_and(|index| pages[index].look == PageLook::Different),
+            cover,
+        }
+    }
+}
+
 const NOT_WEAKENED: &str = "nothing weakened the checks";
 const BUILT: &str = "something was built";
 const NUMBER: &str = "the measured number is better";
@@ -1153,7 +1196,7 @@ impl RunDir {
         };
         // Other tickets can have made the same change first. Then nothing is left of this one, and that is fine.
         let is_built = !changed.is_empty() || run.is_ticket() && worktree::made_the_same(run)?;
-        let nothing = if is_built { "" } else { "No file was changed, so the feature is not built." };
+        let nothing = if is_built { "" } else { "No file was changed. Read what the agent says about it." };
         let mut asked = Vec::new();
         let mut open = |questions: Vec<String>| {
             let is_open = |question: &String| {
@@ -1164,7 +1207,8 @@ impl RunDir {
             };
             questions.into_iter().filter(is_open).collect::<Vec<_>>()
         };
-        result(BUILT, true, open(vec![nothing.to_owned()]).concat());
+        // Often everything was there already. Pushing the agent on only makes it change something for the sake of it.
+        result(BUILT, false, open(vec![nothing.to_owned()]).concat());
         let left_out = worktree::left_out(run, &self.file(WRITTEN));
         if !left_out.is_empty() {
             let files = left_out.join("\n");
@@ -1545,6 +1589,16 @@ impl RunDir {
             findings: read(FINDINGS).map(|name| self.read(name)).transpose()?,
             recording: read(RECORDING).map(|name| self.read(name)).transpose()?,
         })
+    }
+
+    /// What has to be known about a run before it is opened.
+    pub fn digest(&self) -> Result<Option<Digest>> {
+        if !self.file(FINDINGS).exists() && !self.file(REPORT).exists() {
+            return Ok(None);
+        }
+        let findings: Option<Findings> = self.file(FINDINGS).exists().then(|| self.read(FINDINGS)).transpose()?;
+        let report: Option<Report> = self.file(REPORT).exists().then(|| self.read(REPORT)).transpose()?;
+        Ok(Some(Digest::new(findings, report)))
     }
 
     /// What a changed block looks like.

@@ -7,6 +7,9 @@ const count = (value: number) => new Intl.NumberFormat("en", { notation: "compac
 /** Nobody notices less, and a busy computer easily causes it. */
 const NOTICEABLE_MS = 20;
 
+/** The middle moved a lot, but the slowest and the fastest loads overlap. */
+const isFarApart = ({ shown: one }: Speed, { shown: other }: Speed) => Math.abs(one - other) > 60 && Math.max(one, other) > 1.4 * Math.min(one, other);
+
 /** Loads differ by chance. A change only counts when the two ranges are clearly apart. */
 export function verdict(before: Loaded, after: Loaded) {
   if (after.result === "failed") return { tone: "failed", text: after.problem };
@@ -18,7 +21,7 @@ export function verdict(before: Loaded, after: Loaded) {
     case "shown":
       if (after.range[0] >= before.range[1] + NOTICEABLE_MS) return { tone: "failed", text: "slower" };
       if (after.range[1] <= before.range[0] - NOTICEABLE_MS) return { tone: "passed", text: "faster" };
-      return { tone: "quiet", text: "no clear change" };
+      return isFarApart(before, after) ? { tone: "quiet", text: "maybe, the times differ too much to say" } : { tone: "quiet", text: "no clear change" };
   }
 }
 

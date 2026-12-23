@@ -1,3 +1,4 @@
+import { Intro } from "./Intro";
 import { useEffect, useMemo, useState } from "react";
 import { cancelRun, combineAttempts, fetchResults, keepAttempt, type Results, type Run } from "./api";
 import { AttemptsForm } from "./AttemptsForm";
@@ -141,8 +142,9 @@ export function AttemptsView({ runs, id, onStarted, onChange }: { runs: Run[]; i
   if (group) return <Comparison key={group.id} group={group} onStarted={onStarted} onChange={onChange} />;
   return (
     <main className="page">
-      <h1>Try it in several ways</h1>
-      <p>Let several agents do the same task and keep the best result, or let them improve one number round after round.</p>
+      <Intro scene="ways" title="Let agents compete" steps={[["Say what you want", "Once, for all of them."], ["Choose the ways", "Different ideas or different models. Claude can suggest them."], ["Keep the best", "They stand side by side: demo, speed, problems, size and cost."]]}>
+        For work with more than one good answer. You can also let one agent improve a number, such as the time of a command, round after round.
+      </Intro>
       {groups.length > 0 && <>
         <h2>So far</h2>
         <ul className="requests">{groups.map(({ id, title, runs, kept }) => (

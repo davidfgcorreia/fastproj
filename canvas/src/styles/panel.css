@@ -23,6 +23,7 @@ aside > .action:first-child, .scroll > .action:first-child { margin-bottom: 14px
 .source pre { position: relative; margin: 0; padding: 8px 0; max-height: 55vh; overflow: auto; overscroll-behavior: contain; background: var(--sunken); font: var(--code); }
 .source code { display: block; width: max-content; min-width: 100%; padding-right: 12px; font: inherit; }
 .source code i { display: inline-block; width: 44px; padding-right: 12px; text-align: right; color: var(--muted); font-style: normal; user-select: none; }
+.source .proof i { color: var(--ink); }
 .source .proof { background: color-mix(in oklab, var(--focus) 20%, transparent); }
 .source .within { background: color-mix(in oklab, var(--focus) 6%, transparent); }
 

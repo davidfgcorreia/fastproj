@@ -123,3 +123,17 @@
 
 .told { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cell li[data-trail="true"] { color: var(--ink); font-weight: 650; }
+
+/* From far away a box shows real screens of the app */
+.cell[data-pictures="true"][data-far="true"] { display: flex; flex-direction: column; gap: calc(8 * var(--one)); padding: calc(10 * var(--one)) calc(12 * var(--one)) calc(12 * var(--one)); }
+.cell[data-pictures="true"] > strong { flex: none; }
+.cell[data-pictures="true"] > .count { position: absolute; top: calc(12 * var(--one)); right: calc(12 * var(--one)); }
+.cell[data-pictures="true"] > strong { padding-right: calc(84 * var(--one)); }
+.shots { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; gap: calc(8 * var(--one)); overflow: hidden; border-radius: calc(6 * var(--one)); }
+.shots figure { flex: none; height: 100%; max-width: 100%; overflow: hidden; border-radius: calc(5 * var(--one)); background: #fff; box-shadow: 0 0 0 var(--one) color-mix(in oklab, var(--accent) 30%, var(--line)), 0 calc(3 * var(--one)) calc(8 * var(--one)) calc(-3 * var(--one)) oklch(0.2 0.03 265 / 0.3); }
+.shots img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+.shots figure[data-mark] { box-shadow: 0 0 0 calc(2 * var(--one)) var(--mark); }
+.cell[data-aside="true"] .shots { opacity: 0.4; filter: grayscale(1); }
+.cell li i { display: inline-block; min-width: 3.9em; margin-right: 0.6em; color: var(--accent); font: 600 0.84em var(--mono); }
+.map .react-flow__edge.usual { pointer-events: none; }
+.map .react-flow__edge.usual path.react-flow__edge-path { stroke: var(--muted); opacity: 0.75; }

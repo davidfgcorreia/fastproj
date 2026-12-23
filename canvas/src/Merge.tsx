@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { learn } from "./learned";
 import { fetchMergePlan, type MergePlan, mergeRun, resolveRun, type Run } from "./api";
 
 /** Puts the finished work on the branch that is checked out in the user's folder. */
@@ -28,14 +29,14 @@ export function Merge({ run, onChange }: { run: Run; onChange: (run: Run) => voi
     <>
       <h3>Your branch</h3>
       {plan?.outcome.name === "empty" && <p>No file was changed, so there is nothing to merge.</p>}
-      {plan?.outcome.name === "merged" && <p>This is on <code>{plan.into}</code>.</p>}
+      {plan?.outcome.name === "merged" && <><p><b>It is part of <code>{plan.into}</code> now.</b> Your files have the change.</p><p className="quiet">While it is the last commit, you can take it back in a terminal with <code className="name">git revert -m 1 HEAD</code>.</p></>}
       {plan?.outcome.name === "clean" && <>
         <p className="quiet">Adds one merge commit in your folder. What you have not committed stays as it is.</p>
         {plan.undecided.length > 0 && <>
           <p>Both sides changed these files, and git could not show both versions in one. Look at them first:</p>
           <ul>{plan.undecided.map((file) => <li key={file}>{file}</li>)}</ul>
         </>}
-        <button className="action primary" disabled={isBusy} onClick={() => attempt(mergeRun(id), setPlan)}>{isBusy ? "Merging…" : `Merge into ${plan.into}`}</button>
+        <button className="action primary" disabled={isBusy} onClick={() => attempt(mergeRun(id), (plan) => { setPlan(plan); if (plan.outcome.name === "merged") { if (!run.source) learn("kept"); onChange({ ...run, is_merged: true }); } })}>{isBusy ? "Merging…" : `Merge into ${plan.into}`}</button>
       </>}
       {plan?.outcome.name === "conflicts" && <>
         <p><code>{plan.into}</code> changed in the same places since this run began:</p>

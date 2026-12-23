@@ -1,3 +1,4 @@
+import { Icon } from "./Icons";
 import type { ReactNode } from "react";
 import type { FileDiff, Finding, Location } from "./api";
 import { CHANGE_WORDS } from "./change";
@@ -50,7 +51,7 @@ export function Details({ selection, graph, code, picture, onSelect, onFollow }:
       <>
         <p className="kind" data-kind={node.kind}>{node.kind}{node.change && ` · ${CHANGE_WORDS[node.change]}`}</p>
         <h2>{node.label}</h2>
-        {onFollow && node.change !== "removed" && links.length > 0 && <p><button className="action" onClick={() => onFollow(node.id)}>Follow the data</button></p>}
+        {onFollow && node.change !== "removed" && links.length > 0 && <button className="offer" onClick={() => onFollow(node.id)}><Icon name="way" /><span><b>Follow the data</b><small>From the screen to the database, step by step</small></span><Icon name="next" /></button>}
         {picture}
         <Proof code={code} title="Defined here" location={node.location} end={node.end} />
         {node.parts?.slice(0, SHOWN_PARTS).map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} end={part.end} />)}

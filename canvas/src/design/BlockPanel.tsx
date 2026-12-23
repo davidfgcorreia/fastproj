@@ -15,6 +15,7 @@ export function Field({ label, hint, value, rows, isLocked, onSave, check }: {
   const [problem, setProblem] = useState<string>();
   const props = {
     defaultValue: value, disabled: isLocked,
+    onKeyDown: (event: { key: string; currentTarget: HTMLElement }) => { if (event.key === "Enter" && !rows) event.currentTarget.blur(); },
     onBlur: ({ target }: { target: { value: string } }) => {
       const now = target.value.trim();
       const wrong = check?.(now);
@@ -109,11 +110,13 @@ export function BlockPanel({ feature, block, graph, today, sketch, isLocked, onD
         : <h2>{block.label}</h2>}
       {(kind === "page" || kind === "component") && <Look {...{ feature, block, sketch, isLocked, onDrawing }} today={isNew ? undefined : today} />}
       <Field {...field} label={isNew ? "What it does" : "What has to change"} rows={3} value={block.purpose} onSave={(purpose) => save({ purpose })} />
+      <details><summary>More for the agents</summary>
       <Field {...field} label="What goes in" rows={2} value={block.inputs} onSave={(inputs) => save({ inputs })} />
       <Field {...field} label="What comes out" rows={2} value={block.outputs} onSave={(outputs) => save({ outputs })} />
       <Field {...field} label="Rules" hint="One per line" rows={4} value={block.rules.join("\n")} onSave={(text) => save({ rules: lines(text) })} />
       <Field {...field} label="Done when" hint="One per line. Agents have to prove each one" rows={4} value={block.acceptance.join("\n")} onSave={(text) => save({ acceptance: lines(text) })} />
       <Field {...field} label="Always true" hint="One per line, for any input. A prover checks each one, so only about logic such as money, limits or dates" rows={3} value={(block.promises ?? []).join("\n")} onSave={(text) => save({ promises: lines(text) })} />
+      </details>
       <Links id={id} design={design} graph={graph} isLocked={isLocked} onDesign={onDesign} />
       {!isLocked && <p><button className="action" onClick={() => { onDesign(removeBlock(design, graph, id)); onSelect(undefined); }}>{isNew ? "Delete this block" : "Leave this block as it is"}</button></p>}
     </>

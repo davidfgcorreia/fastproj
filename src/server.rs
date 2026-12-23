@@ -47,7 +47,9 @@ use crate::{
     report::{Shot, Side},
     review::{News, Review},
     rules::{self, Break, Rule, Rules, Suggestion},
-    run::{ActivityPage, Measure, Measured, Options, Proven, Results, Run, RunDir, Runs, State as RunState, Way},
+    run::{
+        ActivityPage, Digest, Measure, Measured, Options, Proven, Results, Run, RunDir, Runs, State as RunState, Way,
+    },
     setup::{self, Trial},
     tour,
 };
@@ -567,13 +569,15 @@ struct RunView {
     measured: Option<Measured>,
     mistakes: Option<Vec<Mistake>>,
     proven: Option<Vec<Proven>>,
+    digest: Option<Digest>,
 }
 
 impl RunView {
     fn of(run: &RunDir) -> Result<Self> {
         let (progress, measured, mistakes, proven) = (run.progress(), run.measured(), run.mistakes(), run.proven());
+        let digest = run.digest()?;
         let run = run.run()?;
-        Ok(Self { is_over_limit: run.is_over_limit(), run, progress, measured, mistakes, proven })
+        Ok(Self { is_over_limit: run.is_over_limit(), run, progress, measured, mistakes, proven, digest })
     }
 }
 

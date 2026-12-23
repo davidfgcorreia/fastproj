@@ -1,3 +1,4 @@
+import { Intro } from "./Intro";
 import { type ReactNode, useEffect, useState } from "react";
 import { fetchPullRequests, fetchWork, type OpenRequest, type Run, takeIn, takeInWork, type Work } from "./api";
 
@@ -38,8 +39,9 @@ export function ReviewStart({ onStarted }: { onStarted: (run: Run) => void }) {
   const own = work.value;
   return (
     <main className="page">
-      <h1>Review finished code</h1>
-      <p>Runs the checks on a copy, lets an agent review it, and shows the changes on the graph with their pages live. Your folder stays as it is.</p>
+      <Intro scene="review" title="Look before you keep it" steps={[["Choose code", "Your own branch, what you have not committed, or a pull request."], ["fastproj tries it", "It runs the checks on a copy, and Claude reads the change. That usually costs less than a dollar."], ["You see what it does", "Pages before and after, what can break, and the new version running."]]}>
+        For code that is already written, by you or by somebody else. What agents build here is reviewed by itself.
+      </Intro>
       {error && <pre role="alert">{error}</pre>}
       <h2>Your work</h2>
       {work.error && <pre role="alert">{work.error}</pre>}

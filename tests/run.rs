@@ -454,7 +454,9 @@ async fn a_file_outside_every_package_is_checked_by_all() {
 #[tokio::test(flavor = "multi_thread")]
 async fn doing_nothing_is_not_ready() {
     let (_, run) = ended(&lab_with("sh:true", "true")).await;
-    assert!(check(&run, "something was built").is_blocking());
+    let check = check(&run, "something was built");
+    assert!(!check.passed && !check.is_for_agent);
+    assert_eq!(run.effort.sent_back, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

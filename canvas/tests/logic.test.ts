@@ -19,7 +19,11 @@ import { matrix } from "../src/matrix";
 import { instruction } from "../src/notes";
 import { plan, presence } from "../src/presence";
 import { tasksOf } from "../src/tasks";
+import { heatIn } from "../src/marks";
+import { verdictOf } from "../src/verdict";
+import { ago } from "../src/ago";
 import { visualOnly, without, withoutShared } from "../src/simplify";
+import { exampleOf } from "../src/trail";
 import { blamed, codeChange, dotsOf } from "../src/speeds";
 
 const NOTHING: Graph = { nodes: [], links: [], unresolved: [] };
@@ -225,7 +229,7 @@ test("a trail goes from each page to each table through a block, and not through
   ] };
   const { starts, ends } = trailsOf(graph, "component:List");
   expect(starts.map(({ id, trail }) => `${id} ${trail.length}`)).toEqual(["page:/a 1", "page:/b 2"]);
-  expect(ends.map(({ key }) => key)).toEqual(["reads table:x", "writes table:x"]);
+  expect(ends.map(({ key }) => key)).toEqual(["reads endpoint:GET /x table:x", "writes endpoint:POST /x table:x"]);
   expect(blocksOn([...(starts[1]?.trail ?? []), ...(ends[0]?.trail ?? [])], "component:List")).toEqual(["page:/b", "component:Box", "component:List", "endpoint:GET /x", "table:x"]);
   expect(trailsOf(graph, "table:x").starts.map(({ key, trail }) => `${key} ${trail.length} ${trail.at(-1)?.from}`)).toEqual([
     "reads page:/a 3 endpoint:GET /x", "reads page:/b 4 endpoint:GET /x", "writes page:/a 3 endpoint:POST /x", "writes page:/b 4 endpoint:POST /x",
@@ -377,4 +381,37 @@ test("what needs somebody comes first among the promises", () => {
   expect(standingOf(all[2]?.proof ?? null, true).words).toBe("Proven, but says too little");
   expect(about(all, [{ file: "a.py", line: 1, end: 9 }, { file: "b.py", line: 10, end: 20 }])).toEqual([]);
   expect(about(all, [{ file: "a.py", line: 20, end: 40 }])).toHaveLength(5);
+});
+
+test("a verdict names the worst problem, whatever the checks say", () => {
+  const digest = { is_unread: false, summary: "", bugs: 0, risks: 0, suggestions: 0, worst: null, cover: null, has_before: false };
+  const check = (name: string, more = {}) => ({ name, passed: false, failed_before: false, is_for_agent: true, output: "", ...more });
+  const run = (more: object) => ({ state: { name: "ready" }, progress: [], checks: [check("npm run test", { passed: true })], digest, ...more }) as unknown as Run;
+  const said = (more: object) => { const { title, why, next } = verdictOf(run(more)); return [title, why, next]; };
+  expect(said({})).toEqual(["Ready to accept", "All checks pass, and the review found nothing wrong.", "accept"]);
+  expect(said({ checks: [check("npm run test", { failed_before: true })] })[1]).toBe("Nothing new fails, and the review found nothing wrong.");
+  const leak = { digest: { ...digest, bugs: 2, worst: "Everybody sees all items" } };
+  expect(said({ ...leak, state: { name: "needs-you", reason: "Look at these checks: ruff" }, checks: [check("uv run ruff check (backend)")] })).toEqual(["Do not accept it yet", "Everybody sees all items, and 1 more bug", "ask"]);
+  expect(said({ checks: [check("bun run test (frontend)")] })[1]).toBe("Tests fail in frontend");
+  expect(said({ digest: { ...digest, is_unread: true } })[0]).toBe("Nobody has reviewed it");
+  expect(said({ state: { name: "needs-you", reason: "No such file" }, checks: [] })).toEqual(["It did not run", "No such file", "retry"]);
+  expect(said({ checks: [check("something was built", { is_for_agent: false })] })).toEqual(["You have to decide", "It changed no code", "read"]);
+});
+
+test("following the data starts with what the block is named after", () => {
+  const link = (from: string, to: string, kind: GraphLink["kind"]) => ({ from, to, kind, evidence: [] }) as unknown as GraphLink;
+  const graph: Graph = { ...NOTHING, nodes: [inCode("page", "/items"), inCode("component", "DeleteItem"), inCode("endpoint", "DELETE /items/{id}"), inCode("endpoint", "GET /items"), inCode("table", "item"), inCode("table", "user")], links: [
+    link("page:/items", "component:DeleteItem", "renders"), link("page:/items", "endpoint:GET /items", "http"), link("endpoint:GET /items", "table:item", "reads"),
+    link("component:DeleteItem", "endpoint:DELETE /items/{id}", "http"), link("endpoint:DELETE /items/{id}", "table:item", "reads"), link("endpoint:DELETE /items/{id}", "table:user", "reads"), link("endpoint:DELETE /items/{id}", "table:item", "writes"),
+  ] };
+  expect(trailsOf(graph, "component:DeleteItem").ends[0]).toMatchObject({ id: "table:item", does: "writes", deed: "remove" });
+  expect(exampleOf(graph, () => true)?.at(-1)?.to).toBe("table:item");
+});
+
+test("a folder is as urgent as its most urgent file", () => {
+  expect([...heatIn(new Map([["a", 0.2], ["b", 1], ["c", 0.5]]), new Map([["a", "one"], ["b", "one"], ["c", "two"]]))]).toEqual([["one", 3], ["two", 2]]);
+});
+
+test("a time is told in the largest unit that fits", () => {
+  expect([0, 61_000, 3 * 3_600_000, 26 * 3_600_000, 15 * 86_400_000].map((past) => ago(1e12 - past, 1e12))).toEqual(["just now", "1 minute ago", "3 hours ago", "1 day ago", "2 weeks ago"]);
 });

@@ -1,3 +1,4 @@
+import { Intro } from "./Intro";
 import { type FormEvent, useEffect, useState } from "react";
 import { declinePromise, fetchPromises, findPromises, getProver, type Known, type PromisesReply, provePromises, type Run, stopPromises } from "./api";
 import { poll } from "./poll";
@@ -88,8 +89,9 @@ export function PromisesView({ onStarted }: { onStarted: (run: Run) => void }) {
   const proven = promises.filter((known) => standingOf(known.proof, known.is_current).standing === "proven").length;
   return (
     <main className="page">
-      <h1>Promises</h1>
-      <p>A test tries a few examples. A promise is checked with mathematics for every possible input, and stays checked when agents change the code.</p>
+      <Intro scene="proofs" title="True for every input" steps={[["Say what must hold", "Such as: a discount never makes a price negative. Claude can suggest some."], ["An agent writes the proof", "In your own code, next to what it is about."], ["It stays true", "Every later change is checked again. When it breaks, you see the input that breaks it."]]}>
+        A test tries a few examples. A proof uses mathematics to check every possible one. Worth it for money, limits, dates and permissions.
+      </Intro>
       {error && <pre role="alert">{error}</pre>}
       {!reply && !error && <p role="status">Reading the code…</p>}
       {reply?.problem && <pre role="alert">{reply.problem}</pre>}

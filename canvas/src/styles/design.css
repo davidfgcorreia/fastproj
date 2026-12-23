@@ -34,3 +34,21 @@ aside.design .switch { margin: 4px 0 10px; }
 
 /* `font` sets this back, so it comes after everything else. Code shows the signs that are there. */
 :root :is(pre, code, textarea) { font-variant-ligatures: none; }
+
+/* Where a feature is on its way */
+.framed.designing:has(> .stages) { grid-template-rows: auto auto minmax(0, 1fr); }
+.stages { display: flex; align-items: center; gap: 20px; min-height: 58px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--ground); }
+.stages ol { display: flex; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.stages li { display: flex; align-items: center; gap: 7px; color: var(--muted); font-weight: 540; }
+.stages li + li::before { content: ""; width: 18px; height: 2px; border-radius: 1px; background: var(--edge); }
+.stages li i { display: grid; place-items: center; width: 22px; height: 22px; border: 1.5px solid var(--edge); border-radius: 50%; font-size: 12px; font-style: normal; font-weight: 640; }
+.stages li[aria-current] { color: var(--ink); font-weight: 640; }
+.stages li[aria-current] i { border-color: transparent; background: var(--action); color: var(--on-action); }
+.stages li[data-done="true"] i { border-color: transparent; background: var(--added); color: var(--surface); }
+.stages li i .icon { width: 13px; height: 13px; }
+.stages p { flex: 1; margin: 0; color: var(--muted); font-size: 13.5px; text-align: right; }
+.stages > .action { flex: none; }
+.board.order { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(210px, 290px); }
+.board.order .card { background: var(--raised); }
+li.card { box-shadow: none; background: none !important; border-style: dashed; }
+aside.design > .scroll > .scene { width: 78%; margin: 0 auto 14px; }

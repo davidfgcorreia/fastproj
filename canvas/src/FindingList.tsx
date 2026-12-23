@@ -33,10 +33,10 @@ export function FindingList({ run, findings, onResults, onChange, onOpenFile }: 
 
   return (
     <>
-      <h3>Review</h3>
+      <h3>What the review found</h3>
       {findings.problem
         ? <><p className="failed">The code was not reviewed.</p><pre className="reason">{findings.problem}</pre></>
-        : <p><Prose text={findings.summary} /></p>}
+        : null}
       {!findings.problem && open.length === 0 && <p className="passed">Nothing left to look at.</p>}
       <ul className="findings">{open.map((finding) => (
         <li key={finding.index} data-severity={finding.severity}>

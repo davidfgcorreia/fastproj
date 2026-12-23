@@ -1,3 +1,4 @@
+import { Intro } from "./Intro";
 import { useEffect, useState } from "react";
 import { draftSetup, fetchSetup, saveSetup, type Trial, trySetup } from "./api";
 import { Prose } from "./Prose";
@@ -31,8 +32,9 @@ export function Setup() {
   const isIdle = work === undefined;
   return (
     <main className="page">
-      <h1>How to run your app</h1>
-      <p>Live pages, demos and speed need a <code className="name">fastproj.toml</code> that says how to start the app. Claude can write it, and trying it shows whether it works.</p>
+      <Intro scene="setup" title="Bring your app to life" steps={[["Claude reads your code", "And writes down how the app starts. It stops at $2, and usually costs far less."], ["You try it", "It starts in a closed sandbox. A picture shows whether it works."], ["You save it", "As fastproj.toml in your project."]]}>
+        With this, fastproj can start your app. Then you see real screens on the map, live pages, demos of what agents build, and how fast pages are.
+      </Intro>
       <p className="row">
         <button className="action" disabled={!isIdle} onClick={() => {
           setTrial(undefined);

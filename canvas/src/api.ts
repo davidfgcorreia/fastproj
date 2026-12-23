@@ -53,6 +53,7 @@ export type Proven = { promise: Promised; proof: Proof; is_new: boolean; was_bro
 export type Known = Promised & { proof: Proof | null; /** Whether the proof is about the code as it is now. */ is_current: boolean; limits: string };
 export type PromiseIdea = { says: string; harm: string; file: string; function: string; needs_work: boolean };
 export type PromisesReply = { doing: string | null; problem: string | null; promises: Known[]; provers: { prover: Prover; name: string; language: string; is_ready: boolean; megabytes: number | null }[]; ideas: PromiseIdea[]; ideas_usd: number };
+export type Digest = { is_unread: boolean; summary: string; bugs: number; risks: number; suggestions: number; worst: string | null; cover: number | null; has_before: boolean };
 export type CheckResult = { name: string; passed: boolean; failed_before: boolean; is_for_agent: boolean; output: string };
 
 export type Run = {
@@ -90,6 +91,8 @@ export type Run = {
   mistakes?: Mistake[] | null;
   /** What the run promises about the code, and what it could have broken. */
   proven?: Proven[] | null;
+  /** What its results say, in short. `cover` is the place in the report of the page that shows the change best. */
+  digest?: Digest | null;
   progress: Step[];
   checks: CheckResult[];
 };
