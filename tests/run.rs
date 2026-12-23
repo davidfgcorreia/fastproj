@@ -731,6 +731,29 @@ async fn own_work_is_reviewed_without_touching_the_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_commit_is_reviewed_without_what_came_later() {
+    let lab = lab("never used");
+    sh(
+        &lab.repo,
+        "echo a > a.txt; git add -A; git commit -qm 'Add a' -m 'Because of b.'
+         echo b > b.txt; git add -A; git commit -qm 'Add b'",
+    );
+    let commits = local::list(&lab.repo).unwrap().commits;
+    assert_eq!(commits.iter().map(|commit| commit.subject.as_str()).collect::<Vec<_>>(), ["Add b", "Add a"]);
+    let options = Options { model: None, budget_usd: 1.0, team: false, review: false, ..Options::default() };
+    let taken = local::take_commit(&lab.repo, &commits[1].id).unwrap();
+    assert_eq!((taken.title.as_str(), taken.goal.as_str()), ("Add a", "Because of b."));
+    let run = lab.runs.take_in(taken, options).unwrap();
+    run.drive().await.unwrap();
+    let files: Vec<_> = run.review().unwrap().files.into_iter().map(|diff| diff.file).collect();
+    assert_eq!(files, ["a.txt"]);
+    let first = sh(&lab.repo, "git rev-list --max-parents=0 HEAD");
+    for wrong in [first.trim(), "--output=x", "HEAD"] {
+        assert!(local::take_commit(&lab.repo, wrong).is_err(), "{wrong}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_review_whose_setup_failed_can_be_tried_again() {
     let lab = lab("");
     sh(&lab.repo, "git switch -qc other; echo x > x.txt; git add -A; git commit -qm other; git switch -q -");

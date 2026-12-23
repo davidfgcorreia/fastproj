@@ -44,6 +44,8 @@ struct Reply {
     promises: Vec<Known>,
     provers: Vec<ToolState>,
     ideas: Vec<suggest::Idea>,
+    /// Functions that are worth a promise by their names. Finding them is free.
+    candidates: Vec<suggest::Candidate>,
     /// What the last look for ideas cost. Zero before the first one.
     ideas_usd: f64,
 }
@@ -61,6 +63,7 @@ async fn show(State(project): State<Arc<Project>>) -> Result<Json<Reply>, Failur
             problem,
             provers: Provers::new(&project.data).states(),
             ideas: suggest::open(&ideas, &promises),
+            candidates: project.candidates(&known),
             ideas_usd: ideas.cost_usd,
             promises: promises
                 .into_iter()

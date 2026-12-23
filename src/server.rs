@@ -22,7 +22,10 @@ use serde::{Deserialize, Serialize};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
-    analyze::{analyze, memory},
+    analyze::{
+        analyze,
+        memory::{self, Known},
+    },
     assistant::{self, Answer},
     config::{self, Config},
     design::{Block, Design},
@@ -44,6 +47,7 @@ use crate::{
     point::{self, Page, Picture},
     preview::Preview,
     progress::Step,
+    promises::suggest::{self, Candidate},
     reach::{Reached, reached},
     report::{Shot, Side, Speed},
     review::{News, Review},
@@ -80,6 +84,8 @@ pub struct Project {
     tour: Job,
     inquiry: Job,
     promises: Job,
+    /// The functions that are worth a promise, and which code they are in.
+    candidates: Mutex<Option<(String, Vec<Candidate>)>>,
 }
 
 /// What became of the last try to take pictures.
@@ -92,6 +98,17 @@ enum Tour {
 }
 
 impl Project {
+    /// Reads all files, and the page about proofs asks for this again and again.
+    fn candidates(&self, known: &Known) -> Vec<Candidate> {
+        let mut last = self.candidates.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, found)) = last.as_ref().filter(|(mark, _)| *mark == known.mark) {
+            return found.clone();
+        }
+        let found = suggest::candidates(&self.root, &known.analysis);
+        *last = Some((known.mark.clone(), found.clone()));
+        found
+    }
+
     pub fn open(root: &Path, data: &Path) -> Result<Self> {
         let root = root.canonicalize().with_context(|| format!("open {}", root.display()))?;
         let runs = Arc::new(Runs::open(&root, data)?);
@@ -106,6 +123,7 @@ impl Project {
             tour: Job::default(),
             inquiry: Job::default(),
             promises: Job::default(),
+            candidates: Mutex::default(),
             root,
             data: data.to_owned(),
         })
@@ -1386,16 +1404,25 @@ async fn work(State(project): State<Arc<Project>>) -> Result<Json<Work>, Failure
 struct TakeWork {
     /// `None` stands for what is not committed.
     branch: Option<String>,
+    /// One commit, instead of a branch.
+    #[serde(default)]
+    commit: Option<String>,
     #[serde(default)]
     options: Options,
 }
 
 async fn take_in_work(
     State(project): State<Arc<Project>>,
-    Json(TakeWork { branch, options }): Json<TakeWork>,
+    Json(TakeWork { branch, commit, options }): Json<TakeWork>,
 ) -> Result<Json<RunView>, Failure> {
     let own = project.clone();
-    let take_in = move || own.runs.take_in(local::take(&own.root, branch.as_deref())?, options);
+    let take_in = move || {
+        let taken = match &commit {
+            Some(commit) => local::take_commit(&own.root, commit)?,
+            None => local::take(&own.root, branch.as_deref())?,
+        };
+        own.runs.take_in(taken, options)
+    };
     let run = tokio::task::spawn_blocking(take_in).await??;
     drive(&project, run.clone());
     Ok(Json(RunView::of(&run)?))

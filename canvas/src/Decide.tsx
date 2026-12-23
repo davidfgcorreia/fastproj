@@ -25,7 +25,7 @@ export function Decide({ run, results, isEmpty, onChange, onResults }: { run: Ru
     return <footer className="decide"><button className="action primary" onClick={() => go({ type: "design", id: part.feature })}>Decide in the feature</button></footer>;
   }
   if (isInProgress(run)) return <footer className="decide"><RunActions run={run} onChange={onChange} /></footer>;
-  const canMerge = !hasNothing && (!source || (source.type === "local" && source.branch !== null));
+  const canMerge = !hasNothing && (!source || (source.type === "local" && (source.branch !== null || source.commit !== undefined)));
   const hasRequest = results !== undefined && (source?.type === "pull-request" || canMerge);
   const verdict = verdictOf(run);
   // The filled button is what the verdict suggests.

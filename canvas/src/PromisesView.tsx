@@ -5,6 +5,7 @@ import { declinePromise, fetchPromises, findPromises, getProver, type Known, typ
 import { poll } from "./poll";
 import { PromiseItem } from "./PromiseItem";
 import { inOrder, isWeak, standingOf } from "./promises";
+import { Source } from "./Source";
 import { TaskForm } from "./TaskForm";
 
 const BUSY_MS = 1000;
@@ -56,21 +57,46 @@ function Ideas({ reply, isBusy, onAct, onStarted }: { reply: PromisesReply; isBu
   );
 }
 
-function Own({ onStarted }: { onStarted: (run: Run) => void }) {
+const EXAMPLES: [RegExp, string][] = [[/convert|currency|cents|round/i, "Converting an amount never makes a positive amount negative."], [/day|date|period|interval|expir/i, "The number of days is never negative."], [/limit|quota|usage|remaining/i, "What remains is never more than the limit."], [/discount|price|total|fee|tax|commission/i, "The total is never negative."]];
+type Candidate = PromisesReply["candidates"][number];
+
+/** Functions that only calculate with money, time or limits. Finding them is free. */
+function Candidates({ all, onStarted }: { all: Candidate[]; onStarted: (run: Run) => void }) {
+  const [open, setOpen] = useState<Candidate>();
+  if (all.length === 0) return null;
+  return (
+    <section>
+      <h2>Start with one of these</h2>
+      <p className="quiet">They calculate with money, time or limits, and touch nothing else. A test tries a few values here, and a proof tries all.</p>
+      <ul className="requests">{all.map((it) => (
+        <li key={`${it.location.file} ${it.name}`}>
+          <div className="row">
+            <span><b>{it.name}</b><small>{it.location.file}:{it.location.line}</small></span>
+            <button className="action" aria-expanded={open === it} aria-label={`Say what must be true about ${it.name}`} onClick={() => setOpen(open === it ? undefined : it)}>{open === it ? "Close" : "Say what must be true"}</button>
+          </div>
+          {open === it && <><Source title="What it does today" location={it.location} end={it.end} /><Sentence about={it} onStarted={onStarted} /></>}
+        </li>
+      ))}</ul>
+    </section>
+  );
+}
+
+function Sentence({ about, onStarted }: { about?: Candidate; onStarted: (run: Run) => void }) {
   const [says, setSays] = useState("");
   const [isAsking, setIsAsking] = useState(false);
   const submit = (event: FormEvent) => { event.preventDefault(); setIsAsking(true); };
+  const example = (about && EXAMPLES.find(([words]) => words.test(about.name))?.[1]) ?? "A discount never makes a price negative.";
+  const place = about ? `It is about ${about.name} in ${about.location.file}:${about.location.line}.` : "Find the code that decides it.";
   return (
-    <section>
-      <h2>Or say it yourself</h2>
+    <>
       {isAsking
-        ? <TaskForm title={`Prove: ${short(says.trim())}`} promises={[says.trim()]} goal={`Prove this about the code: "${says.trim()}"\n\nFind the code that decides it. If it is not true today, correct the code, and say for which input it was wrong.`} onStarted={onStarted} onCancel={() => setIsAsking(false)} />
+        ? <TaskForm title={`Prove: ${short(says.trim())}`} promises={[says.trim()]} goal={`Prove this about the code: "${says.trim()}"\n\n${place} If it is not true today, correct the code, and say for which input it was wrong.`} onStarted={onStarted} onCancel={() => setIsAsking(false)} />
         : <form onSubmit={submit}>
-          <label className="field">One sentence that must always be true<input required value={says} placeholder="A discount never makes a price negative." onChange={(event) => setSays(event.target.value)} /></label>
+          <label className="field">One sentence that must always be true<input required value={says} placeholder={example} onChange={(event) => setSays(event.target.value)} /></label>
           <p className="quiet">It has to be about logic. A prover cannot follow databases, requests or what a screen shows.</p>
           <button className="action primary" disabled={!says.trim()}>Let an agent prove it</button>
         </form>}
-    </section>
+    </>
   );
 }
 
@@ -98,7 +124,7 @@ export function PromisesView({ onStarted }: { onStarted: (run: Run) => void }) {
       {!reply && !error && <p role="status">Reading the code…</p>}
       {reply?.problem && <pre role="alert">{reply.problem}</pre>}
       {isBusy && <div className="row left"><p role="status">{reply?.doing}…</p><button className="action" onClick={() => act(stopPromises())}>Stop</button></div>}
-      {reply && promises.length === 0 && <p className="quiet">Nothing is proven about this code yet. Let Claude find something worth proving, or write a sentence of your own.</p>}
+      {reply && promises.length === 0 && <p className="quiet">Nothing is proven about this code yet. {reply.candidates.length > 0 ? "Choose a function below, and say in one sentence what must always be true." : "Let Claude find something worth proving, or write a sentence of your own."}</p>}
       {promises.length > 0 && <>
         <h2>{proven} of {promises.length} proven</h2>
         {missing.length > 0
@@ -106,8 +132,9 @@ export function PromisesView({ onStarted }: { onStarted: (run: Run) => void }) {
           : left > 0 && <p><button className="action primary" disabled={isBusy} onClick={() => act(provePromises([]))}>{left === promises.length ? "Check them all" : `Check ${left} of them`}</button></p>}
         <ul className="requests">{inOrder(promises).map((known) => <Item key={known.id} known={known} isBusy={isBusy} onAct={act} onStarted={onStarted} />)}</ul>
       </>}
+      {reply && <Candidates all={reply.candidates.filter(({ name }) => !promises.some(({ about }) => about.some((part) => part.name === name)))} onStarted={onStarted} />}
       {reply && <Ideas reply={reply} isBusy={isBusy} onAct={act} onStarted={onStarted} />}
-      {reply && <Own onStarted={onStarted} />}
+      {reply && <section><h2>Or say it yourself</h2><Sentence onStarted={onStarted} /></section>}
       {reply && <section>
         <h2>The programs that check proofs</h2>
         <p className="quiet">You need one only for the language you prove something in. fastproj keeps them in a folder of its own, so nothing else on your computer changes.</p>

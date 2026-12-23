@@ -30,7 +30,20 @@ pub struct Work {
     pub uncommitted: usize,
     /// Branches with commits that the main branch does not have.
     pub branches: Vec<Branch>,
+    /// The newest ones on the branch the user is on.
+    pub commits: Vec<Commit>,
 }
+
+#[derive(Debug, Serialize)]
+pub struct Commit {
+    pub id: String,
+    pub subject: String,
+    pub author: String,
+    /// Milliseconds since 1970.
+    pub at: u64,
+}
+
+const NEWEST: &str = "-6";
 
 #[derive(Debug, Serialize)]
 pub struct Branch {
@@ -59,7 +72,31 @@ pub fn list(repo: &Path) -> Result<Work> {
             }
         }
     }
-    Ok(Work { uncommitted, branches })
+    Ok(Work { uncommitted, branches, commits: newest(repo) })
+}
+
+/// A repo without commits has none, and there is nothing to compare the first one with.
+fn newest(repo: &Path) -> Vec<Commit> {
+    let format = "--format=%H%x09%P%x09%ct%x09%an%x09%s";
+    let log = git(repo, &["log", NEWEST, "--first-parent", format, "HEAD", "--", "."]).unwrap_or_default();
+    let read = |line: &str| {
+        let mut parts = line.splitn(5, '\t');
+        let (id, parents, at) = (parts.next()?, parts.next()?, parts.next()?.parse::<u64>().ok()?);
+        let (author, subject) = (parts.next()?.to_owned(), parts.next()?.to_owned());
+        (!parents.is_empty()).then(|| Commit { id: id.to_owned(), subject, author, at: at * 1000 })
+    };
+    log.lines().filter_map(read).collect()
+}
+
+/// What one commit changed. Changes nothing in the user's folder.
+pub fn take_commit(repo: &Path, id: &str) -> Result<TakenIn> {
+    ensure!(id.len() >= 7 && id.chars().all(|letter| letter.is_ascii_hexdigit()), "{id} is not a commit");
+    let head = git(repo, &["rev-parse", "--verify", &format!("{id}^{{commit}}")])?;
+    let base = git(repo, &["rev-parse", "--verify", &format!("{head}^")]).context("nothing came before this commit")?;
+    let text = git(repo, &["log", "-1", "--format=%B", &head])?;
+    let (title, goal) = text.split_once('\n').unwrap_or((&text, ""));
+    let source = Source::Local { branch: None, commit: Some(head.clone()) };
+    Ok(TakenIn { title: title.trim().to_owned(), goal: goal.trim().to_owned(), head, base, source })
 }
 
 /// The commits of a branch, or what is not committed when there is no `branch`. Changes nothing in the user's folder.
@@ -75,14 +112,20 @@ pub fn take(repo: &Path, branch: Option<&str>) -> Result<TakenIn> {
         if !nested.is_empty() {
             goal += &format!(" Without {}, which has a git repository of its own.", nested.join(", "));
         }
-        return Ok(TakenIn { title, goal: goal.trim().to_owned(), head, base, source: Source::Local { branch: None } });
+        return Ok(TakenIn {
+            title,
+            goal: goal.trim().to_owned(),
+            head,
+            base,
+            source: Source::Local { branch: None, commit: None },
+        });
     };
     let head = git(repo, &["rev-parse", "--verify", &format!("refs/heads/{branch}^{{commit}}")])?;
     let main = Main::of(repo)?;
     let base = main.base(repo, &head)?.with_context(|| format!("{branch} shares nothing with {}", main.name))?;
     ensure!(base != head, "{branch} has no commits that {} does not have", main.name);
     let goal = main.missing(repo, &head, &["log", "--reverse", "--format=%s"])?;
-    let source = Source::Local { branch: Some(branch.to_owned()) };
+    let source = Source::Local { branch: Some(branch.to_owned()), commit: None };
     Ok(TakenIn { title: branch.to_owned(), goal, head, base, source })
 }
 

@@ -27,7 +27,7 @@ function ofFeature({ id, design, stage, chat, busy, progress, created_at }: Feat
 }
 
 /** The same code can be reviewed again. Only the last time counts. */
-const subject = ({ id, source }: Run) => (!source ? id : source.type === "pull-request" ? `#${source.number}` : `branch ${source.branch ?? ""}`);
+const subject = ({ id, source }: Run) => (!source ? id : source.type === "pull-request" ? `#${source.number}` : source.commit ? `commit ${source.commit}` : `branch ${source.branch ?? ""}`);
 
 /** Attempts at the same thing are one task, until the user keeps one of them. */
 function ofAttempts({ id, title, runs, created }: Attempts): Task {

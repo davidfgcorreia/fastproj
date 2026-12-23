@@ -166,6 +166,9 @@ pub enum Source {
     /// A branch of the user, or what they have not committed.
     Local {
         branch: Option<String>,
+        /// The one commit that this is about. It is on the user's branch already.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
     },
 }
 
@@ -824,7 +827,8 @@ impl Runs {
         let dir = self.get(id)?;
         let run = dir.run()?;
         ensure!(is_waiting(&run.state) && !Driver::is_active(&dir.0), "wait until the run has stopped");
-        let is_whole = !matches!(run.source, Some(Source::PullRequest(_) | Source::Local { branch: None }));
+        let is_whole =
+            !matches!(run.source, Some(Source::PullRequest(_) | Source::Local { branch: None, commit: None }));
         ensure!(is_whole, "this run is a copy of work that lives elsewhere");
         dir.undo_merge()?;
         let marked = dir.unsettled(&run)?.marked.join(", ");

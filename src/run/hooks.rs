@@ -158,8 +158,9 @@ fn brief(dir: &RunDir, run: &Run) -> Result<String> {
     if let Some(source) = &run.source {
         let what = match source {
             Source::PullRequest(request) => format!("pull request {} of this repo", request.number),
-            Source::Local { branch: Some(branch) } => format!("a copy of the branch {branch} of this repo"),
-            Source::Local { branch: None } => "a copy of what the user has not committed yet".to_owned(),
+            Source::Local { commit: Some(commit), .. } => format!("the commit {commit} of this repo"),
+            Source::Local { branch: Some(branch), .. } => format!("a copy of the branch {branch} of this repo"),
+            Source::Local { .. } => "a copy of what the user has not committed yet".to_owned(),
         };
         // The text of a pull request can come from anyone.
         return Ok(format!(

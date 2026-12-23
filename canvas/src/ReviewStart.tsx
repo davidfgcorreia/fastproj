@@ -5,7 +5,7 @@ import { TaskCard } from "./TaskCard";
 import { tasksOf } from "./tasks";
 import { verdictOf } from "./verdict";
 import { type ReactNode, useEffect, useState } from "react";
-import { fetchPullRequests, fetchWork, type OpenRequest, type Run, takeIn, takeInWork, type Work } from "./api";
+import { fetchPullRequests, fetchWork, type OpenRequest, type Run, takeIn, takeInCommit, takeInWork, type Work } from "./api";
 
 type Loaded<T> = { value?: T; error?: string };
 
@@ -48,12 +48,12 @@ export function ReviewStart({ runs, onStarted }: { runs: Run[]; onStarted: (run:
     );
   };
   const own = work.value;
-  const isListed = ({ branch }: { branch: string | null }) => (branch === null ? (own?.uncommitted ?? 0) > 0 : own?.branches.some(({ name }) => name === branch));
+  const isListed = ({ branch, commit }: { branch: string | null; commit?: string }) => (commit ? own?.commits.some(({ id }) => id === commit) : branch === null ? (own?.uncommitted ?? 0) > 0 : own?.branches.some(({ name }) => name === branch));
   // What was reviewed can be committed or merged since. The review is still worth finding.
   const earlier = own ? tasksOf(runs, []).filter(({ run }) => run?.source?.type === "local" && !isListed(run.source)) : [];
   return (
     <main className="page">
-      <Intro scene="review" title="Look before you keep it" steps={[["Choose code", "Your own branch, what you have not committed, or a pull request."], ["fastproj tries it", "It runs the checks on a copy, and Claude reads the change. That usually costs less than a dollar."], ["You see what it does", "Pages before and after, what can break, and the new version running."]]}>
+      <Intro scene="review" title="Look before you keep it" steps={[["Choose code", "Your own branch, what you have not committed, a commit, or a pull request."], ["fastproj tries it", "It runs the checks on a copy, and Claude reads the change. That usually costs less than a dollar."], ["You see what it does", "Pages before and after, what can break, and the new version running."]]}>
         For code that is already written, by you or by somebody else. What agents build here is reviewed by itself.
       </Intro>
       {error && <pre role="alert">{error}</pre>}
@@ -61,9 +61,14 @@ export function ReviewStart({ runs, onStarted }: { runs: Run[]; onStarted: (run:
       {work.error && <pre role="alert">{work.error}</pre>}
       {own && own.uncommitted + own.branches.length === 0 && <p className="quiet">Everything is committed, and no branch is ahead of the main branch.</p>}
       <ul className="requests">
-        {own && own.uncommitted > 0 && row("uncommitted", "Uncommitted changes", count(own.uncommitted, "file"), () => takeInWork(null), (source) => source.type === "local" && source.branch === null)}
+        {own && own.uncommitted > 0 && row("uncommitted", "Uncommitted changes", count(own.uncommitted, "file"), () => takeInWork(null), (source) => source.type === "local" && source.branch === null && !source.commit)}
         {own?.branches.map(({ name, commits, subject }) => row(`branch ${name}`, name, `${count(commits, "commit")}, the last is “${subject}”`, () => takeInWork(name), (source) => source.type === "local" && source.branch === name))}
       </ul>
+      {own && own.commits.length > 0 && <>
+        <h2>Newest commits</h2>
+        <p className="quiet">Already on your branch, by you or by somebody else. Look at one that you did not read.</p>
+        <ul className="requests">{own.commits.map(({ id, subject, author, at }) => row(`commit ${id}`, subject, `${author}, ${ago(at)}`, () => takeInCommit(id), (source) => source.type === "local" && source.commit === id))}</ul>
+      </>}
       {earlier.length > 0 && <>
         <h2>Reviewed earlier</h2>
         <ul className="task-cards">{earlier.map((task) => <TaskCard key={task.id} task={task} isSmall />)}</ul>

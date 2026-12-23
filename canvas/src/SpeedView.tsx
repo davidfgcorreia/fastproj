@@ -1,5 +1,6 @@
 import { Intro } from "./Intro";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useCode } from "./code";
 import { type Compared, fetchSpeed, measureSpeed, type PageSpeed, type Run, type SpeedHistory, stopSpeed } from "./api";
 import { ms, verdict } from "./Numbers";
 import { poll } from "./poll";
@@ -8,6 +9,7 @@ import { SpeedChart } from "./SpeedChart";
 import { blamed, codeChange, dotsOf, feelOf, nowOf, type PageNow, waitsFor } from "./speeds";
 import { ago } from "./ago";
 import { TaskForm } from "./TaskForm";
+import { weightsOf } from "./weights";
 
 const SPANS = [10, 30, 100];
 const MOST_PAGES = 4;
@@ -124,6 +126,32 @@ function Now({ history, onStarted, onError }: { history: SpeedHistory; onStarted
   );
 }
 
+const FIRST_WEIGHTS = 6;
+/** Something to go on before anything was measured. */
+function Weights() {
+  const { graph } = useCode("architecture");
+  const [showsAll, setShowsAll] = useState(false);
+  const weights = useMemo(() => (graph ? weightsOf(graph) : []), [graph]);
+  const most = weights[0]?.asks.length ?? 0;
+  if (most === 0) return null;
+  return (
+    <section>
+      <h2>Pages that ask for the most</h2>
+      <p className="quiet">Read from your code, so this is not a time. A page that makes many requests often shows late. Requests that only start after a click can be among them.</p>
+      <ol className="now weights">{(showsAll ? weights : weights.slice(0, FIRST_WEIGHTS)).map(({ id, page, asks, tables }) => (
+        <li key={id}>
+          <b>{page}</b>
+          <span className="bar-of" aria-hidden="true"><i style={{ width: `${(asks.length / most) * 100}%` }} /></span>
+          <strong>{asks.length}</strong>
+          <button className="action" aria-label={`Show ${page} on the map`} onClick={() => go({ type: "repo", view: "architecture", block: id })}>Show it</button>
+          <small>{tables > 0 && `Reads ${tables} ${tables === 1 ? "table" : "tables"}. `}{asks.slice(0, 3).map((ask) => ask.replace("GET ", "")).join(", ")}{asks.length > 3 && ` and ${asks.length - 3} more`}</small>
+        </li>
+      ))}</ol>
+      {!showsAll && weights.length > FIRST_WEIGHTS && <button className="action" onClick={() => setShowsAll(true)}>Show {weights.length - FIRST_WEIGHTS} more</button>}
+    </section>
+  );
+}
+
 /** How fast the pages are, how fast they were in earlier commits, and which commit changed that. */
 export function SpeedView({ onStarted }: { onStarted: (run: Run) => void }) {
   const [history, setHistory] = useState<SpeedHistory>();
@@ -142,7 +170,7 @@ export function SpeedView({ onStarted }: { onStarted: (run: Run) => void }) {
       {error && <pre role="alert">{error}</pre>}
       {!history && !error && <p role="status">Reading the history…</p>}
       {history?.problem && <pre role="alert">{history.problem}</pre>}
-      {history && !history.can_run && <p>fastproj has to know how to start your app first. <button className="action" onClick={() => go({ type: "setup" })}>Go to Setup</button></p>}
+      {history && !history.can_run && <p>To measure how long people wait, fastproj has to know how to start your app. <button className="action primary" onClick={() => go({ type: "setup" })}>Go to Setup</button></p>}
       {history?.can_run && history.pages.length === 0 && <p className="quiet">There is no page that opens without a value in its address.</p>}
       {history && history.doing !== null && (
         <div className="panel-offer" role="status">
@@ -152,6 +180,7 @@ export function SpeedView({ onStarted }: { onStarted: (run: Run) => void }) {
         </div>
       )}
       {history && history.pages.length > 0 && (history.can_run || nowOf(history).length > 0) && <Now history={history} onStarted={onStarted} onError={fail} />}
+      {history && nowOf(history).length === 0 && <Weights />}
       {history?.can_run && history.pages.length > 0 && history.doing === null && <>
         <h2>Find what made a page slower</h2>
         <Search history={history} onError={fail} />

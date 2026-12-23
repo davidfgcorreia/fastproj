@@ -28,6 +28,7 @@ import { heatIn } from "../src/marks";
 import { verdictOf } from "../src/verdict";
 import { ago } from "../src/ago";
 import { worksIn } from "../src/works";
+import { weightsOf } from "../src/weights";
 import { visualOnly, without, withoutShared } from "../src/simplify";
 import { exampleOf } from "../src/trail";
 import { blamed, codeChange, dotsOf } from "../src/speeds";
@@ -131,6 +132,15 @@ test("a button that only opens something leads to what it opens", () => {
   ] };
   expect(fitsName("component:CreateLinkButton", trailsOf(graph, "component:CreateLinkButton").ends[0]!)).toBe(false);
   expect(nearTo(graph, "component:CreateLinkButton").map(({ id, end }) => [id, end.via])).toEqual([["component:LinkBuilder (ui/links)", "endpoint:POST /api/links"]]);
+});
+
+test("a page weighs what it asks for when it opens", () => {
+  const link = (from: string, to: string, kind: GraphLink["kind"], shared?: string): GraphLink => ({ from, to, kind, certainty: "proven", evidence: [], ...(shared && { shared }) }) as GraphLink;
+  const graph = { nodes: [inCode("page", "/a"), inCode("page", "/b"), inCode("page", "/c")], links: [
+    link("page:/a", "component:List", "renders"), link("component:List", "endpoint:GET /items", "http"), link("component:List", "endpoint:DELETE /items", "http"), link("endpoint:GET /items", "table:item", "reads"),
+    link("page:/b", "component:List", "renders"), link("page:/b", "endpoint:GET /users", "http"), link("page:/c", "endpoint:GET /me", "http", "useSession"),
+  ] };
+  expect(weightsOf(graph).map(({ page, asks, tables }) => [page, asks, tables])).toEqual([["/b", ["GET /items", "GET /users"], 1], ["/a", ["GET /items"], 1]]);
 });
 
 test("agents are shown at the block whose name fits the file", () => {

@@ -239,4 +239,6 @@ The component that most files use keeps the bare name, and the others say where 
 
 *Follow the data* no longer draws a way that does not fit the name of the block. It offers what is on the same screen and does fit. `CreateLinkButton` leads to `LinkBuilder` and `POST /api/links`.
 
-Known gaps: *Proofs* gives nothing for free. The code of a step is cut on the right. *Design a feature* and *Architecture* look alike. A table such as `DefaultDomains` is under *Other*.
+Pages that were empty on the first day now give something for free. *Review* lists the newest commits, so there is something to look at without a branch. *Speed* lists the pages that ask for the most data, read from the map, until something was measured. *Proofs* begins with functions that only calculate and whose names are about money, time or limits. It finds five on dub, and none on the template, where there are none. A name is only a hint, so it shows at most five.
+
+Known gaps: The requests that *Speed* counts include some that only start after a click. The code of a step is cut on the right. *Design a feature* and *Architecture* look alike. A table such as `DefaultDomains` is under *Other*.

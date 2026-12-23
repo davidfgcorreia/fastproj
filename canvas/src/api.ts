@@ -52,7 +52,7 @@ export type Proof = { verdict: "proven" | "broken" | "open" | "failed" | "no-pro
 export type Proven = { promise: Promised; proof: Proof; is_new: boolean; was_broken: boolean; limits: string };
 export type Known = Promised & { proof: Proof | null; /** Whether the proof is about the code as it is now. */ is_current: boolean; limits: string };
 export type PromiseIdea = { says: string; harm: string; file: string; function: string; needs_work: boolean };
-export type PromisesReply = { doing: string | null; problem: string | null; promises: Known[]; provers: { prover: Prover; name: string; language: string; is_ready: boolean; megabytes: number | null }[]; ideas: PromiseIdea[]; ideas_usd: number };
+export type PromisesReply = { doing: string | null; problem: string | null; promises: Known[]; provers: { prover: Prover; name: string; language: string; is_ready: boolean; megabytes: number | null }[]; ideas: PromiseIdea[]; ideas_usd: number; /** Functions that are worth a promise by their names. */ candidates: { name: string; location: Location; end: number }[] };
 export type Digest = { is_unread: boolean; summary: string; bugs: number; risks: number; suggestions: number; worst: string | null; cover: number | null; has_before: boolean; /** Pages that could not be opened. */ unseen: string[]; /** They ask to sign in. */ is_locked: boolean };
 export type CheckResult = { name: string; passed: boolean; failed_before: boolean; is_for_agent: boolean; output: string };
 
@@ -80,7 +80,7 @@ export type Run = {
     input_tokens: number; cached_tokens: number; output_tokens: number;
   };
   /** Where finished code came from. Null when an agent builds a design. */
-  source: ({ type: "pull-request" } & OpenRequest) | { type: "local"; branch: string | null } | null;
+  source: ({ type: "pull-request" } & OpenRequest) | { type: "local"; branch: string | null; /** The one commit it is about. */ commit?: string } | null;
   /** The feature it belongs to. Without a ticket it finishes the whole feature. */
   part?: { feature: string; ticket: number | null } | null;
   /** When several agents try the same. */
@@ -332,9 +332,10 @@ export const trySetup = (toml: string) => post<Trial>("/api/setup/trial", { toml
 export type OpenRequest = { number: number; title: string; url: string; isDraft: boolean; author: { login: string } };
 export const fetchPullRequests = () => request<OpenRequest[]>("/api/pull-requests");
 export const takeIn = (number: number) => post<Run>(`/api/pull-requests/${number}`, {});
-export type Work = { uncommitted: number; branches: { name: string; commits: number; subject: string }[] };
+export type Work = { uncommitted: number; branches: { name: string; commits: number; subject: string }[]; commits: { id: string; subject: string; author: string; at: number }[] };
 export const fetchWork = () => request<Work>("/api/work");
 export const takeInWork = (branch: string | null) => post<Run>("/api/work", { branch });
+export const takeInCommit = (commit: string) => post<Run>("/api/work", { branch: null, commit });
 export type MergePlan = { into: string; outcome: { name: "empty" | "merged" | "clean" } | { name: "conflicts"; files: string[] }; undecided: string[] };
 export const fetchMergePlan = (id: string) => request<MergePlan>(`/api/runs/${id}/merge`);
 export const mergeRun = (id: string) => post<MergePlan>(`/api/runs/${id}/merge`);
