@@ -7,6 +7,7 @@ mod activity;
 mod attempt;
 mod claude;
 pub mod hooks;
+mod promised;
 mod proof;
 mod rounds;
 pub mod worktree;
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub use self::activity::{Activity, ActivityPage, Effort};
 pub use self::attempt::{Attempt, Measure, Measured};
 use self::claude::Process;
+pub use self::promised::Proven;
 pub use self::rounds::Rounds;
 use self::worktree::{Conflict, Traces, Unsettled};
 use crate::{
@@ -130,11 +132,21 @@ pub struct Options {
     /// Files that the agent only writes tests for.
     #[serde(default)]
     pub tests_for: Vec<String>,
+    /// Sentences that have to be true for every input, and that the agent has to prove.
+    #[serde(default)]
+    pub promises: Vec<String>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { model: None, budget_usd: default_budget(), team: false, review: yes(), tests_for: Vec::new() }
+        Self {
+            model: None,
+            budget_usd: default_budget(),
+            team: false,
+            review: yes(),
+            tests_for: Vec::new(),
+            promises: Vec::new(),
+        }
     }
 }
 
@@ -442,7 +454,7 @@ impl RunDir {
             return Ok(false);
         }
         self.write(CONFLICTS, &conflicts)?;
-        self.save_analysis(&run, &analysis)?;
+        self.save_analysis(&run, &before, &analysis)?;
         self.write("packages.json", &packages)?;
         hooks::forget_checked(self)?;
         self.forget_results()?;
@@ -468,10 +480,11 @@ impl RunDir {
     }
 
     fn save_base_graph(&self, run: &Run, code: &Path) -> Result<()> {
-        self.save_analysis(run, &analyze(code)?.analysis)
+        self.save_analysis(run, code, &analyze(code)?.analysis)
     }
 
-    fn save_analysis(&self, run: &Run, before: &Analysis) -> Result<()> {
+    fn save_analysis(&self, run: &Run, code: &Path, before: &Analysis) -> Result<()> {
+        self.note_promises(code, before)?;
         let breaks: BTreeSet<BreakKey> = self.rules()?.breaks(before)?.iter().map(Break::key).collect();
         self.write(OLD_BREAKS, &breaks)?;
         self.write(BASE_GRAPH, &before.architecture)?;
@@ -1187,6 +1200,8 @@ impl RunDir {
             result("the rules of the project are kept", true, rules::describe_new(&rules.breaks(&analysis)?, &before));
         }
         edited.extend(worktree::check_setting_changes(run, &changed));
+        let promises = crate::promises::find(&run.workspace, &analysis)?;
+        edited.extend(self.weaker_promises(&promises));
         let goal = run.attempt.as_ref().and_then(Attempt::goal);
         let measure = goal.as_ref();
         if let Some(measure) = measure {
@@ -1199,8 +1214,12 @@ impl RunDir {
         if run.source.is_none() {
             result("code matches the design", true, problems.join("\n"));
         }
+        results.extend(self.unproven(run, &promises));
         // An app that does not build has nothing to show yet.
         let is_broken = results.iter().any(|result| result.is_blocking() && result.is_for_agent);
+        if !is_broken && !changed.is_empty() {
+            results.extend(self.prove(run, &changed, &promises, &analysis, &progress)?);
+        }
         // One ticket is only a part of the app, so the whole feature is what these open.
         if !is_broken && !changed.is_empty() && !run.is_ticket() {
             for test in &config.browser_tests {

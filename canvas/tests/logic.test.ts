@@ -1,3 +1,4 @@
+import { about, inOrder, standingOf } from "../src/promises";
 import { differences } from "../src/differences";
 import { obstaclesOf, requestFor } from "../src/hindering";
 import { fit } from "../src/fit";
@@ -9,7 +10,7 @@ import { onlyNew } from "../src/since";
 import { newsIn } from "../src/news";
 import type { Task } from "../src/tasks";
 import { describe, expect, test } from "bun:test";
-import type { Activity, Change, Design, Graph, GraphLink, GraphNode, NodeKind, Results, Run, State } from "../src/api";
+import type { Activity, Change, Design, Graph, GraphLink, GraphNode, Known, NodeKind, Proof, Results, Run, State } from "../src/api";
 import { addBlock, changeBlock, connect, editBlock, nameProblem, planned, removeBlock } from "../src/design/model";
 import { flows } from "../src/flows";
 import { folderMap, foldersOf } from "../src/folders";
@@ -364,4 +365,16 @@ test("an obstacle that one page had before is not blamed on the change", () => {
   expect(made.map(({ obstacle }) => obstacle.what)).toEqual(["New"]);
   expect(old[0]?.paths).toEqual(["/a", "/b"]);
   expect(requestFor(made)).toContain("New. Page: /a");
+});
+
+test("what needs somebody comes first among the promises", () => {
+  const known = (says: string, verdict: Proof["verdict"] | null, more: Partial<Known> = {}, noticed: boolean[] = [true]) => ({
+    id: says, says, about: [{ name: "f", location: { file: "a.py", line: 10 }, end: 20 }], is_current: true,
+    proof: verdict && { verdict, detail: "", example: null, mistakes: noticed.map((is_noticed) => ({ file: "a.py", line: 11, was: "<", now: ">", is_noticed })) }, ...more,
+  }) as Known;
+  const all = [known("holds", "proven"), known("old", "proven", { is_current: false }), known("empty", "proven", {}, [false, false]), known("new", null), known("wrong", "broken")];
+  expect(inOrder(all).map(({ says }) => says)).toEqual(["wrong", "empty", "old", "new", "holds"]);
+  expect(standingOf(all[2]?.proof ?? null, true).words).toBe("Proven, but says too little");
+  expect(about(all, [{ file: "a.py", line: 1, end: 9 }, { file: "b.py", line: 10, end: 20 }])).toEqual([]);
+  expect(about(all, [{ file: "a.py", line: 20, end: 40 }])).toHaveLength(5);
 });

@@ -47,10 +47,12 @@ use crate::{
     report::{Shot, Side},
     review::{News, Review},
     rules::{self, Break, Rule, Rules, Suggestion},
-    run::{ActivityPage, Measure, Measured, Options, Results, Run, RunDir, Runs, State as RunState, Way},
+    run::{ActivityPage, Measure, Measured, Options, Proven, Results, Run, RunDir, Runs, State as RunState, Way},
     setup::{self, Trial},
     tour,
 };
+
+mod promises;
 
 /// How much of a long file is shown before and after a line.
 const LINES_AROUND: usize = 3000;
@@ -74,6 +76,7 @@ pub struct Project {
     speed: Job,
     tour: Job,
     inquiry: Job,
+    promises: Job,
 }
 
 /// What became of the last try to take pictures.
@@ -99,6 +102,7 @@ impl Project {
             speed: Job::default(),
             tour: Job::default(),
             inquiry: Job::default(),
+            promises: Job::default(),
             root,
             data: data.to_owned(),
         })
@@ -201,6 +205,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/tour", get(show_tour).post(make_tour))
         .route("/api/ask", get(show_inquiries).post(inquire))
         .route("/api/ask/stop", post(stop_inquiry))
+        .merge(promises::routes())
         .route("/api/health", get(health))
         .route("/api/speed", get(show_speed).post(measure_speed))
         .route("/api/speed/stop", post(stop_speed))
@@ -561,13 +566,14 @@ struct RunView {
     progress: Vec<Step>,
     measured: Option<Measured>,
     mistakes: Option<Vec<Mistake>>,
+    proven: Option<Vec<Proven>>,
 }
 
 impl RunView {
     fn of(run: &RunDir) -> Result<Self> {
-        let (progress, measured, mistakes) = (run.progress(), run.measured(), run.mistakes());
+        let (progress, measured, mistakes, proven) = (run.progress(), run.measured(), run.mistakes(), run.proven());
         let run = run.run()?;
-        Ok(Self { is_over_limit: run.is_over_limit(), run, progress, measured, mistakes })
+        Ok(Self { is_over_limit: run.is_over_limit(), run, progress, measured, mistakes, proven })
     }
 }
 

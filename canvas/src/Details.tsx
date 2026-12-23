@@ -4,6 +4,7 @@ import { CHANGE_WORDS } from "./change";
 import { Diff } from "./Diff";
 import type { ShownGraph } from "./simplify";
 import type { Notes } from "./notes";
+import { BlockPromises } from "./PromiseItem";
 import { Reach } from "./Reach";
 import { linkId, type Selection } from "./selection";
 import { Source } from "./Source";
@@ -54,6 +55,7 @@ export function Details({ selection, graph, code, picture, onSelect, onFollow }:
         <Proof code={code} title="Defined here" location={node.location} end={node.end} />
         {node.parts?.slice(0, SHOWN_PARTS).map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} end={part.end} />)}
         {node.parts && node.parts.length > SHOWN_PARTS && <p className="quiet">And {node.parts.length - SHOWN_PARTS} more places.</p>}
+        {code.type === "repo" && <BlockPromises key={`promises ${node.id}`} places={[{ ...node.location, end: node.end }, ...(node.parts ?? [])]} />}
         <h3>{links.length === 0 ? "Nothing links to this block" : "Links"}</h3>
         <ul>{links.map((link) => (
           <li key={linkId(link)}>

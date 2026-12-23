@@ -218,6 +218,7 @@ fn design(title: &str, tables: &[&str]) -> Design {
         outputs: String::new(),
         rules: Vec::new(),
         acceptance: Vec::new(),
+        promises: Vec::new(),
         flow: String::new(),
     };
     Design { title: title.into(), goal: String::new(), blocks: tables.iter().map(block).collect(), links: Vec::new() }

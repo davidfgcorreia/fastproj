@@ -64,3 +64,18 @@ aside .drawn { flex: none; height: auto; max-height: 340px; margin-bottom: 6px; 
 .ask-more { margin: 18px 0; }
 .ask-more textarea { width: 100%; resize: vertical; }
 .ask-more .row { margin-top: 8px; }
+
+/* What a prover says about a promise */
+.verdict { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--muted); font-size: var(--small); font-weight: 560; }
+.verdict .icon { width: 16px; height: 16px; }
+.verdict[data-standing="proven"] { color: var(--added); }
+.verdict[data-standing="broken"] { color: var(--removed); }
+.verdict[data-standing="open"] { color: var(--changed); }
+.promises { list-style: none; margin: 8px 0; padding: 0; }
+.promises li { padding: 10px 0; border-top: 1px solid var(--line); }
+.promises p { margin: 0 0 4px; }
+.promises .verdict + small { margin-left: 8px; }
+.said-by { white-space: pre-wrap; overflow-wrap: anywhere; }
+.requests li > form { margin-top: 12px; }
+.requests li > p:last-child { margin-bottom: 0; }
+.checks .asks { color: var(--changed); }

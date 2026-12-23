@@ -13,6 +13,7 @@ import { ReviewStart } from "./ReviewStart";
 import { useNews } from "./news";
 import { useRuns } from "./runs";
 import { Setup } from "./Setup";
+import { PromisesView } from "./PromisesView";
 import { RulesView } from "./RulesView";
 import { RunView } from "./RunView";
 import { Sidebar } from "./Sidebar";
@@ -68,6 +69,7 @@ export function App() {
       {graph && route.type === "design" && <DesignView graph={graph} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}
       {route.type === "speed" && <SpeedView onStarted={started} />}
+      {route.type === "promises" && <PromisesView onStarted={started} />}
       {route.type === "rules" && <RulesView onStarted={started} />}
       {route.type === "attempts" && runs && <AttemptsView runs={runs} id={route.id} onStarted={(started) => { started.forEach(replace); const group = started[0]?.attempt?.group; if (group) go({ type: "attempts", id: group }); }} onChange={replace} />}
       {route.type === "setup" && <Setup />}

@@ -97,6 +97,8 @@ async fn main() -> Result<()> {
                 workspace: &workspace,
                 directory: Path::new(""),
                 shared: Vec::new(),
+                readable: Vec::new(),
+                is_scratch: false,
                 instead: None,
                 variables: Vec::new(),
             }

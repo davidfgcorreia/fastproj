@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 /** `block` is what a page of the code goes to when it opens. */
-export type Route = { type: "home" } | { type: "repo"; view: "architecture" | "modules"; block?: string; showsHealth?: boolean; isTour?: boolean; /** A question to write down, which can be empty. */ ask?: string } | { type: "design"; id: string | undefined } | { type: "pulls" } | { type: "setup" } | { type: "rules" } | { type: "speed" } | { type: "attempts"; id: string | undefined } | { type: "run"; id: string };
+export type Route = { type: "home" } | { type: "repo"; view: "architecture" | "modules"; block?: string; showsHealth?: boolean; isTour?: boolean; /** A question to write down, which can be empty. */ ask?: string } | { type: "design"; id: string | undefined } | { type: "pulls" } | { type: "setup" } | { type: "rules" } | { type: "promises" } | { type: "speed" } | { type: "attempts"; id: string | undefined } | { type: "run"; id: string };
 
 function read(): Route {
   const hash = new URLSearchParams(window.location.hash.slice(1));
@@ -10,7 +10,7 @@ function read(): Route {
   const view = hash.get("view");
   if (view === "design") return { type: "design", id: hash.get("feature") ?? undefined };
   if (view === "attempts") return { type: "attempts", id: hash.get("group") ?? undefined };
-  if (view === "pulls" || view === "setup" || view === "rules" || view === "speed") return { type: view };
+  if (view === "pulls" || view === "setup" || view === "rules" || view === "promises" || view === "speed") return { type: view };
   if (view === "modules" || view === "architecture") return { type: "repo", view, block: hash.get("block") ?? undefined, showsHealth: hash.has("health"), isTour: hash.has("tour"), ask: hash.get("ask") ?? undefined };
   return { type: "home" };
 }

@@ -113,6 +113,7 @@ export function BlockPanel({ feature, block, graph, today, sketch, isLocked, onD
       <Field {...field} label="What comes out" rows={2} value={block.outputs} onSave={(outputs) => save({ outputs })} />
       <Field {...field} label="Rules" hint="One per line" rows={4} value={block.rules.join("\n")} onSave={(text) => save({ rules: lines(text) })} />
       <Field {...field} label="Done when" hint="One per line. Agents have to prove each one" rows={4} value={block.acceptance.join("\n")} onSave={(text) => save({ acceptance: lines(text) })} />
+      <Field {...field} label="Always true" hint="One per line, for any input. A prover checks each one, so only about logic such as money, limits or dates" rows={3} value={(block.promises ?? []).join("\n")} onSave={(text) => save({ promises: lines(text) })} />
       <Links id={id} design={design} graph={graph} isLocked={isLocked} onDesign={onDesign} />
       {!isLocked && <p><button className="action" onClick={() => { onDesign(removeBlock(design, graph, id)); onSelect(undefined); }}>{isNew ? "Delete this block" : "Leave this block as it is"}</button></p>}
     </>

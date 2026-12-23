@@ -20,6 +20,7 @@ use crate::{
     demo,
     git::git,
     graph::NodeKind,
+    promises,
 };
 
 /// How often an agent is sent back to fix failing checks before a person has to look.
@@ -173,6 +174,10 @@ fn brief(dir: &RunDir, run: &Run) -> Result<String> {
     }
     if !run.options.tests_for.is_empty() {
         text += &proof::brief(&run.options.tests_for);
+    }
+    let promised = run.promised();
+    if !promised.is_empty() {
+        text += &promises::brief(&promised);
     }
     if needs_demo(run)? {
         text += &format!(

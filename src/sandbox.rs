@@ -60,6 +60,10 @@ pub struct Sandbox<'a> {
     pub directory: &'a Path,
     /// Folders outside the worktree that the command may change.
     pub shared: Vec<PathBuf>,
+    /// Folders outside the worktree that the command may read, although they lie in a hidden one.
+    pub readable: Vec<PathBuf>,
+    /// Whether what the command writes to the worktree is thrown away.
+    pub is_scratch: bool,
     pub variables: Vec<(String, String)>,
     /// A file that is shown in the place of another one.
     pub instead: Option<(&'a Path, &'a Path)>,
@@ -115,7 +119,15 @@ impl Sandbox<'_> {
                 command.arg("--ro-bind").arg(&folder).arg(&folder);
             }
         }
-        for folder in self.shared.iter().chain([&worktree]) {
+        if self.is_scratch {
+            command.arg("--overlay-src").arg(&worktree).arg("--tmp-overlay").arg(&worktree);
+        } else {
+            command.arg("--bind").arg(&worktree).arg(&worktree);
+        }
+        for folder in &self.readable {
+            command.arg("--ro-bind").arg(folder).arg(folder);
+        }
+        for folder in &self.shared {
             command.arg("--bind").arg(folder).arg(folder);
         }
         // Rewriting this would point git commands in the worktree at another repository.

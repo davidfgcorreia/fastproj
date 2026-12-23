@@ -75,6 +75,8 @@ impl Surroundings {
                 workspace,
                 directory: Path::new(&step.dir),
                 shared: data.map(Path::to_owned).into_iter().chain(self.shared()).collect(),
+                readable: Vec::new(),
+                is_scratch: false,
                 instead: None,
                 variables: self.variables.iter().map(|(name, value)| (name.clone(), fill(value, &values))).collect(),
             };

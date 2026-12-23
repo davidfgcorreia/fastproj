@@ -26,6 +26,9 @@ pub struct Block {
     pub rules: Vec<String>,
     #[serde(default)]
     pub acceptance: Vec<String>,
+    /// Sentences that have to be true for every input, and are proven.
+    #[serde(default)]
+    pub promises: Vec<String>,
     /// The row of the map that the user wants it in. Otherwise the map decides.
     #[serde(default)]
     pub flow: String,
@@ -43,7 +46,9 @@ impl Block {
                 writeln!(text, "{name}: {value}").expect("write to a string");
             }
         }
-        for (name, items) in [("Rules", &self.rules), ("Accepted when", &self.acceptance)] {
+        for (name, items) in
+            [("Rules", &self.rules), ("Accepted when", &self.acceptance), ("Proven for every input", &self.promises)]
+        {
             if !items.is_empty() {
                 writeln!(text, "{name}:\n- {}", items.join("\n- ")).expect("write to a string");
             }

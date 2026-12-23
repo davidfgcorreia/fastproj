@@ -34,6 +34,8 @@ impl Lab {
             workspace: &self.worktree,
             directory: Path::new(""),
             shared: Vec::new(),
+            readable: Vec::new(),
+            is_scratch: false,
             variables: Vec::new(),
         };
         let output = sandbox.command("sh").unwrap().args(["-c", script]).output().unwrap();

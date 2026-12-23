@@ -33,7 +33,7 @@ export type State =
   | { name: "cancelled" };
 
 export type DesignBlock = {
-  kind: NodeKind; label: string; purpose: string; inputs: string; outputs: string; rules: string[]; acceptance: string[];
+  kind: NodeKind; label: string; purpose: string; inputs: string; outputs: string; rules: string[]; acceptance: string[]; /** Have to be true for every input, and are proven. Missing in designs from before there were any. */ promises?: string[];
   /** The row of the map it belongs to, when that was chosen. */
   flow: string;
 };
@@ -45,6 +45,14 @@ export type Design = {
 };
 
 export type Mistake = Location & { was: string; now: string; is_noticed: boolean };
+export type Prover = "crosshair" | "kani" | "dafny" | "rattle";
+/** A sentence that has to be true for every input. */
+export type Promised = { id: string; name: string; says: string; harm: string | null; prover: Prover; location: Location; end: number; about: { name: string; location: Location; end: number }[]; /** What the prover believes without a proof. */ trusts: string[] };
+export type Proof = { verdict: "proven" | "broken" | "open" | "failed" | "no-prover"; detail: string; /** The input that breaks it. */ example: string | null; mistakes: Mistake[] };
+export type Proven = { promise: Promised; proof: Proof; is_new: boolean; was_broken: boolean; limits: string };
+export type Known = Promised & { proof: Proof | null; /** Whether the proof is about the code as it is now. */ is_current: boolean; limits: string };
+export type PromiseIdea = { says: string; harm: string; file: string; function: string; needs_work: boolean };
+export type PromisesReply = { doing: string | null; problem: string | null; promises: Known[]; provers: { prover: Prover; name: string; language: string; is_ready: boolean; megabytes: number | null }[]; ideas: PromiseIdea[]; ideas_usd: number };
 export type CheckResult = { name: string; passed: boolean; failed_before: boolean; is_for_agent: boolean; output: string };
 
 export type Run = {
@@ -80,6 +88,8 @@ export type Run = {
   measured?: { before: number[] | null; after: number[] } | null;
   /** Made on purpose, to see whether new tests notice them. */
   mistakes?: Mistake[] | null;
+  /** What the run promises about the code, and what it could have broken. */
+  proven?: Proven[] | null;
   progress: Step[];
   checks: CheckResult[];
 };
@@ -283,8 +293,15 @@ export const fetchSpeed = () => again<SpeedHistory>("/api/speed");
 export const measureSpeed = (pages: string[], commits: number) => send("/api/speed", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pages, commits }) });
 export const stopSpeed = () => send("/api/speed/stop", { method: "POST" });
 
-export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number; /** Files that the agent only writes tests for. */ tests_for?: string[] }; /** What the user pointed at. */ picture?: string };
+export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number; /** Files that the agent only writes tests for. */ tests_for?: string[]; /** Sentences that the agent has to prove. */ promises?: string[] }; /** What the user pointed at. */ picture?: string };
 export const startTask = (task: Task) => post<Run>("/api/runs", task);
+export const fetchPromises = () => again<PromisesReply>("/api/promises");
+/** Without any ids, all that have no answer about the code of today. */
+export const provePromises = (ids: string[]) => send("/api/promises/prove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids }) });
+export const stopPromises = () => send("/api/promises/stop", { method: "POST" });
+export const getProver = (prover: Prover) => send(`/api/promises/provers/${prover}`, { method: "POST" });
+export const findPromises = () => send("/api/promises/ideas", { method: "POST" });
+export const declinePromise = (says: string) => send("/api/promises/ideas/decline", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ says }) });
 export type Way = { text: string; model: string | null };
 export const startAttempts = (task: Task, ways: Way[], measure: Measure | null) => post<Run[]>("/api/attempts", { task, ways, measure });
 export const optimise = (task: Task, measure: Measure, rounds: number) => post<Run>("/api/optimise", { task, measure, rounds });

@@ -50,6 +50,14 @@ Demos and speed measurements need Chrome or Chromium, and databases need podman 
 
 ## Tell it how to run your app
 
+*Promises* holds sentences that are true for every possible input, such as "a discount never makes a price negative". A test tries a few examples. A promise is proven with mathematics, by a prover that reads your ordinary code: CrossHair for Python, Kani for Rust, and Dafny through LemmaScript for TypeScript. fastproj downloads a prover into its own folder when you ask for it (0.1 to 1.1 GB). You can write a promise yourself, add it to a block of a design under *Always true*, or let Claude look for some (up to $1). An agent then writes the proof. The work only counts as ready when
+
+- the prover confirms it. When it does not hold, you see the input that breaks it.
+- the proof notices small mistakes that fastproj makes in the code. A proof that notices none says nothing.
+- no proof that was there before is gone or says something else. You decide about each change.
+
+A prover only follows logic. It cannot say anything about databases, requests or what a screen shows. In TypeScript, numbers count as whole numbers. When a prover gives up, the promise is shown as *Not proven*, which does not mean that it is wrong. Proofs in [Rattle](https://github.com/anthropics/rattle), a language made for this, are found and checked too, once you have built Rattle and installed Bazel. That takes hours, and has only been tested with a stand-in for its compiler.
+
 *Rules* holds what must stay true in your project, such as "pages never use the database directly". fastproj suggests rules that your code already follows. Agents are told all of them, and work that breaks one goes back to the agent. The rules are in `fastproj-rules.toml`.
 
 When you keep telling agents the same thing, *Rules* can find it. *Find rules in my comments* sends what you wrote in reviews to Claude, together with the findings that you sent back or dismissed. It suggests a rule only when you said the same about at least two tasks, and shows where you said it. *Not a rule* stops a suggestion for good. This costs up to $1, so it only runs when you ask.

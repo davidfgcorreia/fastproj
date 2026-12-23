@@ -339,6 +339,8 @@ impl Package {
             workspace: place.root,
             directory: Path::new(&self.dir),
             shared: place.surroundings.shared().collect(),
+            readable: Vec::new(),
+            is_scratch: false,
             variables: [("NO_COLOR", "1"), ("CI", "1"), ("CARGO_NET_OFFLINE", is_offline)]
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .into_iter()

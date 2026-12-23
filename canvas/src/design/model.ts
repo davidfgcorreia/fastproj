@@ -40,7 +40,7 @@ export function connect(design: Design, graph: Graph, a: string, b: string): Des
   return exists ? design : { ...design, links: [...design.links, link] };
 }
 
-const EMPTY = { purpose: "", inputs: "", outputs: "", rules: [], acceptance: [] };
+const EMPTY = { purpose: "", inputs: "", outputs: "", rules: [], acceptance: [], promises: [] };
 
 /** Adds a block that is not in the code yet. It gets a name that is still free. */
 export function addBlock(design: Design, graph: Graph, kind: DrawnKind, flow: string): { design: Design; id: string } {

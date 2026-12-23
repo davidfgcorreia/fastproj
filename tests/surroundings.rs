@@ -41,6 +41,8 @@ fn containers_are_separate_reachable_without_a_network_and_removed() {
             workspace: worktree.path(),
             directory: Path::new(""),
             shared: surroundings.shared().collect(),
+            readable: Vec::new(),
+            is_scratch: false,
             variables: Vec::new(),
         };
         sandbox.command("test").unwrap().args(["-e", file]).status().unwrap().success()

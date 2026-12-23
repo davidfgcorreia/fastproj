@@ -120,7 +120,11 @@ Links may name existing blocks that are not in your list. When there is a design
 
 Fill in each block so that a developer who only reads the design builds the right thing: `purpose` in one or two sentences, \
 `inputs` and `outputs` with field names and types, `rules` for permissions, limits, order and errors, \
-and `acceptance` with facts that a test can prove. `flow` is the row of the map it belongs to. Use the name of an existing row where one fits. \
+and `acceptance` with facts that a test can prove. \
+`promises` are for the few things that have to be true for every possible input, in the block whose code decides them: \
+\"A discount never makes a price negative.\" A mathematical prover checks them, so they can only be about pure logic, such as money, limits, \
+permissions, dates, pages and order, and never about databases, requests or what a screen shows. Each is one short sentence that people understand. \
+Most blocks have none. `flow` is the row of the map it belongs to. Use the name of an existing row where one fits. \
 `redraw` lists the pages and components from the design so far that now have to look different.
 
 `reply` is what you say to the person: one to three short, plain sentences without file names. \
@@ -347,10 +351,10 @@ fn talk_schema() -> Value {
             "goal": { "type": "string", "description": "Who needs it, and what they can do with it" },
             "blocks": { "type": "array", "items": {
                 "type": "object",
-                "required": ["kind", "label", "purpose", "inputs", "outputs", "rules", "acceptance", "flow"],
+                "required": ["kind", "label", "purpose", "inputs", "outputs", "rules", "acceptance", "promises", "flow"],
                 "properties": {
                     "kind": { "enum": ["page", "component", "endpoint", "table"] }, "label": text, "purpose": text,
-                    "inputs": text, "outputs": text, "rules": list, "acceptance": list, "flow": text,
+                    "inputs": text, "outputs": text, "rules": list, "acceptance": list, "promises": list, "flow": text,
                 },
             } },
             "links": { "type": "array", "items": {

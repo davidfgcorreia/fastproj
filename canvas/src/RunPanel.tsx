@@ -1,6 +1,7 @@
 import { ActivityFeed } from "./ActivityFeed";
 import { useState } from "react";
 import { Mistakes } from "./Mistakes";
+import { ProvenList } from "./PromiseItem";
 import { type Activity, checkRun, type CheckResult, deleteRun, nextLimit, raiseLimit, type FileDiff, type Reached, type Results, type Run } from "./api";
 import { DemoPlayer } from "./DemoPlayer";
 import { FindingList } from "./FindingList";
@@ -17,13 +18,15 @@ import { Team } from "./Team";
 import { isInProgress, STATE_WORDS } from "./states";
 
 function Check({ check, workspace }: { check: CheckResult; workspace: string }) {
-  const [tone, words] = check.passed ? ["passed", "Passed"]
+  // An agent cannot answer this, so it is open for the user to read.
+  const isForUser = !check.passed && !check.failed_before && !check.is_for_agent;
+  const [tone, words] = isForUser ? ["asks", "You decide"] : check.passed ? ["passed", "Passed"]
     : check.failed_before ? ["quiet", "Already failed before this run"] : ["failed", "Failed"];
   const verdict = <b className={tone}>{words}</b>;
   if (check.passed || !check.output) return <li>{verdict} {check.name}</li>;
   return (
     <li>
-      <details>
+      <details open={isForUser}>
         <summary>{verdict} {check.name}</summary>
         <pre>{relative(check.output, workspace)}</pre>
       </details>
@@ -127,6 +130,7 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
       {list(open)}
       {passed.length > 0 && <details><summary><b className="passed">{passed.length} passed</b></summary>{list(passed)}</details>}
       {run.mistakes && run.mistakes.length > 0 && <Mistakes mistakes={run.mistakes} onOpenFile={onOpenFile} />}
+      {run.proven && run.proven.length > 0 && <ProvenList proven={run.proven} onOpenFile={onOpenFile} />}
       {results && <Speeds report={results.report} />}
       {results?.report && <PageLooks runId={run.id} report={results.report} />}
       {results?.report && <Obstacles run={run} pages={results.report.pages} onChange={onChange} />}

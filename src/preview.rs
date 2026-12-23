@@ -162,6 +162,8 @@ impl Services {
                 workspace,
                 directory: Path::new(&service.dir),
                 shared: iter::once(data.clone()).chain(surroundings.shared()).collect(),
+                readable: Vec::new(),
+                is_scratch: false,
                 instead: None,
                 variables: surroundings
                     .variables

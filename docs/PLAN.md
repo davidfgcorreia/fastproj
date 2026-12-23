@@ -170,3 +170,12 @@ The user asked to go on without stopping for choices. Same way of working: one a
 1. **Ask about the project.** A question in plain words. The answer lights up on the map and names the lines that prove it.
 2. **What looks different.** The pages that a change can affect, before and after, on a desktop and on a phone, with the differences marked.
 3. **Usable by everyone.** Changed pages are checked for contrast, missing labels, and content that a phone cuts off.
+
+## Promises that are proven (asked for on 2026-12-23)
+
+- **A promise is a sentence** with the harm when it does not hold. The proof says the sentence word for word, and that is how the two are matched. Proofs live in the code of the project, in the form that each prover already has.
+- **Provers for ordinary code**: CrossHair, Kani, LemmaScript with Dafny. Each has a fixed version and its own folder, and runs in the sandbox without a network. Rattle runs when `bazel` is there.
+- **Four things can go wrong, and each is its own check**: no proof, a proof that fails, a proof that says too little (it survives every mistake made in the code), and a proof that was changed. Only the user can approve the last one.
+- **What was broken before the task does not stop it**, unless the task was about exactly that.
+- **Dafny's counterexamples are guesses**, so a failure there counts as *Not proven* and never as *Not true*.
+- **Tried with real Claude agents** on a small shop: one corrected a page count that was wrong for `(2, 2)`, one wrote a new proof. $0.06 and $0.11. Finding promises cost $0.08.

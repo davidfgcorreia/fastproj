@@ -1810,3 +1810,121 @@ async fn a_run_that_is_driven_twice_does_not_stop_everything() {
     run.cancel().unwrap();
     first.await.unwrap();
 }
+
+/// Plays CrossHair: tries some numbers instead of all of them.
+const PROVER: &str = r#"
+import ast, importlib, itertools, sys
+def main():
+    file = sys.argv[-1]
+    sys.path.insert(0, ".")
+    module = importlib.import_module(file[:-3].replace("/", "."))
+    for part in ast.parse(open(file).read()).body:
+        text = isinstance(part, ast.FunctionDef) and ast.get_docstring(part) or ""
+        rules = [line.strip() for line in text.splitlines()]
+        post = [line[5:].strip() for line in rules if line.startswith("post:")]
+        pre = [line[4:].strip() for line in rules if line.startswith("pre:")] or ["True"]
+        names = [arg.arg for arg in part.args.args] if post else []
+        for values in itertools.product([0, 1, 50, 100, 150], repeat=len(names)) if post else []:
+            known = dict(zip(names, values))
+            if not eval(pre[0], known): continue
+            found = getattr(module, part.name)(*values)
+            if not eval(post[0], known | {"__return__": found}):
+                print(f"{file}:{part.lineno + 1}: error: false when calling {part.name}{values} (which returns {found})")
+                break
+        else:
+            if post: print(f"{file}:{part.lineno + 1}: info: Confirmed over all paths.")
+"#;
+
+const PRICE: &str = r#"mkdir -p app; touch app/__init__.py; printf 'def discount(price: int, percent: int) -> int:\n    if percent > 100:\n        percent = 100\n    return price - price * percent // 100\n' > app/price.py"#;
+
+fn proof(says: &str, post: &str) -> String {
+    let text = format!(
+        "from app.price import discount\\n\\n\\ndef in_range(price: int, percent: int) -> int:\\n    \"\"\"{says}\\n\\n    pre: price >= 0 and percent >= 0\\n    post: {post}\\n    \"\"\"\\n    return discount(price, percent)\\n"
+    );
+    format!("printf '{text}' > app/price_promises.py")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_promise_has_to_be_proven_before_the_work_is_ready() {
+    const SAYS: &str = "A discount never makes a price negative.";
+    const RANGE: &str = "0 <= __return__ <= price";
+    let lab = lab(&format!("sh:{PRICE}"));
+    let provers = lab._dir.path().join("data/provers/crosshair-0.0.118");
+    let options = || Options { budget_usd: 9.0, review: false, promises: vec![SAYS.into()], ..Options::default() };
+    let design = || Design { title: "Price".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
+    let run = lab.runs.create(design(), options()).unwrap();
+    let blocking = |run: &RunDir| {
+        let failed = run.run().unwrap().checks.into_iter().filter(|check| check.is_blocking());
+        failed.map(|check| (check.name, check.output)).collect::<Vec<_>>()
+    };
+    run.drive().await.unwrap();
+    let failed = blocking(&run);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].0 == "every promise has a proof" && failed[0].1.contains(SAYS), "{failed:?}");
+
+    run.resume(&format!("sh:{}", proof(SAYS, RANGE))).unwrap();
+    run.drive().await.unwrap();
+    let failed = blocking(&run);
+    assert!(failed.len() == 1 && failed[0].1.contains("CrossHair is not on this computer"), "{failed:?}");
+
+    for version in 10..16 {
+        let folder = provers.join(format!("3.{version}/crosshair"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.py"), PROVER).unwrap();
+        fs::write(folder.join("__init__.py"), "").unwrap();
+    }
+    fs::write(provers.join("ready"), "").unwrap();
+    // It holds for every price, but no mistake in the code would break it.
+    run.resume(&format!("sh:{}", proof(SAYS, "True"))).unwrap();
+    run.drive().await.unwrap();
+    let failed = blocking(&run);
+    assert!(failed.len() == 1 && failed[0].0 == "the proofs notice mistakes", "{failed:?}");
+    assert!(failed[0].1.contains("app/price.py:2"), "{failed:?}");
+
+    run.resume(&format!("sh:{}; sed -i 's/percent > 100/percent > 200/' app/price.py", proof(SAYS, RANGE))).unwrap();
+    run.drive().await.unwrap();
+    let failed = blocking(&run);
+    assert!(failed.len() == 1 && failed[0].1.contains("It is not true for in_range(50, 150)."), "{failed:?}");
+
+    run.resume("sh:sed -i 's/percent > 200/percent > 100/' app/price.py").unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(blocking(&run), []);
+    assert_eq!(run.run().unwrap().state, State::Ready);
+    let proven = run.proven().unwrap();
+    assert!(proven.len() == 1 && proven[0].is_new && proven[0].proof.mistakes.iter().any(|it| it.is_noticed));
+    assert_eq!(sh(&run.run().unwrap().workspace, "git status --short"), "");
+
+    // Now it is part of the project, and the next agent has to keep it.
+    assert_eq!(lab.runs.merge(&run.run().unwrap().id).unwrap().outcome, Outcome::Merged);
+    fs::write(
+        lab.repo.join("behaviour"),
+        format!("sh:{}; echo '# more' >> app/price.py", proof(SAYS, "0 <= __return__")),
+    )
+    .unwrap();
+    sh(&lab.repo, "git commit -qam behaviour");
+    let next = lab.create();
+    next.drive().await.unwrap();
+    let failed = blocking(&next);
+    assert!(failed.len() == 1 && failed[0].1.contains(&format!("What is proven for \"{SAYS}\"")), "{failed:?}");
+    assert!(failed[0].1.contains(&format!("Before: post: {RANGE}\nNow: post: 0 <= __return__")), "{failed:?}");
+    next.resume("sh:git checkout HEAD~1 -- app/price_promises.py 2>/dev/null; rm app/price.py; printf 'def discount(price: int, percent: int) -> int:\\n    return price - percent\\n' > app/price.py").unwrap();
+    next.drive().await.unwrap();
+    let failed = blocking(&next);
+    assert!(
+        failed.iter().any(|(name, said)| name == "the promises are proven" && said.contains("in_range(0, 1)")),
+        "{failed:?}"
+    );
+
+    // One that was broken before is no reason to stop, unless it is what was asked for.
+    sh(
+        &lab.repo,
+        "sed -i 's/percent > 100/percent > 200/' app/price.py; echo 'sh:echo \"# more\" >> app/price.py' > behaviour; git commit -qam broken",
+    );
+    let other = lab.create();
+    other.drive().await.unwrap();
+    assert_eq!(blocking(&other), []);
+    let asked = lab.runs.create(design(), options()).unwrap();
+    asked.drive().await.unwrap();
+    let failed = blocking(&asked);
+    assert!(failed.len() == 1 && failed[0].0 == "the promises are proven", "{failed:?}");
+}

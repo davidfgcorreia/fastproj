@@ -23,6 +23,7 @@ pub mod mistakes;
 pub mod point;
 pub mod preview;
 pub mod progress;
+pub mod promises;
 pub mod reach;
 pub mod report;
 pub mod review;

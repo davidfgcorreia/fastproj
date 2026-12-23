@@ -17,6 +17,7 @@ const PLACES: { name: string; note: string; icon: IconName; to: Route }[] = [
   { name: "Review code", note: "A branch, open changes or a pull request", icon: "review", to: { type: "pulls" } },
   { name: "Attempts", note: "Try a task in several ways", icon: "attempts", to: { type: "attempts", id: undefined } },
   { name: "Speed", note: "How fast your pages were, and what changed it", icon: "speed", to: { type: "speed" } },
+  { name: "Promises", note: "What is proven for every input", icon: "proven", to: { type: "promises" } },
   { name: "Rules", note: "What must stay true in your code", icon: "rules", to: { type: "rules" } },
   { name: "Setup", note: "How your app is started", icon: "setup", to: { type: "setup" } },
 ];
