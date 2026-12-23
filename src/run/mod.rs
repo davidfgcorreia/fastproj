@@ -654,9 +654,16 @@ pub struct Runs {
     repo: PathBuf,
     dir: PathBuf,
     /// Held while the server lives. Two servers would both drive the same runs.
-    _lock: File,
+    lock: File,
     /// Two rounds that end at the same time must not both start the next one.
     rounds: Mutex<()>,
+}
+
+/// Closing the file is not enough. A program that is being started at that moment still has it open.
+impl Drop for Runs {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 impl Runs {
@@ -667,10 +674,9 @@ impl Runs {
         let lock = File::create(dir.join("lock"))?;
         lock.try_lock().context("fastproj is already open for this repo")?;
         build()?;
-        Ok(Self { repo: repo.to_owned(), dir, _lock: lock, rounds: Mutex::new(()) })
+        Ok(Self { repo: repo.to_owned(), dir, lock, rounds: Mutex::new(()) })
     }
 
-    /// Where everything about the repo is kept.
     /// The demo of the newest finished run. Without one, only the way into the app, as far as a run found it.
     pub fn demo(&self) -> Option<Demo> {
         let runs = self.list().unwrap_or_default();
@@ -688,6 +694,7 @@ impl Runs {
         &self.repo
     }
 
+    /// Where everything about the repo is kept.
     pub fn folder(&self) -> &Path {
         &self.dir
     }
