@@ -48,9 +48,17 @@ aside .findings .row .action { flex: none; }
 .remark .row { margin: 6px 0 0; justify-content: flex-start; }
 .remark code.name { display: inline; min-width: 0; width: auto; }
 
-.look { display: grid; isolation: isolate; overflow: hidden; }
-.look img { grid-area: 1 / 1; width: 100%; }
-.look.difference img + img { mix-blend-mode: difference; }
+.look { position: relative; margin-top: 10px; overflow: hidden; }
+.look[data-phone="true"] { width: min(390px, 100%); margin-inline: auto; }
+.look figure { position: relative; margin: 0; }
+.look img { display: block; width: 100%; }
+.look .over { position: absolute; inset: 0; }
+.look .edge { position: absolute; inset-block: 0; width: 2px; margin-left: -1px; background: var(--focus); }
+.look .spot { position: absolute; box-sizing: content-box; margin: -5px; padding: 3px; border: 2px solid var(--focus); border-radius: 6px; }
+.page-look input[type="range"] { width: 100%; }
+.page-look .row { flex-wrap: wrap; gap: 10px; }
+.obstacles { display: grid; gap: 12px; margin: 0 0 14px; }
+.obstacles li { display: grid; gap: 2px; overflow-wrap: anywhere; }
 aside li dialog .row > * { flex: none; width: auto; margin: 0; }
 aside li dialog .row > :last-child { margin-left: auto; }
 .diffs { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 40px; background: var(--surface); }

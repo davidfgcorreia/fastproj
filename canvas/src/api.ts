@@ -110,7 +110,9 @@ export type Loaded =
   | { result: "unknown" };
 /** Whether the page looks as before. `unsteady` pages look different each time they are opened. */
 export type Look = "same" | "different" | "unsteady" | "unknown";
-export type PageSpeed = { path: string; before: Loaded; after: Loaded; look?: Look; filled_look?: Look; is_cut?: boolean };
+export type PageSpeed = { path: string; before: Loaded; after: Loaded; look?: Look; filled_look?: Look; is_cut?: boolean; phone_look?: Look; obstacles?: Obstacle[] };
+/** Something that makes a page hard to use for somebody. */
+export type Obstacle = { kind: "contrast" | "name" | "label" | "picture" | "cut"; /** The text, or where it is. */ what: string; detail: string; is_only_on_phone: boolean; /** The change is not to blame for it. */ was_there: boolean };
 export type Report = {
   pages: PageSpeed[];
   note: string | null;
@@ -191,7 +193,7 @@ export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/revi
 export const lookAt = (id: string) => post<News | null>(`/api/runs/${id}/seen`);
 export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/report`);
 export const fetchPicture = async (id: string, step: number) => (await send(`/api/runs/${id}/demo/${step}`)).blob();
-export const fetchPagePicture = async (id: string, page: number, version: `${"" | "filled-"}${"before" | "after"}`) =>
+export const fetchPagePicture = async (id: string, page: number, version: `${"" | "filled-" | "phone-"}${"before" | "after"}`) =>
   (await send(`/api/runs/${id}/pages/${page}/${version}`)).blob();
 export const fetchLook = async (id: string, side: "before" | "after", file: string) => (await send(`/api/runs/${id}/looks/${side}/${file}`)).blob();
 export const fetchActivity = (id: string, after: number) =>

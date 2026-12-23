@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket};
@@ -22,13 +23,60 @@ const PAGE_SCRIPT: &str = include_str!("page.js");
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 800;
 
-#[derive(PartialEq, Eq)]
+/// What a page is looked at on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Desktop,
+    Phone,
+}
+
+impl Screen {
+    fn size(self) -> (u32, u32) {
+        match self {
+            Self::Desktop => (WIDTH, HEIGHT),
+            Self::Phone => (390, 844),
+        }
+    }
+}
+
+/// Something that makes a page hard to use for somebody.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Obstacle {
+    pub kind: ObstacleKind,
+    /// The text, or where it is.
+    pub what: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ObstacleKind {
+    /// Text that is hard to tell from what is behind it.
+    Contrast,
+    /// A button or link that says nothing to a screen reader.
+    Name,
+    /// A field that does not say what belongs in it.
+    Label,
+    /// A picture without a description.
+    Picture,
+    /// The page is wider than the screen.
+    Cut,
+}
+
 pub struct Appearance {
     /// A JPEG.
     pub picture: Vec<u8>,
+    pub obstacles: Vec<Obstacle>,
     text: String,
     /// Whether some of the page is in none of it but the text, because it scrolls inside or is very long.
     pub is_cut: bool,
+}
+
+impl Appearance {
+    pub fn looks_like(&self, other: &Self) -> bool {
+        self.picture == other.picture && self.text == other.text && self.is_cut == other.is_cut
+    }
 }
 
 /// How high the window has to be so that nothing in it scrolls.
@@ -203,28 +251,36 @@ impl Browser {
     }
 
     /// What the whole page looks like, also the parts that one has to scroll to.
-    pub fn appearance(&mut self) -> Result<Appearance> {
+    pub fn appearance(&mut self, screen: Screen) -> Result<Appearance> {
         /// A page can be endless. Its text still tells whether the rest changed.
         const MOST: f64 = 8000.0;
+        let (wide, high) = screen.size();
         let resize = |browser: &mut Self, height: f64| {
-            let size = json!({ "width": WIDTH, "height": height, "deviceScaleFactor": 1, "mobile": false });
-            browser.call("Emulation.setDeviceMetricsOverride", size)
+            let is_phone = screen == Screen::Phone;
+            let size = json!({ "width": wide, "height": height, "deviceScaleFactor": 1, "mobile": is_phone });
+            browser.call("Emulation.setDeviceMetricsOverride", size)?;
+            // The page may arrange itself anew.
+            thread::sleep(Duration::from_millis(150));
+            anyhow::Ok(())
         };
+        if screen != Screen::Desktop {
+            resize(self, high.into())?;
+        }
         // Many apps scroll inside of an element that is as high as the window, so the window has to grow.
-        let height = self.run(SCROLLED_HEIGHT, &[])?.as_f64().unwrap_or_default().clamp(HEIGHT.into(), MOST);
+        let height = self.run(SCROLLED_HEIGHT, &[])?.as_f64().unwrap_or_default().clamp(high.into(), MOST);
         resize(self, height.ceil())?;
-        thread::sleep(Duration::from_millis(150));
         let is_cut = self.run(IS_CUT, &[json!(MOST)])? == true;
         let size = self.call("Page.getLayoutMetrics", json!({}))?;
         let [width, height] = ["width", "height"].map(|side| size["cssContentSize"][side].as_f64().unwrap_or_default());
-        let (width, height) = (width.clamp(WIDTH.into(), MOST), height.clamp(HEIGHT.into(), MOST));
+        let (width, height) = (width.clamp(wide.into(), MOST), height.clamp(high.into(), MOST));
         let clip = json!({ "x": 0, "y": 0, "width": width, "height": height, "scale": 1 });
         let options = json!({ "format": "jpeg", "quality": 80, "clip": clip, "captureBeyondViewport": true });
         let reply = self.call("Page.captureScreenshot", options)?;
         let picture = BASE64_STANDARD.decode(reply["data"].as_str().context("take a picture")?)?;
         let text = self.run("() => document.body.innerText", &[])?;
-        resize(self, HEIGHT.into())?;
-        Ok(Appearance { picture, text: text.as_str().unwrap_or_default().to_owned(), is_cut })
+        let obstacles = serde_json::from_value(self.run("() => __fastproj.obstacles()", &[])?)?;
+        self.resize(WIDTH, HEIGHT)?;
+        Ok(Appearance { picture, obstacles, text: text.as_str().unwrap_or_default().to_owned(), is_cut })
     }
 
     /// Changes the size of the window.

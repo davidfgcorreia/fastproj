@@ -8,7 +8,7 @@ use std::{
 };
 
 use fastproj::{
-    browser::Browser,
+    browser::{Browser, ObstacleKind},
     demo::Demo,
     front::{Front, Session},
     gallery::Tour,
@@ -191,6 +191,41 @@ fn a_page_that_looks_different_is_noticed_also_below_the_window() {
     let clock = "<h1></h1><script>document.querySelector('h1').textContent = Math.random()</script>";
     assert_eq!(look(clock, clock), Look::Unsteady);
     assert_eq!(compare(None, &mut app(page))[0].look, Look::Unknown);
+}
+
+#[test]
+fn a_page_says_what_makes_it_hard_to_use() {
+    let app = |page| App::enter(&serve("200 OK", page), None).unwrap();
+    let old =
+        "<title>Stats</title><meta name=viewport content='width=device-width'><p style='color:#aaa'>Old and pale</p>";
+    let new = "<title>Stats</title><meta name=viewport content='width=device-width'>
+        <p style='color:#aaa'>Old and pale</p><p style='color:oklch(0.8 0 0)'>New and pale</p>
+        <h1 style='color:#888'>Large text needs less</h1>
+        <p style='color:#fff;background:linear-gradient(#000,#333)'>On something else</p>
+        <div style='background:#000'><p style='color:#fff'>On black</p></div>
+        <button disabled style='color:#ccc'>Not for now</button>
+        <button><svg width=16 height=16></svg></button><button aria-label=Close><svg width=16 height=16></svg></button>
+        <input name=q><label>Name <input></label><input placeholder=Search>
+        <img width=20 height=20 src='data:,'><img alt='' width=20 height=20 src='data:,'>
+        <div style='width:600px;height:9px;background:#00f'></div>
+        <div style='overflow-x:auto'><div style='width:900px;height:9px'></div></div>";
+    let page = &compare(Some(app(old)), &mut app(new))[0];
+    let mut found: Vec<_> =
+        page.obstacles.iter().map(|it| (it.obstacle.kind, it.was_there, it.is_only_on_phone)).collect();
+    let expected = [
+        (ObstacleKind::Contrast, true, false),
+        (ObstacleKind::Contrast, false, false),
+        (ObstacleKind::Name, false, false),
+        (ObstacleKind::Label, false, false),
+        (ObstacleKind::Picture, false, false),
+        (ObstacleKind::Cut, false, true),
+    ];
+    for one in expected {
+        let place = found.iter().position(|other| *other == one);
+        found.remove(place.unwrap_or_else(|| panic!("{one:?} is missing in {:?}", page.obstacles)));
+    }
+    assert!(found.is_empty(), "{:?}", page.obstacles);
+    assert_eq!(page.phone_look, Look::Different);
 }
 
 #[test]

@@ -165,7 +165,7 @@ All eight are built, in this order. Each one was tested and committed before the
 
 ## Third round, chosen by Claude on 2026-12-23
 
-The user asked to go on without stopping for choices. Same way of working: one after the other, each tested and committed.
+The user asked to go on without stopping for choices. Same way of working: one after the other, each tested and committed. All three are built.
 
 1. **Ask about the project.** A question in plain words. The answer lights up on the map and names the lines that prove it.
 2. **What looks different.** The pages that a change can affect, before and after, on a desktop and on a phone, with the differences marked.

@@ -236,7 +236,90 @@
     return middle(e.getBoundingClientRect());
   };
 
+  const isLeftOut = (e) => { for (; e; e = parent(e)) if (e.getAttribute("aria-hidden") === "true" || e.matches(":disabled, [aria-disabled=true], [inert]")) return true; return false; };
+  /** Where an element is, in words that stay the same when the page is opened again. */
+  const placeOf = (e) => {
+    const kind = { A: "A link", IMG: "A picture", BUTTON: "A button", INPUT: "A field", TEXTAREA: "A field", SELECT: "A list" }[e.tagName] ?? (e.getAttribute("role") === "button" ? "A button" : `A <${e.tagName.toLowerCase()}>`);
+    const key = Object.keys(e).find((key) => key.startsWith("__reactFiber$"));
+    for (let fiber = key && e[key]; fiber; fiber = fiber.return) {
+      const name = nameOf(fiber.type);
+      if (name) return `${kind} in ${name}`;
+    }
+    for (let near = parent(e); near; near = parent(near)) if (clean(near.innerText)) return `${kind} near "${near.innerText.replace(/\s+/g, " ").trim().slice(0, 40)}"`;
+    return kind;
+  };
+
+  const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const colors = new Map();
+  /** Red, green and blue up to 255, and how opaque it is up to 1. Colors come in many notations. */
+  const colorOf = (text) => {
+    if (!colors.has(text)) {
+      pixel.clearRect(0, 0, 1, 1);
+      pixel.fillStyle = text;
+      pixel.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+      colors.set(text, [r, g, b, a / 255]);
+    }
+    return colors.get(text);
+  };
+  const over = ([r, g, b, a], below) => [r, g, b].map((value, index) => value * a + below[index] * (1 - a));
+  const light = (color) => {
+    const [r, g, b] = color.map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  /** How much the text differs from what is behind it. Nothing when that is a picture, or when the text is covered. */
+  const contrastOf = (e, text) => {
+    const { x, y } = middle(textBox(e, text));
+    const stack = stackAt(x, y);
+    const index = stack.indexOf(e);
+    if (index < 0 || stack.slice(0, index).some((cover) => !isWithin(cover, e) && isOpaque(cover))) return null;
+    const layers = [];
+    for (const below of stack.slice(index)) {
+      const { backgroundColor, backgroundImage } = getComputedStyle(below);
+      if (backgroundImage !== "none" || ["IMG", "VIDEO", "CANVAS", "IFRAME", "PICTURE"].includes(below.tagName) || below.ownerSVGElement) return null;
+      layers.push(colorOf(backgroundColor));
+      if (layers.at(-1)[3] === 1) break;
+    }
+    const behind = layers.reduceRight((below, layer) => over(layer, below), [255, 255, 255]);
+    let opacity = 1;
+    for (let outer = e; outer; outer = parent(outer)) opacity *= Number(getComputedStyle(outer).opacity);
+    const [r, g, b, a] = colorOf(getComputedStyle(e).color);
+    const [one, other] = [light(over([r, g, b, a * opacity], behind)), light(behind)];
+    return (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+  };
+
+  /** What makes the page hard to use for somebody who sees badly, listens to it, or has a small screen. */
+  function obstacles() {
+    const MOST = 30;
+    const found = new Map();
+    const add = (kind, what, detail = "") => { if (found.size < MOST && !found.has(`${kind} ${what}`)) found.set(`${kind} ${what}`, { kind, what, detail }); };
+    const page = document.documentElement;
+    const elements = all().filter((e) => isDrawn(e) && !isLeftOut(e));
+    const width = page.clientWidth;
+    if (document.scrollingElement.scrollWidth > width + 1) {
+      const sticksOut = (e) => e.getBoundingClientRect().right + scrollX > width + 1;
+      const scrolls = (e) => { for (e = parent(e); e && e !== document.body; e = parent(e)) if (getComputedStyle(e).overflowX !== "visible") return true; return false; };
+      const widest = elements.filter((e) => e !== page && e !== document.body && sticksOut(e) && !scrolls(e));
+      for (const e of widest.filter((e) => !widest.includes(parent(e))).slice(0, 3)) add("cut", placeOf(e), `It ends ${Math.round(e.getBoundingClientRect().right + scrollX - width)} pixels outside of the screen.`);
+      if (widest.length === 0) add("cut", "The page");
+    }
+    for (const e of elements) {
+      const says = (names) => names.some((name) => clean(name));
+      if (e.matches("button, a[href], [role=button]") && !says([...clickNames(e).filter((name) => name !== e.dataset.testid), ...[...e.querySelectorAll("img, [aria-label], svg title")].map((inner) => inner.getAttribute("alt") ?? inner.getAttribute("aria-label") ?? inner.textContent)])) add("name", placeOf(e));
+      if (e.matches("input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image]), textarea, select") && !says([...[...(e.labels ?? [])].map((label) => label.innerText), e.getAttribute("aria-label"), named(e, "aria-labelledby"), e.title, e.placeholder])) add("label", placeOf(e));
+      if (e.matches("img:not([alt], [role=presentation], [role=none], [aria-label], [aria-labelledby])")) add("picture", placeOf(e));
+      const text = [...e.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => clean(node.data)).find((text) => /[\p{L}\p{N}]/u.test(text));
+      if (!text || e.ownerSVGElement || ["SCRIPT", "STYLE", "OPTION", "NOSCRIPT"].includes(e.tagName)) continue;
+      const { fontSize, fontWeight } = getComputedStyle(e);
+      const isLarge = parseFloat(fontSize) >= 24 || (parseFloat(fontSize) >= 18.66 && Number(fontWeight) >= 700);
+      const needed = isLarge ? 3 : 4.5;
+      const contrast = contrastOf(e, text);
+      if (contrast !== null && contrast < needed - 0.05) add("contrast", e.innerText.replace(/\s+/g, " ").trim().slice(0, 60), `${contrast.toFixed(1)} to 1, and ${needed} to 1 is needed.`);
+    }
+    return [...found.values()];
+  }
+
   window.open = (url) => { if (url) location.href = url; return window; };
   // A page that defines the same name cannot take over the demo by accident.
-  Object.defineProperty(window, "__fastproj", { value: Object.freeze({ see, reach, startFilling, isFilled, summary, components, frame, openers, entries: lists.entries, press }) });
+  Object.defineProperty(window, "__fastproj", { value: Object.freeze({ see, reach, startFilling, isFilled, summary, components, frame, obstacles, openers, entries: lists.entries, press }) });
 })();

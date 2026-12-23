@@ -6,8 +6,8 @@ aside h2 { margin: 2px 0 10px; font-size: 18px; font-weight: 650; letter-spacing
 aside h3 { margin: 24px 0 8px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 14px; font-weight: 640; }
 aside em { color: var(--muted); font-style: normal; font-weight: 400; }
 aside ul { list-style: none; margin: 0; padding: 0; }
-aside li button:not(.action) { width: calc(100% + 16px); margin: 0 -8px; padding: 7px 8px; border: 0; border-radius: var(--round); background: none; text-align: left; overflow-wrap: anywhere; transition: background var(--quick); }
-aside li button:not(.action):hover { background: var(--sunken); }
+aside li button:not(.action, dialog *) { width: calc(100% + 16px); margin: 0 -8px; padding: 7px 8px; border: 0; border-radius: var(--round); background: none; text-align: left; overflow-wrap: anywhere; transition: background var(--quick); }
+aside li button:not(.action, dialog *):hover { background: var(--sunken); }
 aside li button > small { display: block; }
 aside > .action + .action { margin-left: 8px; }
 aside .action + .text { margin-top: 14px; }

@@ -1,3 +1,5 @@
+import { differences } from "../src/differences";
+import { obstaclesOf, requestFor } from "../src/hindering";
 import { fit } from "../src/fit";
 import { layout } from "../src/layout";
 import { compare, groupsOf, pointsOf } from "../src/attempts";
@@ -6,7 +8,7 @@ import { blocksOn, trailsOf } from "../src/trail";
 import { onlyNew } from "../src/since";
 import { newsIn } from "../src/news";
 import type { Task } from "../src/tasks";
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { Activity, Change, Design, Graph, GraphLink, GraphNode, NodeKind, Results, Run, State } from "../src/api";
 import { addBlock, changeBlock, connect, editBlock, nameProblem, planned, removeBlock } from "../src/design/model";
 import { flows } from "../src/flows";
@@ -315,4 +317,51 @@ test("a speed history leaves out what could not be measured, and names every com
   expect(dotsOf({ commits, points }, "/").map(({ place, subject }) => [place, subject])).toEqual([[0, "A"], [2, "C"]]);
   expect(blamed({ commits }, { from: "a", to: "c" }).map(({ id }) => id)).toEqual(["b", "c"]);
   expect([codeChange(100, 105), codeChange(100, 150), codeChange(0, 150)]).toEqual([undefined, 0.5, undefined]);
+});
+
+describe("differences", () => {
+  const paint = (width: number, height: number, ...boxes: [number, number, number, number][]) => {
+    const data = new Uint8ClampedArray(width * height * 4).fill(255);
+    for (const [x, y, w, h] of boxes) for (let row = y; row < y + h; row += 1) data.fill(0, (row * width + x) * 4, (row * width + x + w) * 4);
+    return { width, height, data };
+  };
+  const heading: [number, number, number, number] = [0, 0, 60, 10];
+  test("the same picture has none", () => {
+    expect(differences(paint(200, 100, heading), paint(200, 100, heading))).toEqual({ before: [], after: [] });
+  });
+  test("two changes far from each other are framed apart", () => {
+    const { after } = differences(paint(200, 200, heading), paint(200, 200, heading, [16, 40, 16, 8], [160, 160, 24, 16]));
+    expect(after).toHaveLength(2);
+    expect(after[0]).toMatchObject({ x: 160, width: 24 });
+  });
+  test("what only moved down does not count", () => {
+    const below = (shift: number): [number, number, number, number] => [0, 100 + shift, 200, 20];
+    const { before, after } = differences(paint(200, 200, heading, below(0)), paint(200, 240, heading, [40, 50, 24, 16], below(40)));
+    expect(before).toEqual([]);
+    expect(after).toHaveLength(1);
+    expect(after[0]?.y).toBeLessThanOrEqual(50);
+    expect((after[0]?.y ?? 0) + (after[0]?.height ?? 0)).toBeLessThan(100);
+  });
+});
+
+test("what moved within a page of the same height is not framed", () => {
+  const paint = (...boxes: [number, number, number, number][]) => {
+    const data = new Uint8ClampedArray(200 * 200 * 4).fill(255);
+    for (const [x, y, w, h] of boxes) for (let row = y; row < y + h; row += 1) data.fill(0, (row * 200 + x) * 4, (row * 200 + x + w) * 4);
+    return { width: 200, height: 200, data };
+  };
+  const { before, after } = differences(paint([80, 80, 40, 30]), paint([80, 110, 40, 30], [0, 20, 30, 10]));
+  expect(before).toEqual([]);
+  expect(after).toEqual([{ x: 0, y: 20, width: 30, height: 10 }]);
+});
+
+test("an obstacle that one page had before is not blamed on the change", () => {
+  const pale = { kind: "contrast" as const, what: "Save", detail: "", is_only_on_phone: false };
+  const { made, old } = obstaclesOf([
+    { path: "/a", obstacles: [{ ...pale, was_there: false }, { ...pale, what: "New", was_there: false }] },
+    { path: "/b", obstacles: [{ ...pale, was_there: true }] },
+  ]);
+  expect(made.map(({ obstacle }) => obstacle.what)).toEqual(["New"]);
+  expect(old[0]?.paths).toEqual(["/a", "/b"]);
+  expect(requestFor(made)).toContain("New. Page: /a");
 });

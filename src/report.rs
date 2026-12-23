@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    browser::{Appearance, Browser},
+    browser::{Appearance, Browser, Obstacle, Screen},
     checks::is_test,
     demo::{Demo, STEP_LIMIT, perform},
     gallery::{Pictures, Tour},
@@ -68,6 +68,20 @@ pub struct PageSpeed {
     /// Some of the page is not in the pictures, so only its text was compared.
     #[serde(default)]
     pub is_cut: bool,
+    /// The same as `look`, on a phone.
+    #[serde(default)]
+    pub phone_look: Look,
+    #[serde(default)]
+    pub obstacles: Vec<Found>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Found {
+    #[serde(flatten)]
+    pub obstacle: Obstacle,
+    pub is_only_on_phone: bool,
+    /// The change is not to blame for it.
+    pub was_there: bool,
 }
 
 /// How the page looks now, compared with before.
@@ -211,6 +225,8 @@ pub enum Shot {
     /// After the steps of the demo.
     FilledBefore,
     FilledAfter,
+    PhoneBefore,
+    PhoneAfter,
 }
 
 /// The file with the picture of the page at this place in the report.
@@ -220,6 +236,8 @@ pub fn picture_name(page: usize, shot: Shot) -> String {
         Shot::After => "after",
         Shot::FilledBefore => "filled-before",
         Shot::FilledAfter => "filled-after",
+        Shot::PhoneBefore => "phone-before",
+        Shot::PhoneAfter => "phone-after",
     };
     format!("{page}-{name}.jpg")
 }
@@ -247,22 +265,34 @@ pub fn measure(
                 break;
             }
         }
-        let new_picture = after.browser.appearance()?;
-        fs::write(pictures.join(picture_name(index, Shot::After)), &new_picture.picture)?;
-        let look = match &mut old {
-            None => Look::Unknown,
-            Some(app) => {
-                let old_picture = app.browser.appearance()?;
-                fs::write(pictures.join(picture_name(index, Shot::Before)), &old_picture.picture)?;
-                if old_picture == new_picture {
-                    Look::Same
-                } else {
+        let mut obstacles = Vec::new();
+        let mut look = |screen: Screen, [before, now]: [Shot; 2]| -> Result<(Look, bool)> {
+            let shoot = |app: &mut App, shot| -> Result<Appearance> {
+                let picture = app.browser.appearance(screen)?;
+                fs::write(pictures.join(picture_name(index, shot)), &picture.picture)?;
+                Ok(picture)
+            };
+            let new_picture = shoot(after, now)?;
+            let old_picture = old.as_mut().map(|app| shoot(app, before)).transpose()?;
+            note(&mut obstacles, &new_picture, old_picture.as_ref(), screen);
+            let look = match (&mut old, old_picture) {
+                (Some(app), Some(old_picture)) if !old_picture.looks_like(&new_picture) => {
                     // The change is only to blame when the page looks the same every time without it.
                     let _ = app.load(path)?;
-                    if app.browser.appearance()? == old_picture { Look::Different } else { Look::Unsteady }
+                    let is_steady = app.browser.appearance(screen)?.looks_like(&old_picture);
+                    if is_steady { Look::Different } else { Look::Unsteady }
                 }
-            }
+                (Some(_), Some(_)) => Look::Same,
+                _ => Look::Unknown,
+            };
+            Ok((look, new_picture.is_cut))
         };
+        let (look_on_desktop, is_cut) = look(Screen::Desktop, [Shot::Before, Shot::After])?;
+        let (phone_look, _) = look(Screen::Phone, [Shot::PhoneBefore, Shot::PhoneAfter])?;
+        // What was seen is another page.
+        if new_loads.iter().any(Result::is_err) {
+            obstacles.clear();
+        }
         let before = match old {
             Some(_) => loaded(old_loads),
             None if *is_new => Loaded::Absent,
@@ -272,15 +302,31 @@ pub fn measure(
             path: path.clone(),
             before,
             after: loaded(new_loads),
-            look,
+            look: look_on_desktop,
             filled_look: Look::Unknown,
-            is_cut: new_picture.is_cut,
+            is_cut,
+            phone_look,
+            obstacles,
         });
     }
     if let Some(demo) = demo {
         look_filled(&mut pages, before, after, demo, pictures)?;
     }
     Ok(pages)
+}
+
+/// Adds what is not known yet. The same thing on a larger screen counts once.
+fn note(found: &mut Vec<Found>, now: &Appearance, before: Option<&Appearance>, screen: Screen) {
+    let is_same = |one: &Obstacle, other: &Obstacle| one.kind == other.kind && one.what == other.what;
+    for obstacle in &now.obstacles {
+        if !found.iter().any(|known| is_same(&known.obstacle, obstacle)) {
+            found.push(Found {
+                obstacle: obstacle.clone(),
+                is_only_on_phone: screen == Screen::Phone,
+                was_there: before.is_some_and(|page| page.obstacles.iter().any(|old| is_same(old, obstacle))),
+            });
+        }
+    }
 }
 
 /// Many changes only show on a page that has something to list.
@@ -300,15 +346,20 @@ fn look_filled(
     for (index, page) in pages.iter_mut().enumerate() {
         let shoot = |app: &mut App, shot| -> Result<Appearance> {
             let _ = app.load(&page.path)?;
-            let picture = app.browser.appearance()?;
+            let picture = app.browser.appearance(Screen::Desktop)?;
             fs::write(pictures.join(picture_name(index, shot)), &picture.picture)?;
             Ok(picture)
         };
         let new = shoot(after, Shot::FilledAfter)?;
         page.is_cut |= new.is_cut;
+        let mut old_page = None;
         if let Some(app) = before.as_mut().filter(|_| page.before != Loaded::Absent) {
-            let is_same = shoot(app, Shot::FilledBefore)? == new;
-            page.filled_look = if is_same { Look::Same } else { Look::Different };
+            let old = shoot(app, Shot::FilledBefore)?;
+            page.filled_look = if old.looks_like(&new) { Look::Same } else { Look::Different };
+            old_page = Some(old);
+        }
+        if matches!(page.after, Loaded::Shown(_)) {
+            note(&mut page.obstacles, &new, old_page.as_ref(), Screen::Desktop);
         }
     }
     Ok(())

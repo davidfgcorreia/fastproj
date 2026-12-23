@@ -7,6 +7,7 @@ import { FindingList } from "./FindingList";
 import { NoteList } from "./NoteList";
 import type { Notes } from "./notes";
 import { Effort, Speeds } from "./Numbers";
+import { Obstacles } from "./Obstacles";
 import { PageLooks } from "./PageLooks";
 import { relative } from "./paths";
 import { ReachList } from "./Reach";
@@ -128,6 +129,7 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
       {run.mistakes && run.mistakes.length > 0 && <Mistakes mistakes={run.mistakes} onOpenFile={onOpenFile} />}
       {results && <Speeds report={results.report} />}
       {results?.report && <PageLooks runId={run.id} report={results.report} />}
+      {results?.report && <Obstacles run={run} pages={results.report.pages} onChange={onChange} />}
       {reached.length > 0 && <>
         <h3>Unchanged pages that can notice this</h3>
         <ReachList reached={reached} onOpen={onOpenBlock} />
