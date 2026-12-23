@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsStr,
     fs::{self, Permissions},
     io::{ErrorKind, Write},
     os::unix::fs::PermissionsExt,
@@ -29,15 +30,16 @@ pub fn git(directory: &Path, arguments: &[&str]) -> Result<String> {
 }
 
 /// Runs git with an index of its own, so that it leaves alone what is staged.
-pub fn git_with_index(directory: &Path, index: &Path, arguments: &[&str]) -> Result<String> {
+pub fn git_with_index(directory: &Path, index: &Path, arguments: &[impl AsRef<OsStr>]) -> Result<String> {
     run(directory, Some(index), arguments)
 }
 
-fn run(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<String> {
+fn run(directory: &Path, index: Option<&Path>, arguments: &[impl AsRef<OsStr>]) -> Result<String> {
     let output = output(directory, index, arguments)?;
     let errors = String::from_utf8_lossy(&output.stderr);
-    let settings = arguments.iter().take_while(|argument| **argument == "-c" || argument.contains('=')).count();
-    ensure!(output.status.success(), "git {}: {}", arguments.get(settings).unwrap_or(&""), errors.trim());
+    let mut words = arguments.iter().map(|argument| argument.as_ref().to_string_lossy());
+    let name = words.find(|word| word != "-c" && !word.contains('=')).unwrap_or_default();
+    ensure!(output.status.success(), "git {name}: {}", errors.trim());
     // One file with a strange name must not make the whole repo unusable.
     Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_owned())
 }
@@ -51,7 +53,7 @@ pub fn copy_index(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// For commands whose exit code is an answer.
-pub fn output(directory: &Path, index: Option<&Path>, arguments: &[&str]) -> Result<Output> {
+pub fn output(directory: &Path, index: Option<&Path>, arguments: &[impl AsRef<OsStr>]) -> Result<Output> {
     let mut command = Command::new("git");
     command.envs(index.map(|index| ("GIT_INDEX_FILE", index)));
     command.args(SETTINGS).current_dir(directory);

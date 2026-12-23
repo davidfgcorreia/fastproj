@@ -1484,6 +1484,38 @@ async fn a_file_saved_in_the_middle_of_a_failed_merge_is_kept() {
     assert_eq!(sh(&lab.repo, "cat a.txt new.txt; git log -1 --format=%s"), "user\nuser\ns\n");
 }
 
+/// The file appears after everything was checked, while git already writes the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ignored_file_that_appears_in_the_middle_of_a_merge_is_kept() {
+    let lab = lab(
+        "sh:echo agent > a.slow; echo agent > z.txt; ln -s a.slow zlink; mkdir zz; echo '#!/bin/sh' > zz/run; chmod +x zz/run",
+    );
+    let start = "echo old > a.slow; echo '*.slow filter=slow' > .gitattributes";
+    let settings = "git config filter.slow.smudge cat; git config filter.slow.clean cat";
+    sh(&lab.repo, &format!("git branch -M main; {settings}; {start}; {COMMIT_ALL} s"));
+    let (_, run) = ended(&lab).await;
+    let filter = lab.repo.parent().unwrap().join("filter");
+    let count = "echo x >> ../count; test $(wc -l < ../count) -lt 3 || echo user > z.txt; exec cat";
+    fs::write(&filter, format!("#!/bin/sh\ncd {}\n{count}\n", lab.repo.display())).unwrap();
+    sh(
+        &lab.repo,
+        &format!("echo z.txt > .git/info/exclude; chmod +x {0}; git config filter.slow.smudge {0}", filter.display()),
+    );
+    let error = lab.runs.merge(&run.id).unwrap_err().to_string();
+    assert_eq!(
+        sh(&lab.repo, "cat z.txt a.slow; git log -1 --format=%s; ls -d zlink zz 2> /dev/null || true"),
+        "user\nold\ns\n"
+    );
+    assert!(error.contains("Look at them: z.txt"), "{error}");
+    sh(&lab.repo, "rm z.txt; git config filter.slow.smudge cat");
+    assert_eq!(lab.runs.merge(&run.id).unwrap().outcome, Outcome::Merged);
+    let found = sh(
+        &lab.repo,
+        "cat z.txt; readlink zlink; test -x zz/run && echo runs; git status --short; ls .git | grep fastproj || true",
+    );
+    assert_eq!(found, "agent\na.slow\nruns\n");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_conflict_in_a_file_with_a_strange_name_is_not_forgotten() {
     let lab = lab(r#"sh:echo agent > "$(printf 'caf\351.txt')""#);

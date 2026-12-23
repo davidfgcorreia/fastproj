@@ -259,8 +259,7 @@ pub fn merge(repo: &Path, branch: &str, base: &str, title: &str) -> Result<Merge
     let journal = Journal { old: old.clone(), new: new.clone(), made: made.clone() };
     let note = journal.write(top)?;
     let work = || {
-        git_with_index(top, &index.new, &["read-tree", "-m", "-u", &old, &new])?;
-        touched.check_deleted(top)?;
+        touched.write(top, &index.new, &old, &new)?;
         git(top, &["update-ref", "-m", &format!("merge {branch}"), "HEAD", &new, &old])
     };
     if let Err(error) = work() {
@@ -565,6 +564,53 @@ impl Touched {
         new.into_iter().rev().map(Path::to_owned).collect()
     }
 
+    /// Changes the files of the user from `old` to `new`, and `index` with them.
+    ///
+    /// Git replaces ignored files without a word. One can appear after the checks, so git only writes files that were
+    /// committed before, and new ones go where nothing is.
+    fn write(&self, top: &Path, index: &Path, old: &str, new: &str) -> Result<()> {
+        let folder = tempfile::tempdir_in(index.parent().context("the index lies in a folder")?)?;
+        let scratch = folder.path().join("index");
+        git_with_index(top, &scratch, &["read-tree", new])?;
+        let added: Vec<_> = self.added.iter().collect();
+        for files in added.chunks(MANY) {
+            let names = files.iter().map(|file| file.as_os_str());
+            let command = ["update-index", "--force-remove", "--"].map(OsStr::new).into_iter().chain(names);
+            git_with_index(top, &scratch, &command.collect::<Vec<_>>())?;
+        }
+        let without_added = git_with_index(top, &scratch, &["write-tree"])?;
+        // A file that was written again, such as by a merge that was taken back, counts as changed until git reads it.
+        let refresh = || output(top, Some(index), &["update-index", "-q", "--refresh"]);
+        refresh()?;
+        git_with_index(top, index, &["read-tree", "-m", "-u", old, &without_added])?;
+        self.check_deleted(top)?;
+
+        git_with_index(top, index, &["read-tree", "-m", &without_added, new])?;
+        let flagged = output(top, Some(index), &["ls-files", "-t", "-z"])?.stdout;
+        // A sparse checkout leaves these out.
+        let left_out: BTreeSet<_> = flagged
+            .split(|byte| *byte == 0)
+            .filter_map(|entry| entry.strip_prefix(b"S "))
+            .map(|file| Path::new(OsStr::from_bytes(file)))
+            .collect();
+        let added: Vec<_> = added.into_iter().filter(|file| !left_out.contains(file.as_path())).collect();
+        let made = folder.path().join("files");
+        let prefix = format!("--prefix={}/", made.to_str().context("the path of the repo is not valid text")?);
+        for files in added.chunks(MANY) {
+            let names = files.iter().map(|file| file.as_os_str());
+            let command = ["checkout-index", &prefix, "--"].map(OsStr::new).into_iter().chain(names);
+            git_with_index(top, index, &command.collect::<Vec<_>>())?;
+        }
+        for file in added {
+            let place = top.join(file);
+            fs::create_dir_all(place.parent().context("a file lies in a folder")?)?;
+            put(&made.join(file), &place).with_context(|| format!("write {}", file.display()))?;
+        }
+        drop(folder);
+        refresh()?;
+        Ok(())
+    }
+
     /// Git only warns about files that it cannot delete.
     fn check_deleted(&self, top: &Path) -> Result<()> {
         let is_replaced = |file: &Path| file.ancestors().any(|part| self.added.contains(part));
@@ -633,6 +679,26 @@ impl Touched {
         ensure!(text.is_empty(), "The merge stopped halfway, and your branch is as it was. {}", text.trim_end());
         Ok(())
     }
+}
+
+/// Moves a file to a place where nothing is, and fails when something is.
+fn put(from: &Path, to: &Path) -> Result<()> {
+    let found = from.symlink_metadata()?;
+    if found.is_dir() {
+        // The empty folder of a submodule.
+        return Ok(fs::create_dir_all(to)?);
+    }
+    match fs::hard_link(from, to) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => {}
+        done => return Ok(done?),
+    }
+    // This file system has no links, or the repository lies on another one.
+    if found.is_symlink() {
+        return Ok(std::os::unix::fs::symlink(fs::read_link(from)?, to)?);
+    }
+    let mut file = fs::File::create_new(to)?;
+    std::io::copy(&mut fs::File::open(from)?, &mut file)?;
+    Ok(file.set_permissions(found.permissions())?)
 }
 
 /// How many files fit in one command.
