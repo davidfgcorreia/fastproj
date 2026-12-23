@@ -417,6 +417,12 @@ fn a_block_renders_what_is_in_the_columns_it_hands_to_a_table() {
     ]);
     assert_eq!(targets(&graph, "component:List"), ["component:Done Guessed", "component:Table Proven"]);
     assert_eq!(targets(&graph, "component:Other"), ["component:Table Proven"]);
+    // The proof is the line with the tag, not the function around it.
+    let line = |from: &str, to: &str| {
+        let link = graph.links.iter().find(|link| link.key.from.to_string() == from && link.key.to.to_string() == to);
+        link.unwrap().evidence[0].location.line
+    };
+    assert_eq!([line("component:List", "component:Table"), line("component:Other", "component:Table")], [5, 5]);
 }
 
 #[test]

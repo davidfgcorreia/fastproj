@@ -36,6 +36,7 @@ Names on the map keep about the same size on the screen at every zoom, as far as
 - In a review, a box where nothing happened has no fill and grey text. A box where something happened gets a stronger fill, an outline in its own colour, and its icons.
 - Going into a box always ends at a size at which its blocks can be read.
 - Coming back to a map shows it as it was left.
+- Designing happens on dotted paper. What exists has no colour there, so that only the drawing stands out.
 - A dashed line means planned. A solid line means it exists.
 - A small square in the colour of a kind stands in front of its name. It is the key of the map.
 

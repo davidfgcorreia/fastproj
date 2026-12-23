@@ -122,9 +122,13 @@ export function flows({ nodes, links }: { nodes: GraphNode[]; links: GraphLink[]
   // Where the user put something counts more than any guess.
   const chosen = new Map(nodes.flatMap((node) => (node.flow?.trim() ? [[node.id, node.flow.trim()] as const] : [])));
   const smallest = sizes.size > 12 ? 4 : 2;
+  const isLarge = (flow: string) => (sizes.get(flow) ?? 0) >= smallest;
+  /** `default domain` has no row of its own, and belongs to `domain`. The last word says what it is. */
+  const widerThan = (flow: string) => flow.split(" ").reverse().find((word) => word !== flow && isLarge(word));
   const rows = new Map([...found].map(([id, flow]) => {
     if (flow === ACCOUNT || flow === SHARED || flow === "home") return [id, title(flow)];
-    return [id, (sizes.get(flow) ?? 0) < smallest ? OTHER : title(names.get(flow) ?? flow)];
+    const row = isLarge(flow) ? flow : widerThan(flow);
+    return [id, row === undefined ? OTHER : title(names.get(row) ?? row)];
   }));
   const existing = new Map([...rows.values()].map((name) => [singular(name.toLowerCase()), name]));
   for (const [id, flow] of chosen) rows.set(id, existing.get(singular(flow.toLowerCase())) ?? title(flow));

@@ -134,12 +134,23 @@ test("a button that only opens something leads to what it opens", () => {
   expect(nearTo(graph, "component:CreateLinkButton").map(({ id, end }) => [id, end.via])).toEqual([["component:LinkBuilder (ui/links)", "endpoint:POST /api/links"]]);
 });
 
+test("a table without a row of its own goes to the row that its last word names", () => {
+  const nodes = [...["GET /domains", "POST /domains", "GET /orders", "POST /orders"].map((label) => inCode("endpoint", label)), ...["domains", "default_domains", "order_domains", "zebra"].map((label) => inCode("table", label))];
+  const found = flows({ nodes, links: [] });
+  expect(["default_domains", "order_domains", "zebra"].map((table) => found.get(`table:${table}`))).toEqual(["Domains", "Domains", "Other"]);
+});
+
 test("a page weighs what it asks for when it opens", () => {
   const link = (from: string, to: string, kind: GraphLink["kind"], shared?: string): GraphLink => ({ from, to, kind, certainty: "proven", evidence: [], ...(shared && { shared }) }) as GraphLink;
   const graph = { nodes: [inCode("page", "/a"), inCode("page", "/b"), inCode("page", "/c")], links: [
     link("page:/a", "component:List", "renders"), link("component:List", "endpoint:GET /items", "http"), link("component:List", "endpoint:DELETE /items", "http"), link("endpoint:GET /items", "table:item", "reads"),
     link("page:/b", "component:List", "renders"), link("page:/b", "endpoint:GET /users", "http"), link("page:/c", "endpoint:GET /me", "http", "useSession"),
   ] };
+  const opened = { nodes: [inCode("page", "/a")], links: [
+    link("page:/a", "component:List", "renders"), link("component:List", "endpoint:GET /items", "http"), link("component:List", "component:ExportModal (items)", "renders"),
+    link("component:ExportModal (items)", "component:Formats", "renders"), link("component:Formats", "endpoint:GET /formats", "http"), link("component:Formats", "endpoint:GET /items", "http"),
+  ] };
+  expect(weightsOf(opened).map(({ asks, later }) => [asks, later])).toEqual([[["GET /items"], ["GET /formats"]]]);
   expect(weightsOf(graph).map(({ page, asks, tables }) => [page, asks, tables])).toEqual([["/b", ["GET /items", "GET /users"], 1], ["/a", ["GET /items"], 1]]);
 });
 

@@ -1,4 +1,4 @@
-import { ConnectionMode, Controls, type Edge, Handle, MarkerType, type Node, type NodeProps, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Viewport } from "@xyflow/react";
+import { Background, ConnectionMode, Controls, type Edge, Handle, MarkerType, type Node, type NodeProps, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Viewport } from "@xyflow/react";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import type { Finding, GraphNode, TicketStatus } from "./api";
 import type { Place } from "./design/Chat";
@@ -160,10 +160,13 @@ function sizeWith(picture: Drawn | undefined, next: Size | undefined): Size {
 function Canvas({ graph, name, drawn, after, live, isStill = false, selection, onSelect, target, trail, review, marked, heat, arrange = matrix, onArea, design }: Props) {
   const { fitView, fitBounds, setCenter } = useReactFlow();
   const [isFar, setIsFar] = useState(true);
+  /** Dots on paper are about as far apart at every zoom. The distance doubles in steps, so they move with the map. */
+  const [dots, setDots] = useState(1);
   const frame = useRef<HTMLDivElement>(null);
   const zoom = (value: number) => {
     frame.current?.style.setProperty("--zoom", String(value));
     setIsFar(value < FAR);
+    setDots(2 ** Math.round(Math.log2(1 / value)));
   };
   const { pages, latest } = live;
   const { sketches, drawing, tickets, place, onPlace, fresh, drawing_of } = design ?? {};
@@ -334,7 +337,7 @@ function Canvas({ graph, name, drawn, after, live, isStill = false, selection, o
   };
 
   return (
-    <div className="map" ref={frame} style={{ height: "100%" }}>
+    <div className="map" data-paper={design !== undefined} ref={frame} style={{ height: "100%" }}>
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView={!before && !startsAtBlock} defaultViewport={before} fitViewOptions={{ padding: ROOM }} minZoom={0.02} maxZoom={3}
         nodesConnectable={design?.onConnect !== undefined} connectionMode={ConnectionMode.Loose} connectionRadius={40} deleteKeyCode={null} nodesDraggable={false}
@@ -362,6 +365,7 @@ function Canvas({ graph, name, drawn, after, live, isStill = false, selection, o
         onEdgeClick={(_, edge) => { if (!isFar) onSelect({ type: "link", id: edge.id }); }}
         onPaneClick={() => onSelect(undefined)}
       >
+        {design && <Background gap={22 * dots} size={2 * dots} />}
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>

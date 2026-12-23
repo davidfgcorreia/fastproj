@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use regex::Regex;
 use tree_sitter::{Node, Parser};
 
-use super::{bundles::Bundles, orm::Orm, python::Python};
+use super::{bundles::Bundles, orm::Orm, python::Python, symbols::Symbol};
 use crate::graph::{Certainty, LinkKind, Location};
 
 /// Stands for an interpolated value inside a string literal.
@@ -177,6 +177,12 @@ impl Facts {
             }
         }
         Ok(())
+    }
+
+    /// The line of the first `<name>` in the code of a symbol.
+    pub fn tag_in(&self, symbol: &Symbol, name: &str) -> Option<u32> {
+        let lines = self.tags.iter().filter(|tag| tag.name == name && tag.location.file == symbol.file);
+        lines.map(|tag| tag.location.line).filter(|line| (symbol.start..=symbol.end).contains(line)).min()
     }
 
     fn read_query(&mut self, code: &Code, node: Node) {

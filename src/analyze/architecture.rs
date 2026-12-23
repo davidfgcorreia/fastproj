@@ -327,7 +327,10 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
     let mut unresolved = Vec::new();
     for edge in symbols.edges.iter().chain(&held) {
         let Some((source, target)) = ends(edge) else { continue };
-        let location = Location { file: source.file.clone(), line: edge.line.unwrap_or(source.start) };
+        // CodeGraph only knows in which function a tag is.
+        let tag = edge.is_render().then(|| facts.tag_in(source, &target.name)).flatten();
+        let line = tag.or(edge.line).unwrap_or(source.start);
+        let location = Location { file: source.file.clone(), line };
         // CodeGraph reads a method it cannot see as GET.
         if endpoint_of_route.contains_key(target.id.as_str())
             && facts.requests.iter().any(|request| request.method.is_none() && request.location == location)

@@ -1,5 +1,5 @@
 import { Intro } from "./Intro";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useCode } from "./code";
 import { type Compared, fetchSpeed, measureSpeed, type PageSpeed, type Run, type SpeedHistory, stopSpeed } from "./api";
 import { ms, verdict } from "./Numbers";
@@ -126,6 +126,9 @@ function Now({ history, onStarted, onError }: { history: SpeedHistory; onStarted
   );
 }
 
+/** An address goes on the next line after a slash, and not in the middle of a word. */
+const breakable = (address: string) => address.split(/(?<=\/)/).map((part, index) => <Fragment key={index}>{part}<wbr /></Fragment>);
+
 const FIRST_WEIGHTS = 6;
 /** Something to go on before anything was measured. */
 function Weights() {
@@ -137,14 +140,14 @@ function Weights() {
   return (
     <section>
       <h2>Pages that ask for the most</h2>
-      <p className="quiet">Read from your code, so this is not a time. A page that makes many requests often shows late. Requests that only start after a click can be among them.</p>
-      <ol className="now weights">{(showsAll ? weights : weights.slice(0, FIRST_WEIGHTS)).map(({ id, page, asks, tables }) => (
+      <p className="quiet">Read from your code, so this is not a time. A page that makes many requests often shows late. What only a window such as a dialog asks for is not counted. Other requests that wait for a click can be among them.</p>
+      <ol className="now weights">{(showsAll ? weights : weights.slice(0, FIRST_WEIGHTS)).map(({ id, page, asks, later, tables }) => (
         <li key={id}>
-          <b>{page}</b>
+          <b>{breakable(page)}</b>
           <span className="bar-of" aria-hidden="true"><i style={{ width: `${(asks.length / most) * 100}%` }} /></span>
           <strong>{asks.length}</strong>
           <button className="action" aria-label={`Show ${page} on the map`} onClick={() => go({ type: "repo", view: "architecture", block: id })}>Show it</button>
-          <small>{tables > 0 && `Reads ${tables} ${tables === 1 ? "table" : "tables"}. `}{asks.slice(0, 3).map((ask) => ask.replace("GET ", "")).join(", ")}{asks.length > 3 && ` and ${asks.length - 3} more`}</small>
+          <small>{tables > 0 && `Reads ${tables} ${tables === 1 ? "table" : "tables"}. `}{asks.slice(0, 3).map((ask) => ask.replace("GET ", "")).join(", ")}{asks.length > 3 && ` and ${asks.length - 3} more`}{later.length > 0 && `. ${later.length} more once a dialog is opened`}</small>
         </li>
       ))}</ol>
       {!showsAll && weights.length > FIRST_WEIGHTS && <button className="action" onClick={() => setShowsAll(true)}>Show {weights.length - FIRST_WEIGHTS} more</button>}

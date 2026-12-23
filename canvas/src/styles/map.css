@@ -51,6 +51,12 @@
 .cell[data-far="true"] .marks { position: static; flex-wrap: wrap; margin-top: 0.45em; font-size: calc(12 * var(--one)); }
 .cell[data-touched="true"][data-far="true"]:not([data-flat="true"]) ul { height: round(down, max(0px, 100cqh - 69 * var(--one)), 19 * var(--one)); }
 
+/* A design is drawn on dotted paper. The app of today is only the ground for it, so its boxes have no colour of their own. */
+.map[data-paper="true"] .react-flow { --xy-background-color: var(--surface); --xy-background-pattern-color: color-mix(in oklab, var(--edge) 90%, transparent); }
+.map[data-paper="true"] .cell[data-far="true"]:not([data-planned="true"], [data-empty="true"]) { background: var(--surface); }
+.map[data-paper="true"] .cell[data-far="true"]:not([data-planned="true"], [data-chosen="true"])::after { border-color: var(--line); }
+.map[data-paper="true"] .cell:not([data-planned="true"]) .shots { opacity: 0.45; filter: grayscale(1); }
+
 .cell[data-empty="true"], .cell[data-empty="true"][data-far="true"] { background: none; }
 .cell[data-empty="true"]::after, .cell[data-empty="true"][data-far="true"]::after { border: calc(1px / var(--zoom)) dashed var(--edge); }
 .cell[data-empty="true"] :is(strong, .count), .cell[data-empty="true"][data-far="true"] :is(strong, .count) { color: var(--muted); font-weight: 420; }
