@@ -10,15 +10,23 @@ import { go } from "./route";
 import type { Selection } from "./selection";
 import { useSimplified } from "./Simplified";
 import { Source } from "./Source";
+import { TrailPanel } from "./TrailPanel";
 
 export function ArchitectureView({ graph }: { graph: Graph }) {
   const [selection, setSelection] = useState<Selection>();
   const [target, setTarget] = useState<{ ids: string[]; count: number }>();
-  const { graph: useful, notice } = useSimplified(graph);
+  const [following, setFollowing] = useState<string>();
+  const [trail, setTrail] = useState<string[]>();
+  const follow = (blocks: string[]) => {
+    setTrail(blocks);
+    setTarget((old) => ({ ids: blocks, count: (old?.count ?? 0) + 1 }));
+  };
+  const select = (selection: Selection | undefined) => { setFollowing(undefined); setTrail(undefined); setSelection(selection); };
+  const { graph: useful, notice } = useSimplified(graph, trail);
   const { drawn, gallery, error, start } = useGallery();
   const live = useLivePages(startRepoPreview, true);
   const goTo = (id: string) => {
-    setSelection({ type: "node", id });
+    select({ type: "node", id });
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
   };
   const picture = selection?.type === "node" ? drawn.get(selection.id) : undefined;
@@ -49,13 +57,15 @@ export function ArchitectureView({ graph }: { graph: Graph }) {
           {error && <p role="alert">{error}</p>}
         </div>
         {useful.nodes.length > 0
-          ? <MapCanvas graph={useful} drawn={drawn} live={live} selection={selection} onSelect={setSelection} target={target} />
+          ? <MapCanvas graph={useful} drawn={drawn} live={live} selection={selection} onSelect={select} target={target} trail={trail} />
           : <p className="message">No pages, endpoints or tables found. Try the Files view.</p>}
       </section>
       <aside>
-        {selection?.type === "node" || selection?.type === "link" ? (
+        {following ? (
+          <TrailPanel key={following} id={following} graph={graph} code={{ type: "repo" }} onTrail={follow} onOpen={goTo} onClose={() => goTo(following)} />
+        ) : selection?.type === "node" || selection?.type === "link" ? (
           <Details
-            key={JSON.stringify(selection)} selection={selection} graph={graph} code={{ type: "repo" }} onSelect={setSelection}
+            key={JSON.stringify(selection)} selection={selection} graph={graph} code={{ type: "repo" }} onSelect={select} onFollow={setFollowing}
             picture={picture && <>
               <img className="drawn" src={picture.url} alt="What it looks like in the app" />
               <p className="row"><small className="quiet">As on {picture.page}</small>

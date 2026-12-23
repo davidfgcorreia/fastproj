@@ -1,3 +1,5 @@
+import { blocksOn, trailsOf } from "../src/trail";
+import { onlyNew } from "../src/since";
 import { newsIn } from "../src/news";
 import type { Task } from "../src/tasks";
 import { expect, test } from "bun:test";
@@ -195,4 +197,29 @@ test("news is what became ready or needs the user since the last look", () => {
   const now = [task("a", "ready"), task("b", "needs-you", "Ticket 2"), task("c", "ready"), task("d", "needs-you", "same"), task("e", "working"), task("f", "needs-you")];
   expect(newsIn(before, now).map(({ id }) => id)).toEqual(["a", "b", "f"]);
   expect(newsIn(now, now)).toEqual([]);
+});
+
+test("a second look only marks what is new", () => {
+  const node = (label: string, change: Change) => ({ ...inCode("component", label), change });
+  const review = { nodes: [node("A", "added"), node("B", "changed"), node("C", "removed"), node("D", "removed")], links: [], files: [], reached: [] };
+  const news = { since: 0, nodes: { "component:A": "changed" as const, "component:D": "removed" as const }, links: [], files: [{ file: "a.ts", patch: "" }] };
+  const shown = onlyNew(review, news);
+  expect(shown.nodes.map(({ label, change }) => `${label} ${change}`)).toEqual(["A changed", "B same", "D removed"]);
+  expect(shown.files).toBe(news.files);
+});
+
+test("a trail goes from each page to each table through a block, and not through a login check", () => {
+  const link = (from: string, to: string, kind: GraphLink["kind"], shared?: string): GraphLink => ({ from, to, kind, certainty: "proven", evidence: [], shared });
+  const graph = { nodes: [], links: [
+    link("page:/a", "component:List", "renders"), link("page:/b", "component:Box", "renders"), link("component:Box", "component:List", "renders"),
+    link("component:List", "endpoint:GET /x", "http"), link("endpoint:GET /x", "table:x", "reads"), link("endpoint:GET /x", "table:user", "reads", "login"),
+    link("component:List", "endpoint:POST /x", "http"), link("endpoint:POST /x", "table:x", "writes"),
+  ] };
+  const { starts, ends } = trailsOf(graph, "component:List");
+  expect(starts.map(({ id, trail }) => `${id} ${trail.length}`)).toEqual(["page:/a 1", "page:/b 2"]);
+  expect(ends.map(({ key }) => key)).toEqual(["reads table:x", "writes table:x"]);
+  expect(blocksOn([...(starts[1]?.trail ?? []), ...(ends[0]?.trail ?? [])], "component:List")).toEqual(["page:/b", "component:Box", "component:List", "endpoint:GET /x", "table:x"]);
+  expect(trailsOf(graph, "table:x").starts.map(({ key, trail }) => `${key} ${trail.length} ${trail.at(-1)?.from}`)).toEqual([
+    "reads page:/a 3 endpoint:GET /x", "reads page:/b 4 endpoint:GET /x", "writes page:/a 3 endpoint:POST /x", "writes page:/b 4 endpoint:POST /x",
+  ]);
 });

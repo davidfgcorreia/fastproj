@@ -17,7 +17,7 @@ export function Source({ title, location, end, isWhole }: { title: string; locat
   }, [file, line]);
   useLayoutEffect(() => {
     const mark = box.current?.querySelector<HTMLElement>(".proof");
-    if (box.current && mark) box.current.scrollTop = mark.offsetTop - box.current.offsetTop - 2 * mark.offsetHeight;
+    if (box.current && mark) box.current.scrollTop = mark.offsetTop - 2 * mark.offsetHeight;
   }, [excerpt]);
   return (
     <figure className="source">

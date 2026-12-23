@@ -79,8 +79,10 @@ function DeleteRun({ run, onDeleted }: { run: Run; onDeleted: (id: string) => vo
   );
 }
 
-export function RunPanel({ onTry, run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
+export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock }: {
   onTry: ((path: string) => void) | undefined;
+  /** `files` only has what is new. */
+  isOnlyNew: boolean;
   run: Run;
   notes: Notes | undefined;
   files: FileDiff[] | undefined;
@@ -128,7 +130,7 @@ export function RunPanel({ onTry, run, notes, files, reached, activity, results,
         <h3>Unchanged pages that can notice this</h3>
         <ReachList reached={reached} onOpen={onOpenBlock} />
       </>}
-      <h3>Changed files{files && files.length > 0 && ` · ${files.length}`}</h3>
+      <h3>{isOnlyNew ? "Files changed since your last look" : "Changed files"}{files && files.length > 0 && ` · ${files.length}`}</h3>
       {files === undefined && <p className="quiet">Listed once the run stops.</p>}
       {files?.length === 0 && <p className="quiet">No files changed.</p>}
       <ul>{files?.map(({ file }) => (

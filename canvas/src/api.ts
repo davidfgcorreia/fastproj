@@ -20,6 +20,9 @@ export type Review = {
 /** A page that can notice a change. It uses the block, or shows data that the block writes. */
 export type Reached = { page: string; why: "uses" | "data"; through: string[] };
 
+/** What changed since the user last looked at a run, at `since` in milliseconds since 1970. */
+export type News = { since: number; nodes: Record<string, Change>; links: (Pick<GraphLink, "from" | "to" | "kind"> & { change: Change })[]; files: FileDiff[] };
+
 export type State =
   | { name: "queued" }
   | { name: "working"; process: { pid: number; started: number } | null; from: number }
@@ -157,6 +160,7 @@ export const fetchExcerpt = ({ file, line }: Location) =>
 export const fetchReach = (block: string) => request<Reached[]>(`/api/reach?${new URLSearchParams({ block })}`);
 export const fetchRuns = () => request<Run[]>("/api/runs");
 export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/review`);
+export const lookAt = (id: string) => post<News | null>(`/api/runs/${id}/seen`);
 export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/report`);
 export const fetchPicture = async (id: string, step: number) => (await send(`/api/runs/${id}/demo/${step}`)).blob();
 export const fetchPagePicture = async (id: string, page: number, version: `${"" | "filled-"}${"before" | "after"}`) =>

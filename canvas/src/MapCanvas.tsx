@@ -76,6 +76,8 @@ type Props = {
   onSelect: (selection: Selection | undefined) => void;
   /** Blocks to go to. `count` makes the same ones new again. */
   target: { ids: string[]; count: number } | undefined;
+  /** Blocks on a way through the app, in order. The others are faded. */
+  trail?: string[];
   /** What the map shows about the work of an agent. */
   review?: { findings: Finding[]; reached: ReadonlySet<string>; presence: ReadonlyMap<string, Presence> | undefined };
   /** Where everything goes. The rows and columns of an app when it is left out. */
@@ -102,7 +104,7 @@ function sizeWith(picture: Drawn | undefined, next: Size | undefined): Size {
   return { width: after.width + (before ? before.width + gap : 0), height: Math.max(after.height, before?.height ?? 0) + (before ? 20 : 0) };
 }
 
-function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target, review, arrange = matrix, onArea, design }: Props) {
+function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target, trail, review, arrange = matrix, onArea, design }: Props) {
   const [placed, setPlaced] = useState<{ graph: ShownGraph; map: Matrix }>();
   const [error, setError] = useState<string>();
   const { fitView, fitBounds, setCenter } = useReactFlow();
@@ -135,24 +137,27 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
   const [hovered, setHovered] = useState<string>();
   const area = hovered ?? (selection?.type === "area" ? selection.id : undefined);
   const near = useMemo(() => {
+    if (trail) return new Set(trail);
     if (!chosen) return undefined;
     const links = graph.links.filter((link) => link.from === chosen || link.to === chosen);
     return new Set([chosen, ...links.flatMap((link) => [link.from, link.to])]);
-  }, [graph, chosen]);
+  }, [graph, chosen, trail]);
 
   const nodes = useMemo<Node[]>(() => {
     if (!map) return [];
     const at = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) => ({ position: { x, y }, width, height });
     const marks = review && marksOf(graph.nodes, map.cellOf, review.findings, review.reached);
+    const onTrail = trail && new Set(trail.map((id) => map.cellOf.get(id)));
+    const isAside = (cell: string) => (onTrail ? !onTrail.has(cell) : marks !== undefined && !marks.has(cell));
     const planned = new Map<string, number>();
     if (!review) for (const node of graph.nodes) {
       const cell = map.cellOf.get(node.id);
       if (hasChanged(node) && cell) planned.set(cell, (planned.get(cell) ?? 0) + 1);
     }
     return [
-      ...map.rows.map((row): LaneNode => ({ id: row.id, type: "lane", ...at(row), selectable: false, focusable: false, zIndex: -3, data: { row, isAside: marks && !map.cells.some((cell) => marks.has(cell.id) && cell.name === row.name), isChosen: place === row.id, onChoose: onPlace && (() => onPlace({ id: row.id, name: `the flow ${row.name}` })) } })),
+      ...map.rows.map((row): LaneNode => ({ id: row.id, type: "lane", ...at(row), selectable: false, focusable: false, zIndex: -3, data: { row, isAside: map.cells.every((cell) => cell.name !== row.name || isAside(cell.id)), isChosen: place === row.id, onChoose: onPlace && (() => onPlace({ id: row.id, name: `the flow ${row.name}` })) } })),
       ...map.columns.map((column): ColumnNode => ({ id: column.id, type: "column", ...at(column), selectable: false, focusable: false, data: { kind: column.column, name: COLUMN_NAMES[column.column] } })),
-      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.name}, ${cell.place}`, data: { cell, isFar, planned: planned.get(cell.id) ?? 0, marks: marks?.get(cell.id), isPlan: review?.presence !== undefined, isAside: marks !== undefined && !marks.has(cell.id), isChosen: place === cell.id || (selection?.type === "area" && selection.id === cell.id) } })),
+      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.name}, ${cell.place}`, data: { cell, isFar, planned: planned.get(cell.id) ?? 0, marks: marks?.get(cell.id), isPlan: review?.presence !== undefined, isAside: isAside(cell.id), isChosen: place === cell.id || (selection?.type === "area" && selection.id === cell.id) } })),
       // An open live page would load again if it left the canvas.
       ...graph.nodes.filter((block) => map.blocks.has(block.id) && (!isFar || pages.has(block.id))).map((block): BlockNode => ({
         id: block.id, type: "block", ...at(map.blocks.get(block.id) ?? { x: 0, y: 0, ...NODE }),
@@ -164,16 +169,17 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
         },
       })),
     ];
-  }, [map, graph, isFar, drawn, after, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, selection]);
+  }, [map, graph, isFar, drawn, after, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, selection, trail]);
 
+  const steps = useMemo(() => new Set(trail?.slice(1).map((id, index) => `${trail[index]} ${id}`)), [trail]);
   const edges = useMemo<Edge[]>(() => {
     if (!map) return [];
     const markerEnd = { type: MarkerType.ArrowClosed };
     if (isFar) {
       return bundle(graph.links, map.cellOf).map(({ from, to, count, hasChanged }) => {
-        const isNear = from === area || to === area;
+        const isNear = trail ? trail.some((id, index) => index > 0 && map.cellOf.get(trail[index - 1] ?? "") === from && map.cellOf.get(id) === to) : from === area || to === area;
         return {
-          id: `${from} ${to}`, source: from, target: to, markerEnd, selectable: false, className: isNear ? "near" : area ? "faint" : review && hasChanged ? "added" : "quiet",
+          id: `${from} ${to}`, source: from, target: to, markerEnd, selectable: false, className: isNear ? "near" : area || trail ? "faint" : review && hasChanged ? "added" : "quiet",
           zIndex: isNear ? 1 : -2, style: { strokeWidth: Math.min(14, 3 + count) },
         };
       });
@@ -182,17 +188,17 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
     const isFiles = graph.nodes[0]?.kind === "module";
     const shown = isFiles ? graph.links.filter((link) => link.from === chosen || link.to === chosen)
       : !review && graph.links.length <= MANY_LINKS ? graph.links
-      : graph.links.filter((link) => isInside(link) || hasChanged(link) || link.from === chosen || link.to === chosen || (selection?.type === "link" && selection.id === linkId(link)));
+      : graph.links.filter((link) => isInside(link) || hasChanged(link) || steps.has(`${link.from} ${link.to}`) || link.from === chosen || link.to === chosen || (selection?.type === "link" && selection.id === linkId(link)));
     return shown.map((link) => {
       const id = linkId(link);
-      const isNear = link.from === chosen || link.to === chosen;
+      const isNear = trail ? steps.has(`${link.from} ${link.to}`) : link.from === chosen || link.to === chosen;
       const tone = isNear ? "near" : near || !isInside(link) ? "quiet" : "";
       return {
         id, source: link.from, target: link.to, markerEnd, className: `${link.certainty} ${hasChanged(link) ? (link.change === "removed" ? "removed" : "added") : tone}`, label: isNear && !isFiles ? link.kind : undefined,
         selected: selection?.type === "link" && selection.id === id, zIndex: isNear ? 2 : 0,
       };
     });
-  }, [map, graph, isFar, chosen, near, selection, area, review]);
+  }, [map, graph, isFar, chosen, near, selection, area, review, trail, steps]);
 
   // The pictures make the map larger. It stays whole in the window until the user moves it.
   const isMoved = useRef(false);

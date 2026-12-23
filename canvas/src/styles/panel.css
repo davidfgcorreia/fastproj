@@ -9,6 +9,7 @@ aside ul { list-style: none; margin: 0; padding: 0; }
 aside li button:not(.action) { width: calc(100% + 16px); margin: 0 -8px; padding: 7px 8px; border: 0; border-radius: var(--round); background: none; text-align: left; overflow-wrap: anywhere; transition: background var(--quick); }
 aside li button:not(.action):hover { background: var(--sunken); }
 aside li button > small { display: block; }
+aside > .action + .action { margin-left: 8px; }
 aside .action + .text { margin-top: 14px; }
 aside > .action:first-child, .scroll > .action:first-child { margin-bottom: 14px; }
 .place { display: grid; margin: 0 0 8px; overflow-wrap: anywhere; }
@@ -39,3 +40,12 @@ aside > .action:first-child, .scroll > .action:first-child { margin-bottom: 14px
 aside .drawn { flex: none; height: auto; max-height: 340px; margin-bottom: 6px; }
 .drawn, .mockup, .look { background: #fff; border: 1px solid var(--line); border-radius: 5px; }
 .drawn { flex: 1; min-height: 0; width: 100%; object-fit: contain; object-position: left center; }
+
+/* The steps of the data, on one line that goes through all of them */
+.trail { list-style: none; margin: 16px 0; padding: 0; }
+.trail li { position: relative; padding: 0 0 18px 24px; }
+.trail li::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: -8px; width: 1px; background: var(--edge); }
+.trail li:last-child::before { display: none; }
+.trail .kind::before { position: absolute; left: 0; width: 11px; height: 11px; border-radius: 3px; }
+.trail .source { margin: 6px 0 0; }
+.trail .source pre { max-height: 168px; }

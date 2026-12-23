@@ -93,7 +93,7 @@ pub fn without_traces<T>(run: &Run, ignored: &Path, may_fix: bool, work: impl Fn
 }
 
 /// Everything in the worktree that git does not leave out, as a git tree. Stages nothing.
-fn tree(run: &Run) -> Result<String> {
+pub fn tree(run: &Run) -> Result<String> {
     refuse_nested_repositories(&worktree_of(&run.workspace)?)?;
     let folder = tempfile::tempdir()?;
     let index = folder.path().join("index");

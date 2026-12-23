@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::{
     git::git,
-    graph::{Graph, Link, Node},
+    graph::{Graph, Link, LinkKey, Node, NodeId},
     reach::{Reached, reached},
 };
 
@@ -44,6 +44,34 @@ impl FileDiff {
     pub fn nearest_line(&self, line: u32) -> Option<u32> {
         let filled = self.lines.iter().filter(|lines| !lines.is_empty() && *lines.end() > 0);
         filled.map(|lines| line.clamp(*lines.start(), *lines.end())).min_by_key(|near| near.abs_diff(line))
+    }
+}
+
+/// What changed since the user last looked at a run.
+#[derive(Debug, Serialize)]
+pub struct News {
+    /// When that was, in milliseconds since 1970.
+    pub since: u64,
+    pub nodes: BTreeMap<NodeId, Change>,
+    pub links: Vec<Changed<LinkKey>>,
+    pub files: Vec<FileDiff>,
+}
+
+impl Review {
+    /// Reads this as what changed since an earlier look. `whole` is everything the run changed, and what is not in there
+    /// is not its work, such as what came in with the branch of the user.
+    pub fn into_news(self, since: u64, whole: &Review) -> News {
+        let own_nodes: BTreeSet<_> = whole.nodes.iter().filter(|node| node.change != Change::Same).map(|node| &node.item.id).collect();
+        let own_links: BTreeSet<_> = whole.links.iter().filter(|link| link.change != Change::Same).map(|link| &link.item.key).collect();
+        let own_files: BTreeSet<_> = whole.files.iter().map(|diff| &diff.file).collect();
+        let nodes = self.nodes.into_iter().filter(|node| node.change != Change::Same && own_nodes.contains(&node.item.id));
+        let links = self.links.into_iter().filter(|link| link.change != Change::Same && own_links.contains(&link.item.key));
+        News {
+            since,
+            nodes: nodes.map(|node| (node.item.id, node.change)).collect(),
+            links: links.map(|link| Changed { item: link.item.key, change: link.change }).collect(),
+            files: self.files.into_iter().filter(|diff| own_files.contains(&diff.file)).collect(),
+        }
     }
 }
 

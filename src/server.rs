@@ -36,7 +36,7 @@ use crate::{
     progress::Step,
     reach::{Reached, reached},
     report::{Shot, Side},
-    review::Review,
+    review::{News, Review},
     run::{ActivityPage, Options, Results, Run, RunDir, Runs},
     setup::{self, Trial},
 };
@@ -139,6 +139,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}", get(show_run))
         .route("/api/runs/{id}/activity", get(activity))
         .route("/api/runs/{id}/review", get(review))
+        .route("/api/runs/{id}/seen", post(look_at_run))
         .route("/api/runs/{id}/report", get(report))
         .route("/api/runs/{id}/demo/{step}", get(picture))
         .route("/api/runs/{id}/pages/{page}/{shot}", get(page_picture))
@@ -361,6 +362,14 @@ async fn activity(
 async fn review(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Review>, Failure> {
     let run = project.runs.get(&id)?;
     Ok(Json(tokio::task::spawn_blocking(move || run.review()).await??))
+}
+
+async fn look_at_run(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<Option<News>>, Failure> {
+    let run = project.runs.get(&id)?;
+    Ok(Json(tokio::task::spawn_blocking(move || run.look_at()).await??))
 }
 
 async fn report(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<Results>, Failure> {

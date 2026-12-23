@@ -7,7 +7,7 @@ h1 { font-size: 26px; font-weight: 680; letter-spacing: -0.018em; }
 p { text-wrap: pretty; }
 b, strong { font-weight: 640; }
 small { font-size: var(--small); }
-pre, code { font-family: var(--mono); font-variant-ligatures: none; }
+pre, code { font-family: var(--mono); }
 figure { margin: 0; }
 figcaption { color: var(--muted); font-size: var(--small); }
 .icon { width: 1.25em; height: 1.25em; flex: none; }

@@ -42,7 +42,7 @@ use crate::{
     preview::Preview,
     progress::{Progress, Step},
     report::{self, App, Report, Shot, Side},
-    review::{self, Review},
+    review::{self, News, Review},
     sandbox::Purpose,
     surroundings::Surroundings,
 };
@@ -70,6 +70,8 @@ const WAY_IN: &str = "way-in.json";
 const CONFLICTS: &str = "conflicts.json";
 /// The folder with the pictures of the blocks that changed.
 const LOOKS: &str = "looks";
+/// The versions of the code that the user has looked at, see `Seen`.
+const SEEN: &str = "seen.json";
 const RECORDING: &str = "recording.json";
 const POLL: Duration = Duration::from_millis(300);
 const SAVE_LIMIT: Duration = Duration::from_secs(5);
@@ -283,6 +285,25 @@ pub struct Results {
 }
 
 /// The folder that holds one run.
+/// A version of the code that the user has looked at.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Look {
+    /// In milliseconds since 1970.
+    at: u64,
+    /// As git keeps it. It is gone some weeks later, and then there is nothing to compare with.
+    tree: String,
+    /// The build of fastproj that made the graph.
+    build: String,
+    graph: Graph,
+}
+
+/// The newest version that the user has looked at, and the one before it.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Seen {
+    latest: Option<Look>,
+    before: Option<Look>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RunDir(PathBuf);
 
@@ -429,6 +450,28 @@ impl RunDir {
         Ok(review::compare(self.base_graph(&run)?, after, review::diff(&run.workspace, &run.base)?))
     }
 
+    /// Remembers that the user looks at the run now, and says what changed since they looked at another version of it.
+    pub fn look_at(&self) -> Result<Option<News>> {
+        let run = self.run()?;
+        if !is_waiting(&run.state) || Driver::is_active(&self.0) || !self.file(BASE_GRAPH).exists() {
+            return Ok(None);
+        }
+        let mut seen: Seen = self.read(SEEN).unwrap_or_default();
+        let tree = worktree::tree(&run)?;
+        let graph = analyze(&run.workspace)?.architecture;
+        let build = &build()?.1;
+        let look = Look { at: now()?, tree: tree.clone(), build: build.clone(), graph: graph.clone() };
+        match seen.latest.take() {
+            Some(latest) if latest.tree == tree => seen.latest = Some(Look { at: latest.at, ..look }),
+            latest => seen = Seen { before: latest.or(seen.before), latest: Some(look) },
+        }
+        self.write(SEEN, &seen)?;
+        let Some(before) = seen.before.filter(|before| before.tree != tree && before.build == *build) else { return Ok(None) };
+        let Ok(files) = review::diff(&run.workspace, &before.tree) else { return Ok(None) };
+        let whole = review::compare(self.base_graph(&run)?, graph.clone(), review::diff(&run.workspace, &run.base)?);
+        Ok(Some(review::compare(before.graph, graph, files).into_news(before.at, &whole)))
+    }
+
     pub fn preview(&self) -> Result<Preview> {
         let run = self.run()?;
         // The server's git commands must never run at the same time as agent code.
@@ -464,6 +507,11 @@ fn build() -> Result<&'static (PathBuf, String)> {
     let info = fs::metadata(&program)?;
     let changed = info.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
     Ok(BUILD.get_or_init(|| (program, format!("{}-{changed}", info.len()))))
+}
+
+/// In milliseconds since 1970.
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64)
 }
 
 fn basis(run: &Run) -> Result<String> {
@@ -647,7 +695,7 @@ impl Runs {
 
     fn add(&self, design: Design, options: Options, origin: Origin) -> Result<RunDir> {
         ensure!(options.budget_usd > 0.0, "the spending limit must be above zero");
-        let created_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+        let created_at = now()?;
         let id = format!("{}-{created_at}", slug(&design.title));
         let dir = RunDir(self.dir.join(&id));
         fs::create_dir(&dir.0)?;

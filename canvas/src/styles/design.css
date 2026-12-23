@@ -31,3 +31,6 @@ aside.design .switch { margin: 4px 0 10px; }
 .card .reason { max-height: none; margin: 2px 0 0; padding: 0; border: 0; background: none; color: var(--changed); font: inherit; font-size: var(--small); }
 .card[data-status="needs-you"] { border-color: var(--changed); }
 .card[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* `font` sets this back, so it comes after everything else. Code shows the signs that are there. */
+:root :is(pre, code, textarea) { font-variant-ligatures: none; }

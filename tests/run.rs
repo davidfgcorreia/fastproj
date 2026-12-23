@@ -519,6 +519,23 @@ async fn results_are_about_the_code_as_it_is_now() {
     assert!(serde_json::to_value(run.report().unwrap()).unwrap()["report"].is_null());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_look_shows_what_changed_since_the_first() {
+    let lab = lab("work");
+    let (run, _) = ended(&lab).await;
+    assert!(run.look_at().unwrap().is_none());
+    run.resume("sh:echo more > more.txt").unwrap();
+    run.drive().await.unwrap();
+    let news = |run: &RunDir| run.look_at().unwrap().unwrap().files.into_iter().map(|diff| diff.file).collect::<Vec<_>>();
+    // It stays until there is another version, also when the page is loaded again.
+    assert_eq!(news(&run), ["more.txt"]);
+    assert_eq!(news(&run), ["more.txt"]);
+    run.resume("sh:echo again >> made.txt").unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(news(&run), ["made.txt"]);
+    assert_eq!(run.review().unwrap().files.len(), 2);
+}
+
 /// A lead stops while its members still work, and half the feature must not be checked then.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lead_that_waits_for_its_members_is_not_checked() {

@@ -12,11 +12,13 @@ import { MapCanvas } from "./MapCanvas";
 import { useNotes } from "./notes";
 import { plan, presence } from "./presence";
 import { RunPanel } from "./RunPanel";
-import { useActivity, useResults, useReview } from "./runs";
+import { useActivity, useNewSince, useResults, useReview } from "./runs";
 import { isInProgress } from "./states";
 import type { Selection } from "./selection";
+import { TrailPanel } from "./TrailPanel";
 import { useSimplified } from "./Simplified";
 import type { ShownGraph } from "./simplify";
+import { onlyNew } from "./since";
 
 const NOTHING: ShownGraph = { nodes: [], links: [] };
 /** A block in the app, before and after the change when both are known. */
@@ -35,7 +37,10 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   onChange: (run: Run) => void;
   onDeleted: (id: string) => void;
 }) {
-  const [selection, setSelection] = useState<Selection>();
+  const [selection, choose] = useState<Selection>();
+  const [following, setFollowing] = useState<string>();
+  const [trail, setTrail] = useState<string[]>();
+  const setSelection = (selection: Selection | undefined) => { setFollowing(undefined); setTrail(undefined); choose(selection); };
   const load = useReview(run);
   const activity = useActivity(run);
   const live = useLivePages(() => startPreview(run.id), !isInProgress(run));
@@ -44,7 +49,12 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   // Nothing can be sent while the agent works, and the lines still move.
   const notes = isInProgress(run) ? undefined : allNotes;
   const findings = useMemo(() => results?.findings?.items.filter(({ status }) => status === "open") ?? [], [results]);
-  const review = load.status === "loaded" ? load.review : undefined;
+  const news = useNewSince(run, load.status === "loaded");
+  const [showsAll, setShowsAll] = useState(false);
+  const review = useMemo(() => {
+    if (load.status !== "loaded") return undefined;
+    return news && !showsAll ? onlyNew(load.review, news) : load.review;
+  }, [load, news, showsAll]);
   const planned = useMemo(() => plan(repoGraph, run.design), [repoGraph, run.design]);
   const present = useMemo(() => presence(activity.items, planned, run.workspace), [activity.items, planned, run.workspace]);
   // What was built stays in the row it was designed in.
@@ -53,7 +63,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
     const rows = new Map(run.design.blocks.map((block) => [idOf(block), block.flow]));
     return graph && { ...graph, nodes: graph.nodes.map((node) => ({ ...node, flow: rows.get(node.id) ?? node.flow })) };
   }, [load.status, planned, review, run.design]);
-  const simplified = useSimplified(whole ?? NOTHING);
+  const simplified = useSimplified(whole ?? NOTHING, trail);
   const graph = whole && simplified.graph;
   // Those of the project are of the code from before. An agent may be using the app now, so none are taken here.
   const { drawn: usual } = useGallery(false);
@@ -87,6 +97,12 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
     <main>
       <section className="framed" aria-label="Map of what changed">
         <div className="bar">
+          {news && (
+            <span className="switch" role="group" aria-label="Which changes">
+              <button aria-pressed={!showsAll} title={`What changed since you looked at it on ${new Date(news.since).toLocaleString()}`} onClick={() => setShowsAll(false)}>New since your last look</button>
+              <button aria-pressed={showsAll} onClick={() => setShowsAll(true)}>All changes</button>
+            </span>
+          )}
           {graph && <Find graph={graph} onChoose={goTo} />}
           {graph && <button className="action" onClick={showAll}>Whole project</button>}
           {simplified.notice}
@@ -96,13 +112,14 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
         {graph && graph.nodes.length > 0 && (
-          <MapCanvas graph={graph} drawn={drawn} after={after} live={live} selection={selection} onSelect={setSelection} target={target} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
+          <MapCanvas graph={graph} drawn={drawn} after={after} live={live} selection={selection} onSelect={setSelection} target={target} trail={trail} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
         )}
       </section>
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}
       <aside className="docked" hidden={selection !== undefined}>
         <div className="scroll"><RunPanel
           onTry={review && review.nodes.some(({ kind }) => kind === "page") ? tryPage : undefined}
+          isOnlyNew={news !== undefined && !showsAll}
           run={run} notes={notes} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
           onOpenFile={(file) => setSelection({ type: "file", file })}
           onOpenBlock={goTo}
@@ -116,8 +133,11 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
             <AreaPanel area={selection} graph={whole} findings={findings} reached={review?.reached ?? []} onBlock={goTo} onLink={(id) => setSelection({ type: "link", id })} onOpenFile={(file) => setSelection({ type: "file", file })} />
           )}
           {diff && <Diff diff={diff} findings={findings} notes={notes} />}
-          {whole && (selection.type === "node" || selection.type === "link") && (
-            <Details picture={<Looks label={whole.nodes.find(({ id }) => id === selection.id)?.label ?? ""} before={drawn.get(selection.id)} after={after.get(selection.id)} />} selection={selection} graph={whole} code={{ type: "run", files: files ?? [], findings, notes }} onSelect={setSelection} />
+          {whole && following && (
+            <TrailPanel id={following} graph={whole} code={{ type: "run", files: files ?? [], findings, notes }} onTrail={(blocks) => { setTrail(blocks); lookAt(blocks); }} onOpen={goTo} onClose={() => goTo(following)} />
+          )}
+          {whole && !following && (selection.type === "node" || selection.type === "link") && (
+            <Details picture={<Looks label={whole.nodes.find(({ id }) => id === selection.id)?.label ?? ""} before={drawn.get(selection.id)} after={after.get(selection.id)} />} selection={selection} graph={whole} code={{ type: "run", files: files ?? [], findings, notes }} onSelect={setSelection} onFollow={setFollowing} />
           )}
         </aside>
       )}
