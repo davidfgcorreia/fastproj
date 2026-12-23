@@ -483,19 +483,26 @@ pub fn undo_merge(run: &Run, start: &str, commit: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether nothing is left of a run because the work it took in had made the same.
+/// Whether nothing is left of a run because the work it took in had made the same. It can take in work several times, and
+/// only the merge that came first after its own change still shows that.
 pub fn made_the_same(run: &Run) -> Result<bool> {
-    let commit = |name| git(&run.workspace, &["rev-parse", "--verify", "--quiet", name]);
+    let own = format!("^{}", run.base);
+    let merges = git(&run.workspace, &["rev-list", "--first-parent", "--merges", "--parents", "HEAD", &own])?;
+    let mut sides: Vec<_> = merges
+        .lines()
+        .filter_map(|line| Some((line.split(' ').nth(1)?.to_owned(), line.split(' ').nth(2)?.to_owned())))
+        .collect();
     // Until the merge is saved, both sides are still apart.
-    let sides = match commit("MERGE_HEAD") {
-        Ok(theirs) => Some((commit("HEAD")?, theirs)),
-        Err(_) => {
-            commit("HEAD^2").ok().map(|theirs| Ok::<_, anyhow::Error>((commit("HEAD^1")?, theirs))).transpose()?
+    if let Ok(theirs) = git(&run.workspace, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]) {
+        sides.push(("HEAD".to_owned(), theirs));
+    }
+    for (ours, theirs) in sides {
+        let start = git(&run.workspace, &["merge-base", &ours, &theirs])?;
+        if !git(&run.workspace, &["diff", "--name-only", &start, &ours])?.is_empty() {
+            return Ok(true);
         }
-    };
-    let Some((ours, theirs)) = sides else { return Ok(false) };
-    let start = git(&run.workspace, &["merge-base", &ours, &theirs])?;
-    Ok(!git(&run.workspace, &["diff", "--name-only", &start, &ours])?.is_empty())
+    }
+    Ok(false)
 }
 
 /// Files the agent added, edited or deleted, relative to the workspace.

@@ -117,3 +117,5 @@
 .map:has(.cell[data-kind="module"]) .react-flow__edge.quiet path.react-flow__edge-path { opacity: 0.22; }
 .map .react-flow__edge.near path.react-flow__edge-path { stroke: var(--focus); stroke-width: 2.5; opacity: 1; }
 .map .react-flow__edge.faint path.react-flow__edge-path { opacity: 0.06; }
+
+.told { white-space: pre-wrap; overflow-wrap: anywhere; }

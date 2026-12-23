@@ -17,7 +17,13 @@ use serde_json::{Value, json};
 use crate::browser::Browser;
 
 const ENTRY: &str = "/__fastproj/enter";
-/// No request line that leads to `ENTRY` is longer.
+/// Shows a page of the app in a frame, and lets the user choose something in it. It has the origin of the app, so that
+/// it can look into the page. Add `?to=` and the path, and `&for=` and the origin that gets to know what was chosen.
+const POINT: &str = "/__fastproj/point";
+const POINT_PAGE: &str = include_str!("point.html");
+/// An empty page with the origin of the app.
+pub const BLANK: &str = "/__fastproj/blank";
+/// No request line that leads to a page of the front is longer.
 const CHUNK: usize = 16 * 1024;
 
 /// What a browser keeps about the user of an app.
@@ -90,8 +96,8 @@ fn relay(mut client: TcpStream, app: u16, session: &OnceLock<Session>) -> io::Re
             break;
         }
         // A browser sends a request only after the last answer, so each request starts a chunk.
-        if let Some(session) = session.get().filter(|_| is_entry(&chunk[..length])) {
-            client.write_all(&enter(session))?;
+        if let Some(page) = own_page(&chunk[..length], session.get()) {
+            client.write_all(&page)?;
             break;
         }
         if app.write_all(&chunk[..length]).is_err() {
@@ -103,9 +109,18 @@ fn relay(mut client: TcpStream, app: u16, session: &OnceLock<Session>) -> io::Re
     Ok(())
 }
 
-fn is_entry(request: &[u8]) -> bool {
-    let path = request.strip_prefix(b"GET ").and_then(|rest| rest.strip_prefix(ENTRY.as_bytes()));
-    path.is_some_and(|rest| matches!(rest.first(), Some(b'?' | b' ')))
+/// The answer to a request for a page that is not of the app.
+fn own_page(request: &[u8], session: Option<&Session>) -> Option<Vec<u8>> {
+    let asked = request.strip_prefix(b"GET ")?;
+    let is =
+        |path: &str| asked.strip_prefix(path.as_bytes()).is_some_and(|rest| matches!(rest.first(), Some(b'?' | b' ')));
+    if is(POINT) {
+        return Some(answer("", POINT_PAGE));
+    }
+    if is(BLANK) {
+        return Some(answer("", "<!doctype html>"));
+    }
+    session.filter(|_| is(ENTRY)).map(enter)
 }
 
 fn enter(session: &Session) -> Vec<u8> {
@@ -121,8 +136,12 @@ location.replace(url.origin === location.origin ? url.href : '/');
         session.storage.replace('<', "\\u003c")
     );
     let cookies: String = session.cookies.iter().map(|cookie| format!("Set-Cookie: {cookie}\r\n")).collect();
+    answer(&cookies, &page)
+}
+
+fn answer(headers: &str, page: &str) -> Vec<u8> {
     format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n{cookies}Content-Length: {}\r\n\
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n{headers}Content-Length: {}\r\n\
          Connection: close\r\n\r\n{page}",
         page.len()
     )

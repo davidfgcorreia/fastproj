@@ -37,7 +37,7 @@ export function App() {
     <>
       <Sidebar repo={analysis.repo} route={route} />
       <TaskBar tasks={tasks} news={news} selected={route.type === "design" ? route.id : run?.id} error={runsError} />
-      {route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={analysis.architecture} />}
+      {route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={analysis.architecture} onStarted={started} />}
       {route.type === "repo" && route.view === "modules" && <FilesView graph={analysis.modules} onStarted={started} />}
       {route.type === "design" && <DesignView graph={analysis.architecture} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}

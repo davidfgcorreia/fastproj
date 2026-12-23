@@ -227,6 +227,12 @@ impl Browser {
         Ok(Appearance { picture, text: text.as_str().unwrap_or_default().to_owned(), is_cut })
     }
 
+    /// Changes the size of the window.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        let size = json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false });
+        self.call("Emulation.setDeviceMetricsOverride", size).map(drop)
+    }
+
     pub fn take_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.errors)
     }

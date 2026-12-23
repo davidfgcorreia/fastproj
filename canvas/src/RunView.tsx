@@ -11,6 +11,7 @@ import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
 import { useNotes } from "./notes";
 import { plan, presence } from "./presence";
+import { PointPanel } from "./PointPanel";
 import { RunPanel } from "./RunPanel";
 import { useActivity, useNewSince, useResults, useReview } from "./runs";
 import { isInProgress } from "./states";
@@ -43,7 +44,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
   const setSelection = (selection: Selection | undefined) => { setFollowing(undefined); setTrail(undefined); choose(selection); };
   const load = useReview(run);
   const activity = useActivity(run);
-  const live = useLivePages(() => startPreview(run.id), !isInProgress(run));
+  const live = useLivePages(() => startPreview(run.id), !isInProgress(run), true);
   const [results, setResults] = useResults(run);
   const allNotes = useNotes(run.id);
   // Nothing can be sent while the agent works, and the lines still move.
@@ -116,7 +117,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         )}
       </section>
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}
-      <aside className="docked" hidden={selection !== undefined}>
+      <aside className="docked" hidden={selection !== undefined || live.pointed !== undefined}>
         <div className="scroll"><RunPanel
           onTry={review && review.nodes.some(({ kind }) => kind === "page") ? tryPage : undefined}
           isOnlyNew={news !== undefined && !showsAll}
@@ -126,7 +127,12 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         /></div>
         <Decide run={run} results={results} onChange={onChange} onResults={setResults} />
       </aside>
-      {selection && (
+      {live.pointed && whole && (
+        <aside>
+          <PointPanel key={live.pointed.count} pointed={live.pointed} graph={whole} run={run} onSent={(run) => { live.clearPointed(); onChange(run); }} onClose={live.clearPointed} />
+        </aside>
+      )}
+      {selection && !live.pointed && (
         <aside key={JSON.stringify(selection)}>
           <button className="action" onClick={() => setSelection(undefined)}>Back to the review</button>
           {whole && selection.type === "area" && (

@@ -394,3 +394,66 @@ fn components_are_photographed_where_the_app_shows_them() {
         assert!(folder.path().join(format!("{}.jpg", picture.file)).metadata().unwrap().len() > 0);
     }
 }
+
+#[test]
+fn what_the_user_points_at_is_read_and_drawn_as_it_is() {
+    let page = r#"<!doctype html><script>localStorage.runs = Number(localStorage.runs ?? 0) + 1</script>
+        <style>button { margin: 40px; width: 200px; height: 80px }</style>
+        <div id="list" style="height: 100px; overflow: auto"><p style="height: 900px">Long</p></div>
+        <input id="name"><input id="code" type="password"><button class="add" value="typed">Add <b>item</b></button>
+        <script>
+          function AddItem() {}
+          function ItemsPage() {}
+          document.querySelector("button").__reactFiber$x = { type: "button", return: { type: AddItem, return: { type: { render: ItemsPage }, return: null } } };
+        </script>"#;
+    let app = serve("200 OK", page);
+    let front = Front::open(app.rsplit(':').next().unwrap().parse().unwrap()).unwrap();
+    let url = format!("http://127.0.0.1:{}", front.port);
+    let mut browser = Browser::open().unwrap();
+    // The test is in the place of fastproj here, so the page tells itself.
+    browser.visit(&format!("{url}/__fastproj/point?to=/items&for={url}")).unwrap();
+    let ready = "() => !!document.getElementById('app').contentDocument?.querySelector('button')?.__reactFiber$x";
+    while browser.run(ready, &[]).unwrap() != true {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let start = "() => {
+        const inside = document.getElementById('app').contentDocument;
+        inside.getElementById('name').value = 'Ada';
+        inside.getElementById('code').value = 'hunter2';
+        inside.getElementById('list').scrollTop = 300;
+        addEventListener('message', ({ data }) => { if (data.type === 'picked') window.told = data; });
+        postMessage({ fastproj: true, type: 'pick' }, '*');
+        const { x, y } = inside.querySelector('b').getBoundingClientRect();
+        return new Promise((done) => setTimeout(() => done([x + 3, y + 3]), 100));
+    }";
+    let place = browser.run(start, &[]).unwrap();
+    browser.click(place[0].as_f64().unwrap(), place[1].as_f64().unwrap()).unwrap();
+    let told = browser.run("() => new Promise((done) => setTimeout(() => done(window.told), 200))", &[]).unwrap();
+    assert_eq!(told["pick"]["path"], "/items");
+    assert_eq!(told["pick"]["components"], serde_json::json!(["AddItem", "ItemsPage"]));
+    assert!(told["pick"]["markup"].as_str().unwrap().starts_with("<b>"), "{}", told["pick"]);
+    let html = told["page"]["html"].as_str().unwrap();
+    assert!(html.contains("Ada") && !html.contains("hunter2") && !html.contains("<script"), "{html}");
+
+    let runs = "() => localStorage.runs";
+    let before = browser.run(runs, &[]).unwrap();
+    let page = serde_json::from_value(told["page"].clone()).unwrap();
+    let picture = fastproj::point::draw(&format!("{url}{}", fastproj::front::BLANK), &page).unwrap();
+    assert!(picture.read().unwrap().len() > 1000);
+    assert_eq!(browser.run(runs, &[]).unwrap(), before);
+    // The frame around it is pink, and the inner list is where it was scrolled to.
+    let pink = "async (data) => {
+        const image = new Image();
+        image.src = `data:image/jpeg;base64,${data}`;
+        await image.decode();
+        const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        const { data: dots } = context.getImageData(0, 0, image.width, image.height);
+        let count = 0;
+        for (let i = 0; i < dots.length; i += 4) if (dots[i] > 190 && dots[i + 1] < 90 && dots[i + 2] > 80) count += 1;
+        return count;
+    }";
+    let count = browser.run(pink, &[serde_json::to_value(&picture).unwrap()]).unwrap();
+    assert!(count.as_u64().unwrap() > 100, "{count}");
+}

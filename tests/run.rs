@@ -16,7 +16,7 @@ use fastproj::{
     github::{self, Order},
     local::{self, Outcome},
     run::{
-        Options, Run, RunDir, Runs, State,
+        Assignment, Options, PartOf, Run, RunDir, Runs, State,
         hooks::{self, Event, Input},
     },
 };
@@ -1535,4 +1535,44 @@ fn a_review_notices_an_edit_in_the_same_moment_as_the_commit() {
     );
     let taken = local::take(&lab.repo, None).unwrap();
     assert_eq!(sh(&lab.repo, &format!("git show {}:ok.txt", taken.head)), "b\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_reaches_the_agent_and_stays_off_the_branch() {
+    let lab = lab("work");
+    let (run, state) = ended(&lab).await;
+    let file = fastproj::point::file().unwrap();
+    run.show_agent(&file, b"a picture").unwrap();
+    let message = fastproj::point::with_picture("sh:cp .fastproj/pointed/*.jpg seen.txt #", &file);
+    run.resume(&message.replace('\n', " ")).unwrap();
+    run.drive().await.unwrap();
+    assert_eq!(sh(&state.workspace, "cat seen.txt"), "a picture");
+    let files = sh(&lab.repo, &format!("git ls-tree -r --name-only {}", state.branch));
+    assert!(files.contains("seen.txt") && !files.contains("pointed"), "{files}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_that_others_already_made_is_done_after_taking_in_work_twice() {
+    let lab = lab("work");
+    let start = sh(&lab.repo, "git rev-parse HEAD").trim().to_owned();
+    let run = lab
+        .runs
+        .assign(Assignment {
+            design: Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() },
+            options: Options { model: None, budget_usd: 5.0, team: false, review: false },
+            part: PartOf { feature: "f".into(), ticket: Some(1) },
+            commit: start.clone(),
+            base: start,
+            mockups: Vec::new(),
+        })
+        .unwrap();
+    run.drive().await.unwrap();
+    // The first of these makes the same file, and the second something else.
+    for script in ["echo made > made.txt", "echo other > other.txt"] {
+        sh(&lab.repo, &format!("{script}; {COMMIT_ALL} theirs"));
+        let id = run.run().unwrap().id;
+        lab.runs.catch_up(&id, sh(&lab.repo, "git rev-parse HEAD").trim()).unwrap();
+        run.drive().await.unwrap();
+        assert_eq!(run.run().unwrap().state, State::Ready, "{script}");
+    }
 }

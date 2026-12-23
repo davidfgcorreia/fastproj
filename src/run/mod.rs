@@ -1509,6 +1509,16 @@ impl RunDir {
         self.remember(message)
     }
 
+    /// Puts a picture where the agent can read it. `file` comes from [`crate::point::file`].
+    pub fn show_agent(&self, file: &str, picture: &[u8]) -> Result<()> {
+        let workspace = self.run()?.workspace;
+        let folder = workspace.join(demo::FOLDER);
+        if folder.is_symlink() {
+            fs::remove_file(folder)?;
+        }
+        write_inside(&workspace, file, picture)
+    }
+
     /// Tells the agent something right away. What it was doing is stopped, and it knows how far it got.
     pub fn interrupt(&self, message: &str) -> Result<()> {
         ensure!(!message.trim().is_empty(), "write a message first");

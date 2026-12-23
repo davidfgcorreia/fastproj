@@ -15,6 +15,7 @@ pub mod graph;
 pub mod health;
 mod installed;
 pub mod local;
+pub mod point;
 pub mod preview;
 pub mod progress;
 pub mod reach;

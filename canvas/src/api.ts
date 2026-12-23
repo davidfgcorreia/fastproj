@@ -170,7 +170,13 @@ export const fetchActivity = (id: string, after: number) =>
   request<ActivityPage>(`/api/runs/${id}/activity?after=${after}`);
 export const startPreview = (id: string) => post<{ url: string; entry: string | null }>(`/api/runs/${id}/preview`);
 export const cancelRun = (id: string) => post<Run>(`/api/runs/${id}/cancel`);
-export const resumeRun = (id: string, message: string) => post<Run>(`/api/runs/${id}/resume`, { message });
+export const resumeRun = (id: string, message: string, picture?: string) => post<Run>(`/api/runs/${id}/resume`, { message, picture });
+/** What the user chose in a live page. The first component is the one that drew it. */
+export type PointedAt = { path: string; markup: string; text: string; components: string[] };
+/** A live page as it is now, without scripts. */
+export type PageCopy = { html: string; width: number; height: number };
+/** A JPEG in base64, with a frame around what was chosen. */
+export const drawPage = (run: string | undefined, page: PageCopy) => post<string>("/api/preview/picture", { run: run ?? null, page });
 export const fetchPlan = (id: string) => request<Plan>(`/api/runs/${id}/pull-request`);
 export const publish = (id: string, order: Order) => post<PullRequest>(`/api/runs/${id}/pull-request`, order);
 
@@ -227,7 +233,7 @@ export type Use = { from: string; to: string; location: Location };
 export type Circle = { folders: string[]; closing: Use[] };
 export type Health = { files: FileHealth[]; circles: Circle[] };
 export const fetchHealth = () => request<Health>("/api/health");
-export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number } };
+export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number }; /** What the user pointed at. */ picture?: string };
 export const startTask = (task: Task) => post<Run>("/api/runs", task);
 export type Rule = { name: string; from?: string; never?: string; except?: string[] };
 export type RulesReply = { rules: Rule[]; breaks: { rule: string; from: string; to: string; location: Location }[]; suggestions: { rule: Rule; why: string }[] };

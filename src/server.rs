@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
-    extract::{Path as UrlPath, Query, Request, State},
+    extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -28,11 +28,13 @@ use crate::{
     design::{Block, Design},
     feature::{Features, Ticket, View, drive_run as drive},
     findings::Status,
+    front::BLANK,
     gallery::{self, Pictures},
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::{Graph, NodeId},
     health::{Health, examine},
     local::{self, MergePlan, Work},
+    point::{self, Page, Picture},
     preview::Preview,
     progress::Step,
     reach::{Reached, reached},
@@ -142,6 +144,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/gallery", get(show_gallery).post(make_gallery))
         .route("/api/gallery/{file}", get(gallery_picture))
         .route("/api/preview", post(repo_preview))
+        .route("/api/preview/picture", post(picture_of_page).layer(DefaultBodyLimit::max(point::LARGEST_PAGE)))
         .route("/api/runs", get(list_runs).post(start_task))
         .route("/api/runs/{id}", get(show_run))
         .route("/api/runs/{id}/activity", get(activity))
@@ -438,6 +441,33 @@ async fn repo_preview(State(project): State<Arc<Project>>) -> Result<Json<Previe
     .await
 }
 
+#[derive(Deserialize)]
+struct Pointed {
+    /// The run whose app it is. Without one it is the app of the last commit.
+    run: Option<String>,
+    page: Page,
+}
+
+/// Draws a page of a running app as the user sees it.
+async fn picture_of_page(
+    State(project): State<Arc<Project>>,
+    Json(Pointed { run, page }): Json<Pointed>,
+) -> Result<Json<Picture>, Failure> {
+    let work = move || {
+        let slot =
+            project.previews.lock().unwrap_or_else(PoisonError::into_inner).get(&run.unwrap_or_default()).cloned();
+        let slot = slot.context("the app is not running any more")?;
+        // The app may be stopped while this draws. Then the picture lacks its images, and nothing else happens.
+        let address = {
+            let slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            let preview = slot.as_ref().context("the app is not running any more")?;
+            preview.entry().map_or(format!("{}{BLANK}", preview.url), |entry| format!("{entry}?to={BLANK}"))
+        };
+        point::draw(&address, &page)
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
 async fn show_preview(
     project: Arc<Project>,
     id: String,
@@ -506,6 +536,9 @@ async fn cancel_run(
 #[derive(Deserialize)]
 struct Resume {
     message: String,
+    /// What the user pointed at.
+    #[serde(default)]
+    picture: Option<Picture>,
 }
 
 async fn check_run(
@@ -523,7 +556,14 @@ async fn resume_run(
     UrlPath(id): UrlPath<String>,
     Json(resume): Json<Resume>,
 ) -> Result<Json<RunView>, Failure> {
-    continue_run(&project, &id, |run| run.resume(&resume.message)).await
+    let Resume { message, picture } = resume;
+    continue_run(&project, &id, |run| {
+        let Some(picture) = picture else { return run.resume(&message) };
+        let file = point::file()?;
+        run.show_agent(&file, &picture.read()?)?;
+        run.resume(&point::with_picture(&message, &file))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -586,15 +626,27 @@ struct Task {
     blocks: Vec<Block>,
     #[serde(default)]
     options: Options,
+    /// What the user pointed at.
+    #[serde(default)]
+    picture: Option<Picture>,
 }
 
 async fn start_task(State(project): State<Arc<Project>>, Json(task): Json<Task>) -> Result<Json<RunView>, Failure> {
-    let Task { title, goal, blocks, options } = task;
+    let Task { title, goal, blocks, options, picture } = task;
+    let picture = picture.map(|picture| anyhow::Ok((point::file()?, picture.read()?))).transpose()?;
+    let goal = picture.as_ref().map_or(goal.clone(), |(file, _)| point::with_picture(&goal, file));
     let design = Design { title: title.trim().to_owned(), goal, blocks, links: Vec::new() };
     if design.title.is_empty() {
         return Err(anyhow::anyhow!("the task needs a title").into());
     }
-    let run = tokio::task::spawn_blocking(move || project.runs.create(design, options)).await??;
+    let work = move || -> Result<RunDir> {
+        let run = project.runs.create(design, options)?;
+        if let Some((file, picture)) = picture {
+            run.show_agent(&file, &picture)?;
+        }
+        Ok(run)
+    };
+    let run = tokio::task::spawn_blocking(work).await??;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
 }

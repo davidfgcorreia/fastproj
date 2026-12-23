@@ -1,3 +1,4 @@
+import { componentsOf, describePick, titleOf } from "../src/point";
 import { blocksOn, trailsOf } from "../src/trail";
 import { onlyNew } from "../src/since";
 import { newsIn } from "../src/news";
@@ -222,4 +223,18 @@ test("a trail goes from each page to each table through a block, and not through
   expect(trailsOf(graph, "table:x").starts.map(({ key, trail }) => `${key} ${trail.length} ${trail.at(-1)?.from}`)).toEqual([
     "reads page:/a 3 endpoint:GET /x", "reads page:/b 4 endpoint:GET /x", "writes page:/a 3 endpoint:POST /x", "writes page:/b 4 endpoint:POST /x",
   ]);
+});
+
+test("what the user points at is traced to the nearest component of the project", () => {
+  const pick = { path: "/items", markup: "<button>", text: "Add", components: ["Primitive.button", "Button", "AddItem", "ItemsPage", "Router"] };
+  const nodes = [inCode("component", "ItemsPage"), inCode("component", "Other"), inCode("component", "Button"), inCode("component", "AddItem"), inCode("page", "Router"), inCode("endpoint", "POST /items")];
+  const links = (from: string, to: string, kind: GraphLink["kind"]): GraphLink => ({ from, to, kind, certainty: "proven", evidence: [] });
+  const graph = { nodes, links: [links("component:AddItem", "endpoint:POST /items", "http"), links("component:ItemsPage", "component:AddItem", "renders"), links("component:AddItem", "component:Button", "renders")] };
+  const found = componentsOf(pick, graph);
+  // A button that everything shares comes last, although it is the nearest.
+  expect(found.map(({ label }) => label)).toEqual(["AddItem", "ItemsPage", "Button"]);
+  expect(describePick(pick, found[0], found)).toContain("in the component AddItem in a.ts:1\n- It is drawn by Button in a.ts:1");
+  expect(describePick({ ...pick, text: "" }, undefined, found)).toEndWith("- Element: <button>");
+  expect(titleOf("Make it red. And larger")).toBe("Make it red");
+  expect(titleOf("word ".repeat(30)).length).toBeLessThanOrEqual(60);
 });

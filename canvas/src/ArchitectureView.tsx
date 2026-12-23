@@ -1,18 +1,19 @@
 import { useMemo, useState } from "react";
-import { type Graph, startRepoPreview } from "./api";
+import { type Graph, type Run, startRepoPreview } from "./api";
 import { Details } from "./Details";
 import { Find } from "./Find";
 import { useGallery } from "./gallery";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
 import { ModeSwitch } from "./ModeSwitch";
+import { PointPanel } from "./PointPanel";
 import { go } from "./route";
 import type { Selection } from "./selection";
 import { useSimplified } from "./Simplified";
 import { Source } from "./Source";
 import { TrailPanel } from "./TrailPanel";
 
-export function ArchitectureView({ graph }: { graph: Graph }) {
+export function ArchitectureView({ graph, onStarted }: { graph: Graph; onStarted: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
   const [target, setTarget] = useState<{ ids: string[]; count: number }>();
   const [following, setFollowing] = useState<string>();
@@ -24,7 +25,7 @@ export function ArchitectureView({ graph }: { graph: Graph }) {
   const select = (selection: Selection | undefined) => { setFollowing(undefined); setTrail(undefined); setSelection(selection); };
   const { graph: useful, notice } = useSimplified(graph, trail);
   const { drawn, gallery, error, start } = useGallery();
-  const live = useLivePages(startRepoPreview, true);
+  const live = useLivePages(startRepoPreview, true, true);
   const goTo = (id: string) => {
     select({ type: "node", id });
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
@@ -61,7 +62,9 @@ export function ArchitectureView({ graph }: { graph: Graph }) {
           : <p className="message">No pages, endpoints or tables found. Try the Files view.</p>}
       </section>
       <aside>
-        {following ? (
+        {live.pointed ? (
+          <PointPanel key={live.pointed.count} pointed={live.pointed} graph={graph} onSent={onStarted} onClose={live.clearPointed} />
+        ) : following ? (
           <TrailPanel key={following} id={following} graph={graph} code={{ type: "repo" }} onTrail={follow} onOpen={goTo} onClose={() => goTo(following)} />
         ) : selection?.type === "node" || selection?.type === "link" ? (
           <Details
