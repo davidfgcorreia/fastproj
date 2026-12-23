@@ -76,6 +76,7 @@ export function Home({ graph, tasks, store, onStarted }: { graph: Graph | undefi
         <h2>Get to know this project</h2>
         <ul className="requests">
           <li><button onClick={() => go({ type: "repo", view: "architecture", isTour: true })}><b>Take a tour</b><small>Claude explains the important parts on the map</small><Icon name="next" /></button></li>
+          <li><button onClick={() => go({ type: "repo", view: "architecture", ask: "" })}><b>Ask a question</b><small>The answer shows on the map and in the code</small><Icon name="next" /></button></li>
           <li><button onClick={() => go({ type: "repo", view: "architecture" })}><b>See how it fits together</b><small>{facts.length > 0 ? facts.map(({ number, word }) => `${number} ${number === 1 ? word.slice(0, -1) : word}`).join(", ") : "From the pages to the data"}</small><Icon name="next" /></button></li>
           <li><button onClick={() => go({ type: "repo", view: "modules", showsHealth: true })}><b>See where the code needs care</b><small>Files that change often, have no tests or are not used</small><Icon name="next" /></button></li>
           <li><button onClick={() => go({ type: "pulls" })}><b>Review code that is already written</b><small>A branch, open changes or a pull request</small><Icon name="next" /></button></li>

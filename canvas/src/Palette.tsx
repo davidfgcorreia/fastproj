@@ -12,6 +12,7 @@ const PLACES: { name: string; note: string; icon: IconName; to: Route }[] = [
   { name: "Home", note: "Start something, and see what is going on", icon: "home", to: { type: "home" } },
   { name: "Architecture", note: "The map of your app", icon: "map", to: { type: "repo", view: "architecture" } },
   { name: "Design a feature", note: "Draw it on the map with Claude", icon: "changed", to: { type: "design", id: undefined } },
+  { name: "Ask a question", note: "About how the project works", icon: "map", to: { type: "repo", view: "architecture", ask: "" } },
   { name: "Files", note: "Your folders, and how healthy the code is", icon: "folder", to: { type: "repo", view: "modules" } },
   { name: "Review code", note: "A branch, open changes or a pull request", icon: "review", to: { type: "pulls" } },
   { name: "Attempts", note: "Try a task in several ways", icon: "attempts", to: { type: "attempts", id: undefined } },
@@ -42,8 +43,10 @@ export function Palette({ graph, files, tasks, onClose }: { graph: Graph | undef
       const own = fit(entry.name, words) ?? (fit(entry.note, words) ?? NaN) + 20;
       return Number.isNaN(own) ? [] : [{ entry, own }];
     });
-    return scored.sort((a, b) => a.own - b.own).slice(0, RESULTS).map(({ entry }) => entry);
-  }, [everything, words.join(" ")]);
+    const best = scored.sort((a, b) => a.own - b.own).slice(0, RESULTS).map(({ entry }) => entry);
+    // Several words can be a question as well.
+    return words.length > 1 ? [...best, { key: "ask", name: `Ask: ${text.trim()}`, note: "Claude reads the code and answers", icon: "map" as const, run: () => go({ type: "repo", view: "architecture", ask: text.trim() }) }] : best;
+  }, [everything, text]);
   const index = Math.min(at, found.length - 1);
   const move = (by: number) => {
     const next = Math.max(0, Math.min(found.length - 1, index + by));

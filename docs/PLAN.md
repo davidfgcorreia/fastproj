@@ -162,3 +162,11 @@ All eight are built, in this order. Each one was tested and committed before the
 6. **Missing tests.** Agents write tests for the riskiest code that *Health* finds.
 7. **Speed history.** Page speed and size over time, and which change made it slower.
 8. **Explain this project.** A guided tour of the map.
+
+## Third round, chosen by Claude on 2026-12-23
+
+The user asked to go on without stopping for choices. Same way of working: one after the other, each tested and committed.
+
+1. **Ask about the project.** A question in plain words. The answer lights up on the map and names the lines that prove it.
+2. **What looks different.** The pages that a change can affect, before and after, on a desktop and on a phone, with the differences marked.
+3. **Usable by everyone.** Changed pages are checked for contrast, missing labels, and content that a phone cuts off.

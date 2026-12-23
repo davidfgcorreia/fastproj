@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State},
@@ -35,6 +35,7 @@ use crate::{
     graph::{Certainty, Graph, LinkKey, Node, NodeId},
     health::{Health, examine},
     history::{self, Commit, Compared, History, Point},
+    inquiry::{self, Inquiry},
     job::Job,
     learn::{self, Learned, Lesson},
     local::{self, MergePlan, Work},
@@ -72,6 +73,7 @@ pub struct Project {
     gallery: Mutex<Tour>,
     speed: Job,
     tour: Job,
+    inquiry: Job,
 }
 
 /// What became of the last try to take pictures.
@@ -96,6 +98,7 @@ impl Project {
             gallery: Mutex::default(),
             speed: Job::default(),
             tour: Job::default(),
+            inquiry: Job::default(),
             root,
             data: data.to_owned(),
         })
@@ -196,6 +199,8 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/attempts/combine", post(combine))
         .route("/api/optimise", post(optimise))
         .route("/api/tour", get(show_tour).post(make_tour))
+        .route("/api/ask", get(show_inquiries).post(inquire))
+        .route("/api/ask/stop", post(stop_inquiry))
         .route("/api/health", get(health))
         .route("/api/speed", get(show_speed).post(measure_speed))
         .route("/api/speed/stop", post(stop_speed))
@@ -441,6 +446,46 @@ async fn make_tour(State(project): State<Arc<Project>>) -> StatusCode {
         });
     }
     StatusCode::ACCEPTED
+}
+
+#[derive(Serialize)]
+struct Inquiries {
+    /// The question that Claude looks into now.
+    asking: Option<String>,
+    problem: Option<String>,
+    answered: Vec<Inquiry>,
+}
+
+async fn show_inquiries(State(project): State<Arc<Project>>) -> Json<Inquiries> {
+    let (asking, problem) = project.inquiry.state();
+    Json(Inquiries { asking, problem, answered: inquiry::read(project.runs.folder()) })
+}
+
+#[derive(Deserialize)]
+struct NewInquiry {
+    question: String,
+}
+
+async fn inquire(State(project): State<Arc<Project>>, Json(asked): Json<NewInquiry>) -> Result<StatusCode, Failure> {
+    let question = inquiry::check(&asked.question)?;
+    if !project.inquiry.begin() {
+        return Err(anyhow!("Claude still looks into your last question").into());
+    }
+    project.inquiry.say(question.clone());
+    tokio::task::spawn_blocking(move || {
+        let work = || {
+            let known = analyze(&project.root)?;
+            let is_stopped = || project.inquiry.is_stopped();
+            inquiry::answer(&project.root, project.runs.folder(), &known.architecture, &question, &is_stopped)
+        };
+        project.inquiry.run(work);
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn stop_inquiry(State(project): State<Arc<Project>>) -> StatusCode {
+    project.inquiry.stop();
+    StatusCode::NO_CONTENT
 }
 
 #[derive(Serialize)]

@@ -14,6 +14,7 @@ pub mod github;
 pub mod graph;
 pub mod health;
 pub mod history;
+pub mod inquiry;
 mod installed;
 pub mod job;
 pub mod learn;

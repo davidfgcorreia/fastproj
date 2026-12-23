@@ -59,3 +59,8 @@ aside .drawn { flex: none; height: auto; max-height: 340px; margin-bottom: 6px; 
 .steps i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
 .steps i[data-done="true"] { background: var(--focus); }
 .about { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+
+/* Questions about the project */
+.ask-more { margin: 18px 0; }
+.ask-more textarea { width: 100%; resize: vertical; }
+.ask-more .row { margin-top: 8px; }

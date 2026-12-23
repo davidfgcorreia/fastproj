@@ -51,7 +51,7 @@ happens and why it is built that way when the code shows it. Name functions and 
 praise the code, and do not guess. No headings or lists.";
 
 /// The blocks and what connects them, one per line.
-fn describe(graph: &Graph) -> String {
+pub fn describe(graph: &Graph) -> String {
     let mut text = String::new();
     let mut lines = 0;
     // Pages and data say most about a project. Small components come last, for when there is room.
@@ -122,12 +122,17 @@ pub fn make(root: &Path, folder: &Path, graph: &Graph) -> Result<()> {
 fn settle(tour: Tour, graph: &Graph) -> Tour {
     let known: HashSet<_> = graph.nodes.iter().map(|node| &node.id).collect();
     let stops = tour.stops.into_iter().filter_map(|stop| {
-        let mut seen = HashSet::new();
-        let blocks = stop.blocks.into_iter().filter(|block| known.contains(block) && seen.insert(block.clone()));
-        let blocks: Vec<_> = blocks.take(MOST_BLOCKS).collect();
+        let blocks = on_the_map(stop.blocks, &known);
         (!blocks.is_empty()).then_some(Stop { blocks, ..stop })
     });
     Tour { stops: stops.collect(), ..tour }
+}
+
+/// Each one once, and only so many that they can be taken in.
+pub fn on_the_map(blocks: Vec<NodeId>, known: &HashSet<&NodeId>) -> Vec<NodeId> {
+    let mut seen = HashSet::new();
+    let blocks = blocks.into_iter().filter(|block| known.contains(block) && seen.insert(block.clone()));
+    blocks.take(MOST_BLOCKS).collect()
 }
 
 pub fn read(root: &Path, folder: &Path, graph: &Graph) -> Option<Tour> {

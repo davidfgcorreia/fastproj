@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchTour, makeTour, type TourReply } from "./api";
 import { poll } from "./poll";
+import { Way } from "./Way";
 
-const kindOf = (id: string) => id.slice(0, id.indexOf(":"));
-const nameOf = (id: string) => id.slice(id.indexOf(":") + 1);
 const EVERY_MS = 2000;
 /** Survives a look at one of the blocks. */
 let lastPlace = 0;
@@ -59,9 +58,7 @@ export function TourPanel({ onStop, onOpen, onEnd }: { onStop: (blocks: string[]
         <button className="action primary" onClick={() => (isLast ? onEnd() : turn(place + 1))}>{isLast ? "Finish" : "Next"}</button>
       </p>
       <h3>On the map</h3>
-      <ol className="trail">{stop.blocks.map((block) => (
-        <li key={block}><p className="kind" data-kind={kindOf(block)}>{kindOf(block)}</p><button onClick={() => onOpen(block)}><strong>{nameOf(block)}</strong></button></li>
-      ))}</ol>
+      <Way blocks={stop.blocks} onOpen={onOpen} />
       {tour.behind > 0 && <p className="quiet">{tour.behind === 1 ? "One commit was" : `${tour.behind} commits were`} made after this tour. <button className="link" disabled={isBusy} onClick={make}>{isBusy ? "Claude is reading the code…" : "Make a new one, up to $1.50"}</button></p>}
       {error && <p role="alert">{error}</p>}
     </>
