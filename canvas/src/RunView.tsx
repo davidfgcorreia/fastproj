@@ -93,6 +93,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
     live.controls(page).open(address);
   };
   const files = review?.files;
+  const lastWords = activity.items.flatMap((item) => (item.type === "said" && item.agent === null ? [item.text] : [])).at(-1);
   const isOffMap = graph?.nodes.length === 0;
   const diff = selection?.type === "file" ? files?.find((diff) => diff.file === selection.file) : undefined;
 
@@ -115,7 +116,12 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         {load.status === "failed" && (
           <div className="message"><h1>Could not read the changes</h1><pre role="alert">{load.message}</pre></div>
         )}
-        {review && isOffMap && files?.length === 0 && <p className="message">No file was changed.</p>}
+        {review && isOffMap && files?.length === 0 && (
+          <div className="message">
+            <h1>No file was changed</h1>
+            {lastWords && <><p className="quiet">The last thing the agent said:</p><p className="spoken">{lastWords}</p></>}
+          </div>
+        )}
         {review && isOffMap && files && files.length > 0 && (
           <div className="diffs">
             <p className="quiet">This does not touch a page, an endpoint or anything else on the map. These are the changed files.</p>
@@ -135,7 +141,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
           onOpenFile={(file) => setSelection({ type: "file", file })}
           onOpenBlock={goTo}
         /></div>
-        <Decide run={run} results={results} onChange={onChange} onResults={setResults} />
+        <Decide run={run} results={results} isEmpty={files?.length === 0} onChange={onChange} onResults={setResults} />
       </aside>
       {live.pointed && whole && (
         <aside>

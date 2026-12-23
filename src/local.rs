@@ -174,6 +174,8 @@ pub struct MergePlan {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "name", rename_all = "kebab-case")]
 pub enum Outcome {
+    /// The work changes no file.
+    Empty,
     /// Everything is on the branch already.
     Merged,
     Clean,
@@ -194,6 +196,11 @@ fn try_merge(repo: &Path, branch: &str, base: &str) -> Result<(MergePlan, Option
     ensure!(!into.is_empty(), "your folder is not on a branch, so there is nothing to merge into");
     let plan = |into, outcome| MergePlan { into, outcome, undecided: Vec::new() };
     let branch = format!("refs/heads/{branch}");
+    // To git, a branch without commits of its own looks like one that is merged.
+    let tree = |commit: &str| git(repo, &["rev-parse", "--verify", &format!("{commit}^{{tree}}")]);
+    if tree(base)? == tree(&branch)? {
+        return Ok((plan(into, Outcome::Empty), None));
+    }
     if git(repo, &["merge-base", "--is-ancestor", &branch, "HEAD"]).is_ok() {
         return Ok((plan(into, Outcome::Merged), None));
     }

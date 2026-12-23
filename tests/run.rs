@@ -966,6 +966,16 @@ async fn an_old_app_that_has_to_be_built_can_be_compared() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_changed_nothing_does_not_count_as_merged() {
+    let lab = lab("nothing");
+    let (dir, run) = ended(&lab).await;
+    for plan in [lab.runs.plan_merge(&run.id).unwrap(), lab.runs.merge(&run.id).unwrap()] {
+        assert_eq!(plan.outcome, Outcome::Empty);
+    }
+    assert!(!dir.run().unwrap().is_merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_finished_run_can_be_merged_into_the_users_branch() {
     let lab = lab("work");
     let (_, run) = ended(&lab).await;

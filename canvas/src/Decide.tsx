@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { Results, Run } from "./api";
+import { useEffect, useState } from "react";
+import { fetchMergePlan, type Results, type Run } from "./api";
 import { Merge } from "./Merge";
 import { CommentOnSource, PullRequest } from "./PullRequest";
 import { go } from "./route";
@@ -9,17 +9,25 @@ import { isInProgress } from "./states";
 type Choice = "accept" | "ask" | "request";
 
 /** The buttons to decide about a run. They stay in view at the bottom of the panel. */
-export function Decide({ run, results, onChange, onResults }: { run: Run; results: Results | undefined; onChange: (run: Run) => void; onResults: (results: Results) => void }) {
+export function Decide({ run, results, isEmpty, onChange, onResults }: { run: Run; results: Results | undefined; /** The review shows no changed file. */ isEmpty: boolean; onChange: (run: Run) => void; onResults: (results: Results) => void }) {
   const [choice, setChoice] = useState<Choice>();
   const { part, source } = run;
+  // The review leaves out submodules and what lies outside the project, but a merge would bring them.
+  const [hasNothing, setHasNothing] = useState(false);
+  useEffect(() => {
+    if (!isEmpty) return setHasNothing(false);
+    let isCurrent = true;
+    fetchMergePlan(run.id).then(({ outcome }) => { if (isCurrent) setHasNothing(outcome.name === "empty"); }, () => undefined);
+    return () => { isCurrent = false; };
+  }, [isEmpty, run.id]);
   if (part?.ticket) {
     return <footer className="decide"><button className="action primary" onClick={() => go({ type: "design", id: part.feature })}>Decide in the feature</button></footer>;
   }
   if (isInProgress(run)) return <footer className="decide"><RunActions run={run} onChange={onChange} /></footer>;
-  const canMerge = !source || (source.type === "local" && source.branch !== null);
+  const canMerge = !hasNothing && (!source || (source.type === "local" && source.branch !== null));
   const hasRequest = results !== undefined && (source?.type === "pull-request" || canMerge);
   const button = (name: Choice, text: string) => (
-    <button className={`action${name === "accept" && !choice ? " primary" : ""}`} aria-expanded={choice === name} onClick={() => setChoice(choice === name ? undefined : name)}>{text}</button>
+    <button className={`action${name === (canMerge ? "accept" : "ask") && !choice ? " primary" : ""}`} aria-expanded={choice === name} onClick={() => setChoice(choice === name ? undefined : name)}>{text}</button>
   );
   return (
     <footer className="decide">

@@ -56,3 +56,4 @@ aside li dialog .row > :last-child { margin-left: auto; }
 .diffs { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 40px; background: var(--surface); }
 .diffs > * { max-width: 980px; }
 main > .framed > .bar:empty { display: none; }
+.message .spoken { max-width: 68ch; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -27,6 +27,7 @@ export function Merge({ run, onChange }: { run: Run; onChange: (run: Run) => voi
   return (
     <>
       <h3>Your branch</h3>
+      {plan?.outcome.name === "empty" && <p>No file was changed, so there is nothing to merge.</p>}
       {plan?.outcome.name === "merged" && <p>This is on <code>{plan.into}</code>.</p>}
       {plan?.outcome.name === "clean" && <>
         <p className="quiet">Adds one merge commit in your folder. What you have not committed stays as it is.</p>
