@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use super::{Run, RunDir, State};
+use super::{Rounds, Run, RunDir, State};
 use crate::{
     checks::{Outcome, Package, Place},
     config::Config,
@@ -25,7 +25,7 @@ const TIMES: usize = 3;
 static TURN: Mutex<()> = Mutex::new(());
 
 /// Which of several tries a run is.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Attempt {
     pub group: String,
     /// Counts from one.
@@ -36,6 +36,44 @@ pub struct Attempt {
     /// Whether the user kept another one.
     #[serde(default)]
     pub is_dropped: bool,
+    /// The numbers of the attempts whose work it goes on from.
+    #[serde(default)]
+    pub builds_on: Vec<usize>,
+    /// The commit with that work. Absent when it began at the code of the user.
+    #[serde(default)]
+    pub start: Option<String>,
+    /// What its agent has to know about the others.
+    #[serde(default)]
+    pub told: String,
+    /// When a number is improved round after round.
+    #[serde(default)]
+    pub rounds: Option<Rounds>,
+}
+
+impl Attempt {
+    pub fn brief(&self) -> String {
+        let mut text = self.told.clone();
+        if self.told.is_empty() && !self.way.is_empty() {
+            text += &format!(
+                "\n## Your way\n\nOther agents build the same on their own, each in another way, and the user keeps one. \
+                 Build it in this way, also if you would choose another one:\n\n{}\n",
+                self.way
+            );
+        }
+        text.extend(self.goal().as_ref().map(Measure::brief));
+        if self.rounds.is_some() {
+            text += "\nMake one improvement that you can explain, and measure before you change something. In your last \
+                     message, say in two or three sentences what you changed and what did not help. The next round reads \
+                     it.\n";
+        }
+        text
+    }
+
+    /// What this one has to reach. A round only has to be better than the one before.
+    pub(super) fn goal(&self) -> Option<Measure> {
+        let measure = self.measure.clone()?;
+        Some(if self.rounds.is_some() { Measure { target: None, ..measure } } else { measure })
+    }
 }
 
 /// A number that the agents have to improve.
@@ -55,7 +93,7 @@ pub struct Numbers(Vec<f64>);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Measured {
-    /// Absent when the command did not work on the code from before.
+    /// Absent when the command did not work on the code from before. For a round, that is the best code so far.
     pub before: Option<Numbers>,
     pub after: Numbers,
 }
@@ -70,7 +108,7 @@ impl Numbers {
         self.0[self.0.len() / 2]
     }
 
-    fn describe(&self) -> String {
+    pub(super) fn describe(&self) -> String {
         let (first, last) = (self.0[0], self.0[self.0.len() - 1]);
         if first == last { first.to_string() } else { format!("{} (between {first} and {last})", self.middle()) }
     }
@@ -88,14 +126,20 @@ impl Measure {
         )
     }
 
+    pub(super) fn is_reached(&self, measured: &Measured) -> bool {
+        self.target.is_some_and(|target| {
+            let now = measured.after.middle();
+            if self.is_lower_better { now <= target } else { now >= target }
+        })
+    }
+
     /// Why the number is not good enough, if it is not.
-    fn problem(&self, Measured { before, after }: &Measured) -> Option<String> {
-        let is_better = |a: f64, b: f64| if self.is_lower_better { a < b } else { a > b };
+    fn problem(&self, measured: &Measured) -> Option<String> {
+        let Measured { before, after } = measured;
         let now = after.describe();
         if let Some(target) = self.target {
-            let is_reached = after.middle() == target || is_better(after.middle(), target);
             let was = before.as_ref().map(|before| format!(" Before your change it was {}.", before.describe()));
-            return (!is_reached)
+            return (!self.is_reached(measured))
                 .then(|| format!("It is {now}, and has to reach {target}.{}", was.unwrap_or_default()));
         }
         let before = before.as_ref()?;
@@ -136,8 +180,10 @@ impl RunDir {
         let [command] = package.on_finish() else { unreachable!("a package of one command has one") };
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         // The name has the number of the time in it, because answers about old code are kept.
+        let start = run.attempt.as_ref().filter(|it| it.rounds.is_some()).and_then(|it| it.start.clone());
+        let from = Run { base: start.unwrap_or_else(|| run.base.clone()), ..run.clone() };
         let old = |time| {
-            self.answer_before(run, &format!("measure {} {time}", measure.command), |workspace| {
+            self.answer_before(&from, &format!("measure {} {time}", measure.command), |workspace| {
                 measure_once(workspace, run, &package, command, &|| false)
             })
         };

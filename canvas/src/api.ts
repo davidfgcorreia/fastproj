@@ -82,7 +82,7 @@ export type Run = {
 };
 
 export type Measure = { command: string; is_lower_better: boolean; target: number | null };
-export type Attempt = { group: string; number: number; way: string; measure: Measure | null; is_dropped: boolean };
+export type Attempt = { group: string; number: number; way: string; measure: Measure | null; is_dropped: boolean; /** The numbers of the attempts it goes on from. */ builds_on?: number[]; /** When a number is improved round after round. */ rounds?: { most: number; ended: string | null } | null };
 
 /** One step of the checks that run right now. `started` is in milliseconds since 1970. */
 export type Step = { name: string; started: number; done: { seconds: number; passed: boolean } | null };
@@ -260,6 +260,9 @@ export type Task = { title: string; goal: string; blocks?: Design["blocks"]; opt
 export const startTask = (task: Task) => post<Run>("/api/runs", task);
 export type Way = { text: string; model: string | null };
 export const startAttempts = (task: Task, ways: Way[], measure: Measure | null) => post<Run[]>("/api/attempts", { task, ways, measure });
+export const optimise = (task: Task, measure: Measure, rounds: number) => post<Run>("/api/optimise", { task, measure, rounds });
+/** A new attempt with everything of `keep`, and `what` from `take`. */
+export const combineAttempts = (keep: string, take: string, what: string) => post<Run>("/api/attempts/combine", { keep, take, what });
 export const findWays = (goal: string, measure: string | null, count: number) => post<{ ways: string[]; cost_usd: number }>("/api/attempts/ways", { goal, measure, count });
 export const keepAttempt = (id: string) => post<Run>(`/api/runs/${id}/keep`);
 export type Rule = { name: string; from?: string; never?: string; except?: string[] };

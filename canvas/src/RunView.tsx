@@ -107,7 +107,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
           )}
           {graph && <Find graph={graph} onChoose={goTo} />}
           {graph && <button className="action" onClick={showAll}>Whole project</button>}
-          {run.attempt && <button className="action" onClick={() => go({ type: "attempts", id: run.attempt?.group })}>Compare the ways</button>}
+          {run.attempt && <button className="action" onClick={() => go({ type: "attempts", id: run.attempt?.group })}>{run.attempt.rounds ? "All rounds" : "Compare the ways"}</button>}
           {simplified.notice}
         </div>
         {load.status === "loading" && <p className="message">Reading the changes…</p>}

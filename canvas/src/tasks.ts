@@ -1,5 +1,5 @@
 import type { Feature, Run } from "./api";
-import { type Group as Attempts, groupsOf } from "./attempts";
+import { type Group as Attempts, groupsOf, roundsOf } from "./attempts";
 import type { Route } from "./route";
 import { isInProgress, STATE_WORDS } from "./states";
 
@@ -31,6 +31,14 @@ const subject = ({ id, source }: Run) => (!source ? id : source.type === "pull-r
 function ofAttempts({ id, title, runs, created }: Attempts): Task {
   const task = (group: Group, note: string): Task => ({ id, title, group, note, created, route: { type: "attempts", id } });
   const done = runs.filter((run) => !isInProgress(run));
+  const rounds = roundsOf(runs);
+  const last = runs.at(-1);
+  if (rounds && last) {
+    const isBetter = runs.some(({ state }) => state.name === "ready");
+    if (isInProgress(last)) return task("working", `Round ${last.attempt?.number} of at most ${rounds.most}`);
+    if (rounds.ended) return isBetter ? task("ready", `${rounds.ended} Look at the best one`) : task("finished", "Nothing better was found");
+    return last.state.name === "cancelled" ? task(isBetter ? "ready" : "finished", `Stopped in round ${last.attempt?.number}`) : last.state.name === "needs-you" ? task("needs-you", `Round ${last.attempt?.number}: ${firstLine(last.state.reason)}`) : task("working", "Starting the next round");
+  }
   if (done.length < runs.length) return task("working", `${done.length} of ${runs.length} ways done`);
   if (runs.every(({ state }) => state.name === "cancelled")) return task("finished", "Cancelled");
   return runs.some(({ state }) => state.name === "ready") ? task("ready", `${runs.length} ways, for you to compare`) : task("needs-you", "No way passed its checks");

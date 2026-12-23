@@ -26,7 +26,7 @@ use crate::{
     assistant::{self, Answer},
     config::Config,
     design::{Block, Design},
-    feature::{Features, Ticket, View, drive_run as drive},
+    feature::{Features, Ticket, View},
     findings::Status,
     front::BLANK,
     gallery::{self, Pictures},
@@ -104,6 +104,16 @@ impl Project {
     }
 }
 
+/// Moves a run forward in the background, and starts what follows from it.
+fn drive(project: &Project, run: RunDir) {
+    let runs = project.runs.clone();
+    tokio::spawn(async move {
+        if let Err(error) = runs.drive(run).await {
+            eprintln!("could not go on with a run: {error:#}");
+        }
+    });
+}
+
 pub async fn serve(project: Project, port: u16) -> Result<()> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let listener = tokio::net::TcpListener::bind(address).await.with_context(|| format!("listen on {address}"))?;
@@ -113,7 +123,7 @@ pub async fn serve(project: Project, port: u16) -> Result<()> {
     let features = project.features.clone();
     tokio::task::spawn_blocking(move || features.stop_paused()).await??;
     for run in project.runs.list()? {
-        drive(run);
+        drive(&project, run);
     }
     for feature in project.features.list()? {
         tokio::spawn(project.features.clone().drive(feature.id));
@@ -174,6 +184,8 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/keep", post(keep_run))
         .route("/api/attempts", post(start_attempts))
         .route("/api/attempts/ways", post(find_ways))
+        .route("/api/attempts/combine", post(combine))
+        .route("/api/optimise", post(optimise))
         .route("/api/health", get(health))
         .route("/api/rules", get(show_rules).post(save_rules))
         .route("/api/setup", get(read_setup).post(save_setup))
@@ -569,13 +581,14 @@ async fn merge(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>
 
 async fn resolve(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<RunView>, Failure> {
     let run = project.runs.get(&id)?;
+    let own = project.clone();
     let work = move || {
         // The app would keep running the code from before.
-        drop(project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(&id));
-        project.runs.resolve(&id)
+        drop(own.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(&id));
+        own.runs.resolve(&id)
     };
     tokio::task::spawn_blocking(work).await??;
-    drive(run.clone());
+    drive(&project, run.clone());
     Ok(Json(RunView::of(&run)?))
 }
 
@@ -612,7 +625,7 @@ async fn check_run(
 ) -> Result<Json<RunView>, Failure> {
     let run = project.runs.steerable(&id)?;
     run.check_again()?;
-    drive(run.clone());
+    drive(&project, run.clone());
     Ok(Json(RunView::of(&run)?))
 }
 
@@ -672,7 +685,7 @@ async fn continue_run(
     let preview = project.previews.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
     tokio::task::spawn_blocking(move || drop(preview)).await?;
     start(&run)?;
-    drive(run.clone());
+    drive(project, run.clone());
     Ok(Json(RunView::of(&run)?))
 }
 
@@ -737,16 +750,54 @@ async fn start_attempts(
     Json(Attempts { task, ways, measure }): Json<Attempts>,
 ) -> Result<Json<Vec<RunView>>, Failure> {
     let (design, options, picture) = task.read()?;
+    let own = project.clone();
     let work = move || -> Result<Vec<RunDir>> {
-        let runs = project.runs.attempt(&design, &options, ways, measure.as_ref())?;
+        let runs = own.runs.attempt(&design, &options, ways, measure.as_ref())?;
         if let Some((file, picture)) = picture {
             runs.iter().try_for_each(|run| run.show_agent(&file, &picture))?;
         }
         Ok(runs)
     };
     let runs = tokio::task::spawn_blocking(work).await??;
-    runs.iter().cloned().for_each(drive);
+    runs.iter().cloned().for_each(|run| drive(&project, run));
     Ok(Json(runs.iter().map(RunView::of).collect::<Result<_>>()?))
+}
+
+/// A number to improve in several rounds.
+#[derive(Deserialize)]
+struct Optimising {
+    task: Task,
+    measure: Measure,
+    rounds: usize,
+}
+
+async fn optimise(
+    State(project): State<Arc<Project>>,
+    Json(Optimising { task, measure, rounds }): Json<Optimising>,
+) -> Result<Json<RunView>, Failure> {
+    let (design, options, _) = task.read()?;
+    let runs = project.runs.clone();
+    let run = tokio::task::spawn_blocking(move || runs.optimise(design, options, measure, rounds)).await??;
+    drive(&project, run.clone());
+    Ok(Json(RunView::of(&run)?))
+}
+
+/// Everything from one attempt, and something from another.
+#[derive(Deserialize)]
+struct Combining {
+    keep: String,
+    take: String,
+    what: String,
+}
+
+async fn combine(
+    State(project): State<Arc<Project>>,
+    Json(Combining { keep, take, what }): Json<Combining>,
+) -> Result<Json<RunView>, Failure> {
+    let runs = project.runs.clone();
+    let run = tokio::task::spawn_blocking(move || runs.combine(&keep, &take, &what)).await??;
+    drive(&project, run.clone());
+    Ok(Json(RunView::of(&run)?))
 }
 
 #[derive(Deserialize)]
@@ -781,15 +832,16 @@ async fn keep_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<Stri
 
 async fn start_task(State(project): State<Arc<Project>>, Json(task): Json<Task>) -> Result<Json<RunView>, Failure> {
     let (design, options, picture) = task.read()?;
+    let own = project.clone();
     let work = move || -> Result<RunDir> {
-        let run = project.runs.create(design, options)?;
+        let run = own.runs.create(design, options)?;
         if let Some((file, picture)) = picture {
             run.show_agent(&file, &picture)?;
         }
         Ok(run)
     };
     let run = tokio::task::spawn_blocking(work).await??;
-    drive(run.clone());
+    drive(&project, run.clone());
     Ok(Json(RunView::of(&run)?))
 }
 
@@ -1007,7 +1059,7 @@ async fn resume_feature(
 ) -> Result<Json<View>, Failure> {
     let (features, feature) = (project.features.clone(), id.clone());
     let runs = tokio::task::spawn_blocking(move || features.resume(&feature, which.ticket)).await??;
-    runs.into_iter().for_each(drive);
+    runs.into_iter().for_each(|run| drive(&project, run));
     tokio::spawn(project.features.clone().drive(id.clone()));
     Ok(Json(project.features.view(&id)?))
 }
@@ -1019,7 +1071,7 @@ async fn tell(
 ) -> Result<Json<View>, Failure> {
     let (features, feature) = (project.features.clone(), id.clone());
     let run = tokio::task::spawn_blocking(move || features.tell(&feature, number, &said.text)).await??;
-    run.into_iter().for_each(drive);
+    run.into_iter().for_each(|run| drive(&project, run));
     Ok(Json(project.features.view(&id)?))
 }
 
@@ -1042,9 +1094,10 @@ async fn take_in(
     UrlPath(number): UrlPath<u64>,
     Json(options): Json<Options>,
 ) -> Result<Json<RunView>, Failure> {
-    let take_in = move || project.runs.take_in(github::fetch(&project.root, number)?, options);
+    let own = project.clone();
+    let take_in = move || own.runs.take_in(github::fetch(&own.root, number)?, options);
     let run = tokio::task::spawn_blocking(take_in).await??;
-    drive(run.clone());
+    drive(&project, run.clone());
     Ok(Json(RunView::of(&run)?))
 }
 
@@ -1064,9 +1117,10 @@ async fn take_in_work(
     State(project): State<Arc<Project>>,
     Json(TakeWork { branch, options }): Json<TakeWork>,
 ) -> Result<Json<RunView>, Failure> {
-    let take_in = move || project.runs.take_in(local::take(&project.root, branch.as_deref())?, options);
+    let own = project.clone();
+    let take_in = move || own.runs.take_in(local::take(&own.root, branch.as_deref())?, options);
     let run = tokio::task::spawn_blocking(take_in).await??;
-    drive(run.clone());
+    drive(&project, run.clone());
     Ok(Json(RunView::of(&run)?))
 }
 

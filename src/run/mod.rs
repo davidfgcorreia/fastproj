@@ -7,6 +7,7 @@ mod activity;
 mod attempt;
 mod claude;
 pub mod hooks;
+mod rounds;
 pub mod worktree;
 
 use std::{
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub use self::activity::{Activity, ActivityPage, Effort};
 pub use self::attempt::{Attempt, Measure, Measured};
 use self::claude::Process;
+pub use self::rounds::Rounds;
 use self::worktree::{Conflict, Traces, Unsettled};
 use crate::{
     analyze::{Analysis, analyze},
@@ -262,6 +264,7 @@ pub struct Incoming {
 const NOTHING_LOST: &str = "nothing of your branch is lost";
 const NOT_WEAKENED: &str = "nothing weakened the checks";
 const BUILT: &str = "something was built";
+const NUMBER: &str = "the measured number is better";
 /// Checks that ask something only a person can answer.
 const QUESTIONS: [&str; 3] = [NOTHING_LOST, NOT_WEAKENED, BUILT];
 
@@ -563,6 +566,8 @@ pub struct Runs {
     dir: PathBuf,
     /// Held while the server lives. Two servers would both drive the same runs.
     _lock: File,
+    /// Two rounds that end at the same time must not both start the next one.
+    rounds: Mutex<()>,
 }
 
 impl Runs {
@@ -573,7 +578,7 @@ impl Runs {
         let lock = File::create(dir.join("lock"))?;
         lock.try_lock().context("fastproj is already open for this repo")?;
         build()?;
-        Ok(Self { repo: repo.to_owned(), dir, _lock: lock })
+        Ok(Self { repo: repo.to_owned(), dir, _lock: lock, rounds: Mutex::new(()) })
     }
 
     /// Where everything about the repo is kept.
@@ -624,6 +629,10 @@ impl Runs {
         let driver = Driver::take(&dir.0);
         let run = dir.run()?;
         ensure!(driver.is_some() && is_waiting(&run.state), "stop the run before you delete it");
+        // Another one would take its place.
+        if let Some(attempt) = &run.attempt {
+            self.end_rounds(&attempt.group, "You deleted a round.")?;
+        }
         worktree::remove(&self.repo, &dir.file("worktree"), &run.branch)?;
         // The kernel makes folders in here that nobody may read.
         let layers = fs::read_dir(dir.file("cargo")).into_iter().flatten().flatten().map(|layer| layer.path());
@@ -724,7 +733,7 @@ impl Runs {
                 number: index + 1,
                 way: text.trim().to_owned(),
                 measure: measure.cloned(),
-                is_dropped: false,
+                ..Attempt::default()
             };
             let origin = Origin { commit: commit.clone(), attempt: Some(attempt), ..Origin::default() };
             let options = Options { model: model.or_else(|| options.model.clone()), ..options.clone() };
@@ -746,6 +755,7 @@ impl Runs {
     /// Keeps one of several attempts. The others stop, and stay where they are until the user deletes them.
     pub fn keep(&self, id: &str) -> Result<()> {
         let attempt = self.get(id)?.run()?.attempt.context("this is not one of several attempts")?;
+        self.end_rounds(&attempt.group, "You kept one.")?;
         for other in self.list()? {
             let run = other.run()?;
             if run.attempt.as_ref().is_none_or(|it| it.group != attempt.group) {
@@ -1011,8 +1021,9 @@ impl RunDir {
         if run.source.is_some() {
             return self.prepare_untrusted(run);
         }
-        // The tickets have already changed the code of a whole feature.
-        let before = if run.is_whole() { worktree::base_code(run, &self.bases()?)? } else { run.workspace.clone() };
+        // Others have already changed the code of a whole feature, and of an attempt that goes on from another one.
+        let is_ahead = run.is_whole() || run.attempt.as_ref().is_some_and(|attempt| attempt.start.is_some());
+        let before = if is_ahead { worktree::base_code(run, &self.bases()?)? } else { run.workspace.clone() };
         self.save_base_graph(run, &before)?;
         let packages = checks::detect(&before)?;
         self.install(run)?;
@@ -1132,7 +1143,8 @@ impl RunDir {
             result("the rules of the project are kept", true, rules::describe_new(&rules.breaks(&analysis)?, &before));
         }
         edited.extend(worktree::check_setting_changes(run, &changed));
-        let measure = run.attempt.as_ref().and_then(|attempt| attempt.measure.as_ref());
+        let goal = run.attempt.as_ref().and_then(Attempt::goal);
+        let measure = goal.as_ref();
         if let Some(measure) = measure {
             let used = changed.iter().filter(|file| measure.command.contains(file.as_str()));
             edited.extend(used.map(|file| format!("The number is measured with {file}, which was changed.")));
@@ -1156,7 +1168,7 @@ impl RunDir {
             let work = |_: &Traces| progress.follow("measure", || self.try_number(run, measure), Option::is_none);
             let problem = worktree::without_traces(run, &self.file(IGNORED), false, work)?;
             results.push(CheckResult {
-                name: "the measured number is better".to_owned(),
+                name: NUMBER.to_owned(),
                 passed: problem.is_none(),
                 failed_before: false,
                 is_for_agent: true,

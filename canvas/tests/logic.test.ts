@@ -1,6 +1,6 @@
 import { fit } from "../src/fit";
 import { layout } from "../src/layout";
-import { compare, groupsOf } from "../src/attempts";
+import { compare, groupsOf, pointsOf } from "../src/attempts";
 import { componentsOf, describePick, titleOf } from "../src/point";
 import { blocksOn, trailsOf } from "../src/trail";
 import { onlyNew } from "../src/since";
@@ -298,4 +298,11 @@ test("a map with many rows gets wide enough for a window", () => {
   const [width, height] = [Math.max(...rows.map((row) => row.width)), Math.max(...rows.map((row) => row.y + row.height))];
   expect(rows.length).toBeGreaterThan(20);
   expect(width / height).toBeGreaterThan(1);
+});
+
+test("rounds follow the best number so far", () => {
+  const round = (number: number, after: number, name: string) => ({ attempt: { number }, measured: { before: [100, 100, 100], after: [after, after, after] }, state: { name } }) as unknown as Run;
+  const points = pointsOf([round(1, 80, "ready"), round(2, 95, "needs-you"), round(3, 60, "ready")]);
+  expect(points.map(({ value, best, isBetter }) => [value, best, isBetter])).toEqual([[100, 100, true], [80, 80, true], [95, 80, false], [60, 60, true]]);
+  expect(pointsOf([])).toEqual([]);
 });

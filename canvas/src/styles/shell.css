@@ -90,7 +90,8 @@ section { min-width: 0; position: relative; }
 .places button { padding: 4px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .places button:hover { text-decoration: underline; }
 .places em { color: var(--muted); font-style: normal; }
-form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0 22px; }
+.pair .field { align-content: start; margin: 0; }
 
 /* Attempts */
 .page.wide { padding-inline: max(28px, 50% - 700px); }
@@ -135,3 +136,20 @@ form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .hints b { color: var(--ink); }
 aside .notice { display: grid; gap: 8px; margin: 16px 0; padding: 14px 0; border-block: 1px solid var(--line); }
 aside .notice .action { margin-top: 8px; }
+
+/* Attempts */
+.page .sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: none; }
+.sentence label { display: flex; align-items: center; gap: 8px; }
+.sentence input { width: 260px; }
+.rounds { position: relative; max-width: 760px; margin: 20px 0; }
+.rounds svg { display: block; width: 100%; }
+.rounds path { fill: none; stroke: var(--focus); stroke-width: 2; stroke-linejoin: round; }
+.rounds circle { fill: var(--surface); stroke: var(--muted); stroke-width: 2; }
+.rounds [data-better="true"] circle { fill: var(--focus); stroke: var(--surface); }
+.rounds text { fill: var(--muted); font-size: 12px; }
+.rounds .value { fill: var(--ink); font-size: 14px; font-weight: 600; }
+.rounds .goal line { stroke: var(--edge); stroke-dasharray: 4 4; }
+.rounds rect { fill: transparent; }
+.tip { position: absolute; translate: -50% calc(-100% - 12px); padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--round); background: var(--raised); box-shadow: var(--float); font-size: 13px; white-space: nowrap; pointer-events: none; }
+.comparison td:is(.failed, .passed) { white-space: normal; }
+.comparison td > .row { margin: 0; }

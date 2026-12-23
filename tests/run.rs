@@ -1609,3 +1609,78 @@ async fn several_attempts_are_measured_and_one_is_kept() {
     lab.runs.keep(&ids[0]).unwrap();
     assert_eq!(dropped(), [false, true]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_is_improved_round_after_round_until_nothing_helps() {
+    let lab = lab("sh:n=$(wc -c < big.txt); [ $n -gt 60 ] && head -c $((n - 20)) big.txt > s && mv s big.txt");
+    sh(&lab.repo, &format!("head -c 100 /dev/zero | tr '\\0' x > big.txt; {COMMIT_ALL} big"));
+    let measure = |target| Measure { command: "cat big* | wc -c".into(), is_lower_better: true, target };
+    let design = || Design { title: "Test".into(), goal: "Smaller".into(), blocks: Vec::new(), links: Vec::new() };
+    let options = || Options { model: None, budget_usd: 5.0, team: false, review: false };
+    let finish = async |first: RunDir| {
+        let mut rounds = vec![first];
+        loop {
+            let last = rounds.last().unwrap();
+            assert!(lab.runs.next_round(last).unwrap().is_none(), "it has not even run");
+            last.drive().await.unwrap();
+            let Some(next) = lab.runs.next_round(last).unwrap() else { return rounds };
+            assert!(lab.runs.next_round(last).unwrap().is_none(), "there is already a next one");
+            rounds.push(next);
+        }
+    };
+    let ended = |run: &RunDir| run.run().unwrap().attempt.unwrap().rounds.unwrap().ended.unwrap();
+    let after = |run: &RunDir| serde_json::to_value(run.measured().unwrap()).unwrap()["after"][0].as_f64().unwrap();
+
+    let rounds = finish(lab.runs.optimise(design(), options(), measure(None), 9).unwrap()).await;
+    assert_eq!(rounds.iter().map(after).collect::<Vec<_>>(), [80.0, 60.0, 60.0, 60.0]);
+    assert!(ended(&rounds[3]).contains("nothing better"), "{}", ended(&rounds[3]));
+    let run = rounds[2].run().unwrap();
+    assert_eq!(run.attempt.as_ref().unwrap().builds_on, [2]);
+    assert_eq!(run.base, rounds[0].run().unwrap().base, "the review shows everything since the code of the user");
+    let brief = hooks::handle(Event::SessionStart, &rounds[2], &Input::default()).unwrap().unwrap().to_string();
+    assert!(brief.contains("Round 1 was better") && brief.contains("from 80 to 60"), "{brief}");
+
+    let rounds = finish(lab.runs.optimise(design(), options(), measure(Some(85.0)), 9).unwrap()).await;
+    assert_eq!((rounds.len(), ended(&rounds[0]).as_str()), (1, "The goal is reached."));
+    let rounds = finish(lab.runs.optimise(design(), options(), measure(None), 1).unwrap()).await;
+    assert_eq!((rounds.len(), ended(&rounds[0]).as_str()), (1, "All rounds are done."));
+
+    // Deleting the last one does not start it again.
+    let first = lab.runs.optimise(design(), options(), measure(None), 9).unwrap();
+    first.drive().await.unwrap();
+    let second = lab.runs.next_round(&first).unwrap().unwrap();
+    second.cancel().unwrap();
+    assert!(lab.runs.next_round(&second).unwrap().is_none(), "the user stopped it");
+    lab.runs.delete(&second.run().unwrap().id).unwrap();
+    assert!(lab.runs.next_round(&first).unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_attempt_takes_over_a_part_of_another() {
+    let lab = lab("sh:echo $PWD > mine.txt");
+    let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
+    let options = Options { model: None, budget_usd: 5.0, team: false, review: false };
+    let way = |text: &str| Way { text: text.into(), model: None };
+    let runs = lab.runs.attempt(&design, &options, vec![way("nice"), way("fast")], None).unwrap();
+    let id = |run: &RunDir| run.run().unwrap().id;
+    for run in &runs {
+        run.drive().await.unwrap();
+    }
+    lab.runs.keep(&id(&runs[0])).unwrap();
+    assert!(lab.runs.combine(&id(&runs[0]), &id(&runs[1]), " ").is_err());
+    let both = lab.runs.combine(&id(&runs[0]), &id(&runs[1]), "the speed").unwrap();
+    let state = both.run().unwrap();
+    let attempt = state.attempt.unwrap();
+    assert_eq!((attempt.number, attempt.builds_on), (3, vec![1, 2]));
+    let read = |run: &RunDir| fs::read_to_string(run.run().unwrap().workspace.join("mine.txt")).unwrap();
+    assert_eq!(read(&both), read(&runs[0]));
+    let brief = hooks::handle(Event::SessionStart, &both, &Input::default()).unwrap().unwrap().to_string();
+    let source = sh(&runs[1].run().unwrap().workspace, "git rev-parse HEAD");
+    assert!(brief.contains("the speed") && brief.contains(source.trim()) && brief.contains("nice"), "{brief}");
+    // The agent can really look at the other one.
+    let other = sh(&state.workspace, &format!("git show {}:./mine.txt", source.trim()));
+    assert_eq!(other, read(&runs[1]));
+    assert!(!runs[1].run().unwrap().attempt.unwrap().is_dropped, "the choice is open again");
+    both.drive().await.unwrap();
+    assert_eq!(both.run().unwrap().state, State::Ready);
+}

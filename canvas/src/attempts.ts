@@ -23,6 +23,25 @@ export const handOver = (next: Draft) => { draft = next; };
 export const handedOver = () => draft;
 export const forgetDraft = () => { draft = undefined; };
 
+/** How the number went, from the code of the user on. */
+export type RoundPoint = { round: number; value: number; best: number; isBetter: boolean };
+export function pointsOf(runs: Run[]): RoundPoint[] {
+  const before = runs.find((run) => run.measured?.before)?.measured?.before;
+  if (!before) return [];
+  let best = middle(before);
+  const points: RoundPoint[] = [{ round: 0, value: best, best, isBetter: true }];
+  for (const { attempt, measured, state } of runs) {
+    if (!attempt || !measured) continue;
+    const [value, isBetter] = [middle(measured.after), state.name === "ready"];
+    if (isBetter) best = value;
+    points.push({ round: attempt.number, value, best, isBetter });
+  }
+  return points;
+}
+
+/** Rounds follow each other, and ways stand next to each other. */
+export const roundsOf = (runs: Run[]) => runs.at(-1)?.attempt?.rounds ?? undefined;
+
 const middle = (numbers: number[]) => numbers[Math.floor(numbers.length / 2)] ?? 0;
 export type Row = { name: string; cells: { text: string; isBest: boolean }[] };
 
