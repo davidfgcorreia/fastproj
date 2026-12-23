@@ -1,3 +1,5 @@
+import { fit } from "../src/fit";
+import { layout } from "../src/layout";
 import { compare, groupsOf } from "../src/attempts";
 import { componentsOf, describePick, titleOf } from "../src/point";
 import { blocksOn, trailsOf } from "../src/trail";
@@ -56,7 +58,7 @@ test("the map shows what a design adds and changes, in the row it was put in", a
   const graph = planned(CODE, added.design);
   expect(graph.nodes.map((node) => node.change)).toEqual([undefined, "to-change", "to-add"]);
   expect(flows(graph).get(added.id)).toBe("Orders");
-  const { cells } = await matrix(graph, () => ({ width: 100, height: 50 }), true);
+  const { cells } = matrix(graph, () => ({ width: 100, height: 50 }), true);
   expect(cells.map((cell) => cell.count)).toEqual([0, 1, 1, 1]);
 });
 
@@ -138,7 +140,7 @@ test("blocks are sorted by what they are about", () => {
 
 test("a map has no blocks on top of each other", async () => {
   const nodes = Array.from({ length: 12 }, (_, index): GraphNode => ({ id: `endpoint:GET /items/${"x".repeat(index)}`, kind: "endpoint", label: `GET /items/${"x".repeat(index)}`, language: "ts", location: { file: "a.ts", line: 1 }, end: 2 }));
-  const { blocks, cells } = await matrix({ nodes, links: [] }, () => ({ width: 100, height: 50 }));
+  const { blocks, cells } = matrix({ nodes, links: [] }, () => ({ width: 100, height: 50 }));
   const boxes = [...blocks.values()];
   const cell = cells[0];
   expect(boxes).toHaveLength(12);
@@ -162,7 +164,7 @@ test("large folders are split up, and small ones stay together", () => {
 
 test("files of a folder are in its box, and boxes do not overlap", async () => {
   const nodes = ["a", "a", "a", "b", "b", "b", "b"].map((folder, index): GraphNode => ({ ...inCode("module", `${folder}/${index}.ts`), location: { file: `${folder}/${index}.ts`, line: 1 } }));
-  const { cells, blocks, cellOf } = await folderMap({ nodes, links: [] });
+  const { cells, blocks, cellOf } = folderMap({ nodes, links: [] });
   expect(cells.length).toBe(2);
   for (const node of nodes) {
     const [block, cell] = [blocks.get(node.id), cells.find(({ id }) => id === cellOf.get(node.id))];
@@ -263,4 +265,37 @@ test("attempts at the same thing are one task until one is kept, and the best nu
   const kept = [run(1, "ready", 7, {}, true), run(3, "ready", 5)];
   expect(tasksOf(kept, []).map(({ id }) => id)).toEqual(["r3"]);
   expect(tasksOf([run(1, "ready", 7, { is_merged: true }), run(2, "ready", 5)], []).map(({ id }) => id)).toEqual(["r1"]);
+});
+
+test("connected blocks go from left to right, and nothing lies on something else", () => {
+  const at = (id: string) => ({ id, width: 100, height: 40 });
+  // Two chains that meet, a circle, a block that uses itself, and blocks on their own.
+  const links = [["a", "b"], ["b", "d"], ["c", "d"], ["d", "e"], ["x", "y"], ["y", "z"], ["z", "x"], ["s", "s"], ["a", "gone"]].map(([from = "", to = ""]) => ({ from, to }));
+  const ids = ["a", "b", "c", "d", "e", "x", "y", "z", "s", "1", "2", "3"];
+  const boxes = layout(ids.map(at), links);
+  const box = (id: string) => boxes.get(id) ?? { x: NaN, y: NaN, width: 0, height: 0 };
+  expect(boxes.size).toBe(ids.length);
+  for (const [from, to] of [["a", "b"], ["b", "d"], ["c", "d"], ["d", "e"]] as const) expect(box(from).x + 100).toBeLessThan(box(to).x);
+  // Next to the one that uses it, not at the far left.
+  expect(box("c").x).toBe(box("b").x);
+  const all = [...boxes.values()];
+  for (const a of all) for (const b of all) expect(a === b || a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+  // A long chain does not run out of room to call itself.
+  const long = Array.from({ length: 20_000 }, (_, index) => String(index));
+  expect(layout(long.map(at), long.slice(1).map((to, index) => ({ from: String(index), to }))).size).toBe(20_000);
+});
+
+test("search puts the nearest name first", () => {
+  const found = (text: string, names: string[]) => names.flatMap((name) => { const own = fit(name, text.split(" ")); return own === undefined ? [] : [{ name, own }]; }).sort((a, b) => a.own - b.own).map(({ name }) => name);
+  expect(found("item", ["EditItem", "ItemsTable", "Submitemail", "item", "User"])).toEqual(["item", "ItemsTable", "EditItem", "Submitemail"]);
+  // Every word has to be there, in any order.
+  expect(found("table item", ["ItemsTable", "UsersTable", "item"])).toEqual(["ItemsTable"]);
+});
+
+test("a map with many rows gets wide enough for a window", () => {
+  const nodes = Array.from({ length: 30 }, (_, row) => Array.from({ length: 24 }, (_, index): GraphNode => ({ id: `${row} ${index}`, kind: index < 12 ? "component" : "endpoint", label: index < 12 ? `Thing${row}Part${index}` : `GET /api/thing${row}/${index}`, location: { file: `api/thing${row}.ts`, line: 1 }, end: 2 } as GraphNode))).flat();
+  const { rows } = matrix({ nodes, links: [] }, () => ({ width: 200, height: 60 }), false);
+  const [width, height] = [Math.max(...rows.map((row) => row.width)), Math.max(...rows.map((row) => row.y + row.height))];
+  expect(rows.length).toBeGreaterThan(20);
+  expect(width / height).toBeGreaterThan(1);
 });

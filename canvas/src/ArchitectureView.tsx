@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type Graph, type Run, startRepoPreview } from "./api";
 import { Details } from "./Details";
 import { Find } from "./Find";
@@ -13,9 +13,9 @@ import { useSimplified } from "./Simplified";
 import { Source } from "./Source";
 import { TrailPanel } from "./TrailPanel";
 
-export function ArchitectureView({ graph, onStarted }: { graph: Graph; onStarted: (run: Run) => void }) {
+export function ArchitectureView({ graph, block, onStarted }: { graph: Graph; /** Where to go first. */ block: string | undefined; onStarted: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
-  const [target, setTarget] = useState<{ ids: string[]; count: number }>();
+  const [target, setTarget] = useState<{ ids: string[]; count: number } | undefined>(block ? { ids: [block], count: 1 } : undefined);
   const [following, setFollowing] = useState<string>();
   const [trail, setTrail] = useState<string[]>();
   const follow = (blocks: string[]) => {
@@ -23,13 +23,14 @@ export function ArchitectureView({ graph, onStarted }: { graph: Graph; onStarted
     setTarget((old) => ({ ids: blocks, count: (old?.count ?? 0) + 1 }));
   };
   const select = (selection: Selection | undefined) => { setFollowing(undefined); setTrail(undefined); setSelection(selection); };
-  const { graph: useful, notice } = useSimplified(graph, trail);
+  const { graph: useful, notice } = useSimplified(graph, trail ?? (block ? [block] : undefined));
   const { drawn, gallery, error, start } = useGallery();
   const live = useLivePages(startRepoPreview, true, true);
   const goTo = (id: string) => {
     select({ type: "node", id });
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
   };
+  useEffect(() => { if (block) goTo(block); }, [block]);
   const picture = selection?.type === "node" ? drawn.get(selection.id) : undefined;
   const page = useMemo(() => graph.nodes.find((node) => node.kind === "page" && drawn.get(node.id)?.page === picture?.page), [graph, drawn, picture]);
   const hasPages = graph.nodes.some((node) => node.kind === "page");
@@ -40,25 +41,10 @@ export function ArchitectureView({ graph, onStarted }: { graph: Graph; onStarted
           <ModeSwitch mode="view" />
           <Find graph={useful} onChoose={goTo} />
           {notice}
-          {hasPages && gallery && (
-            <div className="notice">
-              {gallery.is_running && <span role="status">Starting your app to take pictures of its components…</span>}
-              {!gallery.is_running && !gallery.can_run && (
-                <span>To see your components drawn, say how your app runs. <button className="action" onClick={() => go({ type: "setup" })}>Set up</button></span>
-              )}
-              {!gallery.is_running && gallery.can_run && (gallery.pictures || gallery.problem) && (
-                <span className="quiet">
-                  {gallery.problem ? "The components could not be drawn." : "Pictures are from your last commit."}{" "}
-                  <button className="action" onClick={() => void start()}>{gallery.problem ? "Try again" : "Take new ones"}</button>
-                </span>
-              )}
-              {!gallery.is_running && gallery.problem && <details><summary>What went wrong</summary><pre>{gallery.problem}</pre></details>}
-            </div>
-          )}
           {error && <p role="alert">{error}</p>}
         </div>
         {useful.nodes.length > 0
-          ? <MapCanvas graph={useful} drawn={drawn} live={live} selection={selection} onSelect={select} target={target} trail={trail} />
+          ? <MapCanvas name="architecture" graph={useful} drawn={drawn} live={live} selection={selection} onSelect={select} target={target} trail={trail} />
           : <p className="message">No pages, endpoints or tables found. Try the Files view.</p>}
       </section>
       <aside>
@@ -78,8 +64,27 @@ export function ArchitectureView({ graph, onStarted }: { graph: Graph; onStarted
           />
         ) : <>
           <h2>Your app as a map</h2>
-          <p>Each row is something your app is about. The columns go from what people see to where the data is.</p>
-          <p>Click a box to go inside, or zoom with the mouse wheel. Click a block to see its code and what it is connected to.</p>
+          <p>Each row is something your app is about. From left to right it goes from what people see to where the data is.</p>
+          <ul className="hints">
+            <li><b>Point</b> at a box to see what it works with</li>
+            <li><b>Click</b> a box to go inside, and a block to read its code</li>
+            <li><b>Scroll</b> to zoom, drag to move</li>
+          </ul>
+          {hasPages && gallery && (gallery.is_running || !gallery.can_run || gallery.pictures || gallery.problem) && (
+            <div className="notice">
+              {gallery.is_running && <span role="status">Starting your app to take pictures of its components…</span>}
+              {!gallery.is_running && !gallery.can_run && (
+                <span>fastproj can show each component as it looks in your app. It needs to know how your app starts. <button className="action" onClick={() => go({ type: "setup" })}>Set up</button></span>
+              )}
+              {!gallery.is_running && gallery.can_run && (gallery.pictures || gallery.problem) && (
+                <span className="quiet">
+                  {gallery.problem ? "The components could not be drawn." : "Pictures are from your last commit."}{" "}
+                  <button className="action" onClick={() => void start()}>{gallery.problem ? "Try again" : "Take new ones"}</button>
+                </span>
+              )}
+              {!gallery.is_running && gallery.problem && <details><summary>What went wrong</summary><pre>{gallery.problem}</pre></details>}
+            </div>
+          )}
           {graph.unresolved.length > 0 && <details>
             <summary>{graph.unresolved.length} requests with no known target</summary>
             <p>The address is only known at runtime, or belongs to an outside service.</p>

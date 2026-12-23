@@ -1,21 +1,22 @@
 mod architecture;
 mod bundles;
 mod facts;
+pub mod memory;
 mod modules;
 mod orm;
 mod python;
 mod snapshot;
 mod symbols;
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::Arc};
 
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use self::snapshot::list_files;
 use crate::graph::Graph;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Analysis {
     /// Pages, components, endpoints and tables.
     pub architecture: Graph,
@@ -23,7 +24,12 @@ pub struct Analysis {
     pub modules: Graph,
 }
 
-pub fn analyze(root: &Path) -> Result<Analysis> {
+/// What the code says now. The same code is only read once.
+pub fn analyze(root: &Path) -> Result<Arc<memory::Known>> {
+    memory::known(root)
+}
+
+fn read_code(root: &Path) -> Result<Analysis> {
     let snapshot = snapshot::Snapshot::take(root)?;
     let symbols = symbols::index(snapshot.path())?;
     let mut facts = facts::Facts::default();

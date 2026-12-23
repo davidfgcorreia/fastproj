@@ -1,23 +1,28 @@
-import { Background, ConnectionMode, Controls, type Edge, Handle, MarkerType, type Node, type NodeProps, Position, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { ConnectionMode, Controls, type Edge, Handle, MarkerType, type Node, type NodeProps, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Viewport } from "@xyflow/react";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import type { Finding, GraphNode, TicketStatus } from "./api";
 import type { Place } from "./design/Chat";
 import type { Sketch } from "./design/features";
 import { Block, type BlockNode } from "./Block";
-import { COLUMN_NAMES } from "./flows";
+import { COLUMN_NAMES, COLUMN_WORDS } from "./flows";
 import type { Drawn } from "./gallery";
 import type { ShownGraph } from "./simplify";
 import { type Box, NODE, type Size } from "./layout";
 import { liveSize, type useLivePages } from "./live";
 import { Icon } from "./Icons";
-import { describeMark, findingsIn, type Mark, type Marks, MARKS, marksIn, marksOf } from "./marks";
-import { bundle, type Cell as Area, type Matrix, matrix, type Row } from "./matrix";
+import { describeMark, findingsIn, type Mark, markOf, type Marks, MARKS, marksIn, marksOf } from "./marks";
+import { bundle, type Cell as Area, matrix, type Row } from "./matrix";
 import type { Presence } from "./presence";
 import { type Area as Chosen, linkId, type Selection } from "./selection";
 import { hasChanged } from "./simplify";
 
+/** Where the user was on each map, for when they come back to it. */
+const visited = new Map<string, Viewport>();
+
 /** Below this the text of a block cannot be read, so its box only shows a name. */
 const FAR = 0.36;
+/** The least when going into a box. */
+const READABLE = 0.7;
 const ROOM = "20px";
 /** With more links than this, the ones between boxes only show for the chosen block. */
 const MANY_LINKS = 250;
@@ -26,27 +31,38 @@ const TALLEST = 190;
 
 type LaneNode = Node<{ row: Row; isAside?: boolean; isChosen?: boolean; onChoose?: () => void }, "lane">;
 type ColumnNode = Node<{ kind: string; name: string }, "column">;
-type CellNode = Node<{ cell: Area; planned: number; marks?: Marks; isPlan: boolean; isAside: boolean; isFar: boolean; isChosen: boolean }, "cell">;
+type CellNode = Node<{ cell: Area; members: Member[]; planned: number; marks?: Marks; isPlan: boolean; isAside: boolean; isFar: boolean; isFlat: boolean; isChosen: boolean }, "cell">;
 
 /** The letters of the longest part that stays on one line. A name is not made larger than what fits. */
 const lettersOf = (name: string) => Math.max(6, ...name.split(/[\s/]/).map((part) => part.length));
 /** Lets a path go on in the next line after a slash. */
 const breakable = (name: string) => name.replaceAll("/", "/\u200b");
-const Lane = ({ data: { row: { name, count, label }, isAside, isChosen, onChoose } }: NodeProps<LaneNode>) => (
-  <div className="lane" data-chosen={isChosen} data-aside={isAside} style={{ "--label": `${label}px`, "--letters": lettersOf(name) } as CSSProperties}><div><strong>{onChoose ? <button aria-pressed={isChosen} title={`Say what you want for ${name}`} onClick={onChoose}>{breakable(name)}</button> : breakable(name)}</strong><span>{count}</span></div></div>
-);
+const Lane = ({ data: { row: { name, count, label }, isAside, isChosen, onChoose } }: NodeProps<LaneNode>) => {
+  // The last part of a path says the most. The title has all of it.
+  const short = name.split("/").at(-1) ?? name;
+  return (
+    <div className="lane" data-chosen={isChosen} data-aside={isAside} style={{ "--label": `${label}px`, "--letters": short.length } as CSSProperties} title={name}><div><strong>{onChoose ? <button aria-pressed={isChosen} title={`Say what you want for ${name}`} onClick={onChoose}>{short}</button> : short}</strong><span>{count}</span></div></div>
+  );
+};
 const ColumnHead = ({ data: { kind, name } }: NodeProps<ColumnNode>) => (
   <div className="column" data-kind={kind} style={{ "--letters": lettersOf(name) } as CSSProperties}><strong>{name}</strong></div>
 );
-/** A box this much wider than it is high has its name and the rest next to each other. */
-const FLAT = 3;
-const Cell = ({ data: { cell: { name, kind, place, count, width, height }, planned, marks, isPlan, isAside, isFar, isChosen } }: NodeProps<CellNode>) => (
-  <div className="cell" data-kind={kind} data-far={isFar} data-flat={width > FLAT * height} data-empty={count === 0} data-planned={planned > 0} data-aside={isAside} data-touched={marks !== undefined} data-plan={isPlan} data-chosen={isChosen} style={{ "--letters": lettersOf(name) } as CSSProperties}>
+/** The room of a map on a usual screen, and the height below which a box has room for one line. */
+const SCREEN: Size = { width: 940, height: 800 };
+const LINE = 58;
+/** A name and a count next to each other need this much. */
+const BESIDE = 105;
+/** More names than this never fit in a box. */
+const NAMES = 40;
+type Member = { name: string; mark?: Mark };
+const Cell = ({ data: { cell: { name, kind, place, count }, members, planned, marks, isPlan, isAside, isFar, isFlat, isChosen } }: NodeProps<CellNode>) => (
+  <div className="cell" data-kind={kind} data-far={isFar} data-flat={isFlat} data-empty={count === 0} data-planned={planned > 0} data-aside={isAside} data-touched={marks !== undefined} data-plan={isPlan} data-chosen={isChosen} style={{ "--letters": lettersOf(name) } as CSSProperties}>
     <Handle type="target" position={Position.Left} />
-    <strong>{breakable(name)}</strong><span className="count">{kind === "module" ? `${isFar ? "" : `${place} · `}${count} ${count === 1 ? "file" : "files"}` : `${place} · ${count}`}{planned > 0 && `, ${planned} in this design`}</span>
+    <strong>{breakable(name)}</strong><span className="count">{kind === "module" && !isFar && `${place} · `}{count}{!(isFar && isFlat) && ` ${COLUMN_WORDS[kind][count === 1 ? 0 : 1]}`}{planned > 0 && `, ${planned} in this design`}</span>
     {marks && <span className="marks">{MARKS.map((mark) => marks[mark] !== undefined && (
       <span key={mark} data-mark={mark} role="img" aria-label={describeMark(mark, marks[mark], isPlan)} title={describeMark(mark, marks[mark], isPlan)}><Icon name={mark} />{marks[mark]}</span>
     ))}</span>}
+    {isFar && members.length > 0 && <ul>{members.map(({ name, mark }) => <li key={name} data-mark={mark}>{name}</li>)}</ul>}
     <Handle type="source" position={Position.Right} />
   </div>
 );
@@ -68,6 +84,8 @@ function union(boxes: Box[]): Box | undefined {
 
 type Props = {
   graph: ShownGraph;
+  /** Which map this is. The user finds it again as they left it. */
+  name?: string;
   drawn: ReadonlyMap<string, Drawn>;
   /** What changed blocks look like now, next to `drawn`. */
   after?: ReadonlyMap<string, Drawn>;
@@ -106,9 +124,7 @@ function sizeWith(picture: Drawn | undefined, next: Size | undefined): Size {
   return { width: after.width + (before ? before.width + gap : 0), height: Math.max(after.height, before?.height ?? 0) + (before ? 20 : 0) };
 }
 
-function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target, trail, review, marked, arrange = matrix, onArea, design }: Props) {
-  const [placed, setPlaced] = useState<{ graph: ShownGraph; map: Matrix }>();
-  const [error, setError] = useState<string>();
+function Canvas({ graph, name, drawn, after, live, selection, onSelect, target, trail, review, marked, arrange = matrix, onArea, design }: Props) {
   const { fitView, fitBounds, setCenter } = useReactFlow();
   const [isFar, setIsFar] = useState(true);
   const frame = useRef<HTMLDivElement>(null);
@@ -120,21 +136,16 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
   const { sketches, drawing, tickets, place, onPlace } = design ?? {};
   const isDesigning = design !== undefined;
 
-  useEffect(() => {
-    let isCurrent = true;
+  const map = useMemo(() => {
     const size = (node: GraphNode): Size => {
       const own = sizeWith(drawn.get(node.id), sketches?.get(node.id) ?? after?.get(node.id));
       if (node.kind !== "page" || ("change" in node && node.change === "removed")) return own;
       const page = pages.get(node.id);
       return page ? liveSize(page) : { width: own.width, height: own.height + 38 };
     };
-    arrange(wanted, size, isDesigning).then((map) => isCurrent && setPlaced({ graph: wanted, map }), (reason: Error) => isCurrent && setError(reason.message));
-    return () => { isCurrent = false; };
-  }, [wanted, drawn, after, pages, sketches, isDesigning, arrange]);
+    return arrange(graph, size, isDesigning);
+  }, [graph, drawn, after, pages, sketches, isDesigning, arrange]);
 
-  // The old map stays until the new one is ready, so the user keeps their place.
-  const map = placed?.map;
-  const graph = placed?.graph ?? wanted;
   const chosen = selection?.type === "node" ? selection.id : undefined;
   const [hovered, setHovered] = useState<string>();
   const area = hovered ?? (selection?.type === "area" ? selection.id : undefined);
@@ -145,13 +156,30 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
     return new Set([chosen, ...links.flatMap((link) => [link.from, link.to])]);
   }, [graph, chosen, trail]);
 
+  /** What is in each box: first what changed, then what has the most connections. */
+  const members = useMemo(() => {
+    const links = new Map<string, number>();
+    for (const { from, to } of graph.links) { links.set(from, (links.get(from) ?? 0) + 1); links.set(to, (links.get(to) ?? 0) + 1); }
+    const rank = (node: ShownGraph["nodes"][number]) => (hasChanged(node) ? 1e6 : 0) + (links.get(node.id) ?? 0);
+    const all = new Map<string, Member[]>();
+    for (const node of [...graph.nodes].sort((a, b) => rank(b) - rank(a))) {
+      const cell = map.cellOf.get(node.id);
+      if (!cell) continue;
+      const own = all.get(cell) ?? [];
+      all.set(cell, own);
+      if (own.length < NAMES) own.push({ name: node.kind === "module" ? node.label.split("/").at(-1) ?? node.label : node.label, mark: markOf(node.change) });
+    }
+    return all;
+  }, [graph, map]);
+
   const nodes = useMemo<Node[]>(() => {
-    if (!map) return [];
     const at = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) => ({ position: { x, y }, width, height });
     const marks = marked ? marksIn(marked, map.cellOf) : review && marksOf(graph.nodes, map.cellOf, review.findings, review.reached);
     const onTrail = trail && new Set(trail.map((id) => map.cellOf.get(id)));
     const isAside = (cell: string) => (onTrail ? !onTrail.has(cell) : marks !== undefined && !marks.has(cell));
     const planned = new Map<string, number>();
+    // How large the map is drawn when all of it is in view.
+    const whole = Math.min(SCREEN.width / Math.max(1, ...map.rows.map((row) => row.width)), SCREEN.height / Math.max(1, ...map.rows.map((row) => row.y + row.height)));
     if (!review) for (const node of graph.nodes) {
       const cell = map.cellOf.get(node.id);
       if (hasChanged(node) && cell) planned.set(cell, (planned.get(cell) ?? 0) + 1);
@@ -159,7 +187,7 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
     return [
       ...map.rows.map((row): LaneNode => ({ id: row.id, type: "lane", ...at(row), selectable: false, focusable: false, zIndex: -3, data: { row, isAside: map.cells.every((cell) => cell.name !== row.name || isAside(cell.id)), isChosen: place === row.id, onChoose: onPlace && (() => onPlace({ id: row.id, name: `the flow ${row.name}` })) } })),
       ...map.columns.map((column): ColumnNode => ({ id: column.id, type: "column", ...at(column), selectable: false, focusable: false, data: { kind: column.column, name: COLUMN_NAMES[column.column] } })),
-      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.name}, ${cell.place}`, data: { cell, isFar, planned: planned.get(cell.id) ?? 0, marks: marks?.get(cell.id), isPlan: review?.presence !== undefined, isAside: isAside(cell.id), isChosen: place === cell.id || (selection?.type === "area" && selection.id === cell.id) } })),
+      ...map.cells.map((cell): CellNode => ({ id: cell.id, type: "cell", ...at(cell), zIndex: -1, selectable: false, ariaLabel: `${cell.name}, ${cell.place}`, data: { cell, isFar, isFlat: cell.height * whole < (cell.width * whole < BESIDE ? LINE / 2 : LINE), members: members.get(cell.id) ?? [], planned: planned.get(cell.id) ?? 0, marks: marks?.get(cell.id), isPlan: review?.presence !== undefined, isAside: isAside(cell.id), isChosen: place === cell.id || (selection?.type === "area" && selection.id === cell.id) } })),
       // An open live page would load again if it left the canvas.
       ...graph.nodes.filter((block) => map.blocks.has(block.id) && (!isFar || pages.has(block.id))).map((block): BlockNode => ({
         id: block.id, type: "block", ...at(map.blocks.get(block.id) ?? { x: 0, y: 0, ...NODE }),
@@ -171,18 +199,19 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
         },
       })),
     ];
-  }, [map, graph, isFar, drawn, after, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, marked, selection, trail]);
+  }, [map, graph, isFar, drawn, after, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, marked, selection, trail, members]);
 
   const steps = useMemo(() => new Set(trail?.slice(1).map((id, index) => `${trail[index]} ${id}`)), [trail]);
+  const bundles = useMemo(() => bundle(graph.links, map.cellOf), [graph, map]);
   const edges = useMemo<Edge[]>(() => {
-    if (!map) return [];
-    const markerEnd = { type: MarkerType.ArrowClosed };
+    const markerEnd = { type: MarkerType.ArrowClosed, width: 14, height: 14 };
     if (isFar) {
-      return bundle(graph.links, map.cellOf).map(({ from, to, count, hasChanged }) => {
+      // All of them at once would only be noise. Pointing at a box shows its own.
+      return bundles.filter(({ from, to }) => area === from || area === to || trail).map(({ from, to, count, hasChanged }) => {
         const isNear = trail ? trail.some((id, index) => index > 0 && map.cellOf.get(trail[index - 1] ?? "") === from && map.cellOf.get(id) === to) : from === area || to === area;
         return {
-          id: `${from} ${to}`, source: from, target: to, markerEnd, selectable: false, className: isNear ? "near" : area || trail ? "faint" : review && hasChanged ? "added" : "quiet",
-          zIndex: isNear ? 1 : -2, style: { strokeWidth: Math.min(14, 3 + count) },
+          id: `${from} ${to}`, source: from, target: to, markerEnd: { ...markerEnd, color: "var(--focus)" }, selectable: false, className: isNear ? (review && hasChanged ? "near added" : "near") : "faint",
+          zIndex: isNear ? 1 : -2, style: { strokeWidth: `calc(${Math.min(4, 1.25 + count / 6)}px / var(--zoom))` },
         };
       });
     }
@@ -200,30 +229,35 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
         selected: selection?.type === "link" && selection.id === id, zIndex: isNear ? 2 : 0,
       };
     });
-  }, [map, graph, isFar, chosen, near, selection, area, review, trail, steps]);
+  }, [map, bundles, graph, isFar, chosen, near, selection, area, review, trail, steps]);
 
   // The pictures make the map larger. It stays whole in the window until the user moves it.
-  const isMoved = useRef(false);
+  const before = useRef(name === undefined ? undefined : visited.get(name)).current;
+  /** The first look at a block is there at once. The own fit of the canvas would come after it and undo it. */
+  const startsAtBlock = useRef(target !== undefined).current;
+  const isMoved = useRef(before !== undefined || startsAtBlock);
   useEffect(() => {
-    if (!map || isMoved.current) return;
-    const timer = setTimeout(() => void fitView({ padding: ROOM }), 50);
+    // It may have gone to a block in the meantime.
+    const timer = setTimeout(() => { if (!isMoved.current) void fitView({ padding: ROOM }); }, 50);
     return () => clearTimeout(timer);
   }, [map, fitView]);
 
   // Goes to what was searched for, and shows a page that has just grown.
-  const goal = target && union(target.ids.flatMap((id) => map?.blocks.get(id) ?? []));
+  const [isReady, setIsReady] = useState(false);
+  const goal = isReady && target ? union(target.ids.flatMap((id) => map.blocks.get(id) ?? [])) : undefined;
   // New pictures move the blocks. The view follows until the user moves it.
   const reached = useRef<{ count: number; isLeft: boolean }>({ count: 0, isLeft: false });
   useEffect(() => {
     if (!goal || !target) return;
+    const isFirst = reached.current.count === 0;
     if (reached.current.count !== target.count) reached.current = { count: target.count, isLeft: false };
     if (reached.current.isLeft) return;
     isMoved.current = true;
     // Its neighbours stay in view.
     const [width, height] = [Math.max(1000, goal.width), Math.max(700, goal.height)];
-    void fitBounds({ x: goal.x + (goal.width - width) / 2, y: goal.y + (goal.height - height) / 2, width, height }, { padding: 0.08, duration: 500 });
+    void fitBounds({ x: goal.x + (goal.width - width) / 2, y: goal.y + (goal.height - height) / 2, width, height }, { padding: 0.08, duration: isFirst && startsAtBlock ? 0 : 500 });
   }, [target?.count, goal?.x, goal?.y, goal?.width, goal?.height]);
-  const grown = latest === undefined ? undefined : map?.blocks.get(latest);
+  const grown = latest === undefined ? undefined : map.blocks.get(latest);
   useEffect(() => {
     if (grown) void fitBounds(grown, { padding: 0.03, duration: 300 });
   }, [latest, grown?.x, grown?.y, grown?.width, grown?.height]);
@@ -232,23 +266,23 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
   const enter = ({ x, y, width, height }: Area) => {
     const window = frame.current;
     if (!window) return;
-    const zoom = Math.min(1.2, Math.max(FAR * 1.2, 0.92 * Math.min(window.clientWidth / width, window.clientHeight / height)));
-    void setCenter(x + width / 2, y + height / 2, { zoom, duration: 400 });
+    const zoom = Math.min(1.2, Math.max(READABLE, 0.92 * Math.min(window.clientWidth / width, window.clientHeight / height)));
+    // A box that does not fit is read from its corner.
+    const middle = (start: number, size: number, room: number) => start + Math.min(size, 0.92 * room / zoom) / 2;
+    void setCenter(middle(x, width, window.clientWidth), middle(y, height, window.clientHeight), { zoom, duration: 400 });
   };
   const choose = (cell: Area) => {
     onPlace?.({ id: cell.id, name: `${cell.place} of ${cell.name}` });
-    if (cell.count > 0) onArea?.({ id: cell.id, name: cell.name, place: cell.place, blocks: graph.nodes.filter((node) => map?.cellOf.get(node.id) === cell.id).map((node) => node.id) });
+    if (cell.count > 0) onArea?.({ id: cell.id, name: cell.name, place: cell.place, blocks: graph.nodes.filter((node) => map.cellOf.get(node.id) === cell.id).map((node) => node.id) });
   };
 
-  if (error) return <pre className="message" role="alert">{error}</pre>;
-  if (!map) return null;
   return (
     <div className="map" ref={frame} style={{ height: "100%" }}>
       <ReactFlow
-        nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: ROOM }} minZoom={0.02} maxZoom={3}
+        nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView={!before && !startsAtBlock} defaultViewport={before} fitViewOptions={{ padding: ROOM }} minZoom={0.02} maxZoom={3}
         nodesConnectable={design?.onConnect !== undefined} connectionMode={ConnectionMode.Loose} connectionRadius={40} deleteKeyCode={null} nodesDraggable={false}
         onConnect={({ source, target }) => design?.onConnect?.(source, target)} onlyRenderVisibleElements={pages.size === 0}
-        onInit={({ getZoom }) => zoom(getZoom())} onMove={(_, view) => zoom(view.zoom)}
+        onInit={({ getZoom }) => { zoom(getZoom()); setTimeout(() => setIsReady(true), 30); }} onMove={(_, view) => zoom(view.zoom)} onMoveEnd={(_, view) => { if (name !== undefined && isMoved.current) visited.set(name, view); }}
         onMoveStart={(event) => { if (event) { isMoved.current = true; reached.current.isLeft = true; } }}
         onNodeClick={(_, node) => {
           isMoved.current = true;
@@ -263,7 +297,7 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
         onEdgeClick={(_, edge) => { if (!isFar) onSelect({ type: "link", id: edge.id }); }}
         onPaneClick={() => onSelect(undefined)}
       >
-        <Background gap={24} /><Controls showInteractive={false} />
+        <Controls showInteractive={false} />
       </ReactFlow>
     </div>
   );

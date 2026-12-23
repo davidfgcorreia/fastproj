@@ -27,9 +27,9 @@ function List({ title, rows, empty, isTop, onChoose }: { title: string; /** Only
 }
 
 /** The code as a map of folders. A box is a folder, and the arrows say which folders it uses. */
-export function FilesView({ graph, onStarted }: { graph: Graph; onStarted: (run: Run) => void }) {
+export function FilesView({ graph, block, onStarted }: { graph: Graph; /** The file to go to first. */ block: string | undefined; onStarted: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
-  const [target, setTarget] = useState<{ ids: string[]; count: number }>();
+  const [target, setTarget] = useState<{ ids: string[]; count: number } | undefined>(block ? { ids: [block], count: 1 } : undefined);
   const live = useLivePages(noApp, true);
   const [showsHealth, setShowsHealth] = useState(false);
   const [health, setHealth] = useState<Health>();
@@ -42,6 +42,7 @@ export function FilesView({ graph, onStarted }: { graph: Graph; onStarted: (run:
     setSelection({ type: "node", id });
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
   };
+  useEffect(() => { if (block) goTo(block); }, [block]);
   const showAll = () => {
     setSelection(undefined);
     setTarget((old) => ({ ids: graph.nodes.map(({ id }) => id), count: (old?.count ?? 0) + 1 }));
@@ -82,7 +83,7 @@ export function FilesView({ graph, onStarted }: { graph: Graph; onStarted: (run:
           <button className="action" onClick={showAll}>Whole project</button>
         </div>
         {graph.nodes.length > 0
-          ? <MapCanvas graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} marked={marked} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
+          ? <MapCanvas name="files" graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} marked={marked} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
           : <p className="message">No source files found.</p>}
       </section>
       <aside key={selection && JSON.stringify([selection.type, file?.id, area?.id])}>

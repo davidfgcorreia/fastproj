@@ -116,7 +116,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         )}
         {review && graph?.nodes.length === 0 && <p className="message">There is nothing to show. No code was changed.</p>}
         {graph && graph.nodes.length > 0 && (
-          <MapCanvas graph={graph} drawn={drawn} after={after} live={live} selection={selection} onSelect={setSelection} target={target} trail={trail} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
+          <MapCanvas name={run.id} graph={graph} drawn={drawn} after={after} live={live} selection={selection} onSelect={setSelection} target={target} trail={trail} review={shown} onArea={(area) => setSelection({ type: "area", ...area })} />
         )}
       </section>
       {/* Hidden rather than removed, so a half-written message and open check output survive a look at a diff. */}

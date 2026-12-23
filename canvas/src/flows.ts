@@ -3,6 +3,8 @@ import type { GraphLink, GraphNode, NodeKind } from "./api";
 /** The columns of the map, from what the user sees to where the data is. */
 export const COLUMNS = ["page", "component", "endpoint", "table"] as const satisfies NodeKind[];
 export type Column = (typeof COLUMNS)[number];
+/** One, and several. */
+export const COLUMN_WORDS: Record<NodeKind, [string, string]> = { page: ["page", "pages"], component: ["component", "components"], endpoint: ["endpoint", "endpoints"], table: ["table", "tables"], module: ["file", "files"] };
 export const COLUMN_NAMES: Record<Column, string> = { page: "Pages", component: "Components", endpoint: "API", table: "Data" };
 
 const ACCOUNT = "Account";

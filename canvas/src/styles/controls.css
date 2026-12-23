@@ -1,12 +1,15 @@
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: default; }
 
-.action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 3px 12px; border: 1px solid var(--edge); border-radius: var(--round); background: var(--raised); box-shadow: var(--lift); font-size: 13.5px; font-weight: 540; line-height: 1.35; transition: background var(--quick), border-color var(--quick), color var(--quick); }
+.action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--edge); border-radius: var(--round); background: var(--raised); box-shadow: var(--lift); font-size: 13.5px; font-weight: 540; line-height: 1.35; white-space: nowrap; transition: background var(--quick), border-color var(--quick), color var(--quick), scale var(--quick); }
 .action:hover:not(:disabled) { background: var(--sunken); border-color: var(--muted); }
-.action:active:not(:disabled) { background: var(--line); box-shadow: none; }
+.action:active:not(:disabled) { scale: 0.98; box-shadow: none; }
 .action:disabled { color: var(--muted); background: none; border-color: var(--line); box-shadow: none; }
-.action:is([aria-expanded="true"], [aria-pressed="true"]) { background: var(--sunken); border-color: var(--ink); }
-.action.primary { background: var(--action); border-color: transparent; color: var(--on-action); font-weight: 600; }
+.action:is([aria-expanded="true"], [aria-pressed="true"]) { background: var(--sunken); }
+.action.plain { border-color: transparent; background: none; box-shadow: none; color: var(--muted); }
+.action.plain:hover:not(:disabled) { background: var(--sunken); color: var(--ink); }
+.action.plain small { color: var(--muted); font-weight: 420; }
+.action.primary { background: var(--action); border-color: transparent; color: var(--on-action); font-weight: 580; box-shadow: var(--lift), inset 0 1px 0 oklch(1 0 0 / 0.14); }
 .action.primary:hover:not(:disabled) { background: var(--action-lift); }
 .action.primary:disabled { background: var(--sunken); border-color: var(--line); color: var(--muted); }
 .action.danger { color: var(--removed); }
@@ -55,6 +58,31 @@ code.name { font-size: 0.88em; background: color-mix(in oklab, var(--ink) 7%, tr
 .log { max-height: 340px; }
 
 dialog { width: min(1280px, 94vw); max-height: 94vh; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
-dialog::backdrop { background: oklch(0.16 0.03 262 / 0.62); }
+dialog::backdrop { background: oklch(0.16 0.02 265 / 0.42); }
 dialog .row { justify-content: flex-start; margin: 0 0 8px; }
 :is(.more, .find ul) { background: var(--raised); border: 1px solid var(--line); border-radius: var(--round-large); box-shadow: var(--float); color: var(--ink); }
+
+/* Reads like text, and can be pressed */
+.link { padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 13.5px; font-weight: 520; }
+.link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--muted); font: 500 11px/1.5 var(--sans); }
+.glyph { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
+
+.options { display: grid; gap: 2px; }
+.options label { display: flex; align-items: start; gap: 10px; padding: 9px 10px; border-radius: var(--round); cursor: pointer; }
+.options label:hover { background: var(--sunken); }
+.options input { margin-top: 3px; }
+.options small { display: block; color: var(--muted); }
+
+dialog.palette { width: min(640px, 92vw); margin: 12vh auto auto; padding: 0; overflow: hidden; border-radius: 16px; animation: appear 160ms cubic-bezier(0.16, 1, 0.3, 1); }
+.palette .ask-for { display: flex; align-items: center; gap: 12px; padding: 0 16px 0 18px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.palette input { flex: 1; min-width: 0; height: 56px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font-size: 16px; }
+.palette ul { max-height: min(440px, 60vh); overflow: auto; margin: 0; padding: 8px; list-style: none; }
+.palette li { display: grid; grid-template-columns: 18px auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 9px 10px; border-radius: var(--round); cursor: pointer; }
+.palette li[aria-selected="true"] { background: var(--sunken); }
+.palette li > :first-child { justify-self: center; color: var(--muted); }
+.palette li span { overflow: hidden; max-width: 340px; font-weight: 540; text-overflow: ellipsis; white-space: nowrap; }
+.palette li small { overflow: hidden; color: var(--muted); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.palette > p { margin: 0; padding: 28px; text-align: center; }
+@keyframes appear { from { opacity: 0; translate: 0 -6px; scale: 0.985; } }

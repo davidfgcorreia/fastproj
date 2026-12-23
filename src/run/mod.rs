@@ -460,7 +460,7 @@ impl RunDir {
     }
 
     fn save_base_graph(&self, run: &Run, code: &Path) -> Result<()> {
-        self.save_analysis(run, &analyze(code)?)
+        self.save_analysis(run, &analyze(code)?.analysis)
     }
 
     fn save_analysis(&self, run: &Run, before: &Analysis) -> Result<()> {
@@ -483,7 +483,7 @@ impl RunDir {
     pub fn review(&self) -> Result<Review> {
         let run = self.run()?;
         ensure!(self.file(BASE_GRAPH).exists(), "the run is still being set up");
-        let after = analyze(&run.workspace)?.architecture;
+        let after = analyze(&run.workspace)?.architecture.clone();
         Ok(review::compare(self.base_graph(&run)?, after, review::diff(&run.workspace, &run.base)?))
     }
 
@@ -495,7 +495,7 @@ impl RunDir {
         }
         let mut seen: Seen = self.read(SEEN).unwrap_or_default();
         let tree = worktree::tree(&run)?;
-        let graph = analyze(&run.workspace)?.architecture;
+        let graph = analyze(&run.workspace)?.architecture.clone();
         let build = &build()?.1;
         let look = Look { at: now()?, tree: tree.clone(), build: build.clone(), graph: graph.clone() };
         match seen.latest.take() {

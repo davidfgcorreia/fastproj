@@ -1,5 +1,5 @@
-import { useRef } from "react";
 import { Icon } from "./Icons";
+import { Menu } from "./Menu";
 import type { Notifying, useNews } from "./news";
 import { go } from "./route";
 import type { Group, Task } from "./tasks";
@@ -15,25 +15,9 @@ function Item({ task: { title, note, route, id }, selected, onChoose }: { task: 
 }
 
 /** A button that opens a list of tasks. */
-function More({ id, text, tasks, selected }: { id: string; text: string; tasks: Task[]; selected: string | undefined }) {
-  const list = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  return (
-    <>
-      <button ref={button} className="action" popoverTarget={id}>{text}</button>
-      <div
-        id={id} popover="auto" ref={list} className="more"
-        onBeforeToggle={() => {
-          const { left = 0, right = 0, bottom = 0 } = button.current?.getBoundingClientRect() ?? {};
-          const isRight = left > window.innerWidth / 2;
-          Object.assign(list.current?.style ?? {}, { top: `${bottom + 6}px`, left: isRight ? "auto" : `${left}px`, right: isRight ? `${window.innerWidth - right}px` : "auto" });
-        }}
-      >
-        {tasks.map((task) => <Item key={task.id} task={task} selected={selected} onChoose={() => list.current?.hidePopover()} />)}
-      </div>
-    </>
-  );
-}
+const More = ({ text, tasks, selected }: { text: string; tasks: Task[]; selected: string | undefined }) => (
+  <Menu className="action plain" label={text}>{(close) => tasks.map((task) => <Item key={task.id} task={task} selected={selected} onChoose={close} />)}</Menu>
+);
 
 const BELL: Record<Notifying, string> = {
   on: "You are told on your desktop when a task needs you or is ready. Click to stop that.",
@@ -50,7 +34,7 @@ export function TaskBar({ tasks, news: { notifying, toggle }, selected, error }:
   return (
     <header>
       <div className="tasks" role="group" aria-label="Tasks">
-        {tasks?.length === finished.length && <span className="quiet">Nothing is waiting for you.</span>}
+        {tasks && tasks.length === finished.length && <span className="quiet">{finished.length > 0 ? "Nothing is waiting for you" : "No tasks yet"}</span>}
         {(["needs-you", "working", "ready"] as const).map((group) => {
           const own = tasks?.filter((task) => task.group === group) ?? [];
           // The one that is open stays in view.
@@ -61,14 +45,14 @@ export function TaskBar({ tasks, news: { notifying, toggle }, selected, error }:
             <section key={group} data-group={group} aria-label={GROUPS[group]}>
               <h2>{GROUPS[group]} <b>{own.length}</b></h2>
               {shown.map((task) => <Item key={task.id} task={task} selected={selected} />)}
-              {rest.length > 0 && <More id={`more-${group}`} text={`+${rest.length}`} tasks={rest} selected={selected} />}
+              {rest.length > 0 && <More text={`+${rest.length}`} tasks={rest} selected={selected} />}
             </section>
           );
         })}
       </div>
       {error && <span role="alert" title={error}>Could not read the runs</span>}
-      {finished.length > 0 && <More id="finished" text={`${finished.length} finished`} tasks={finished} selected={selected} />}
-      <button className="action only-icon" aria-label="Desktop notifications" aria-pressed={notifying === "on"} title={BELL[notifying]} disabled={notifying === "blocked"} onClick={() => void toggle()}>
+      {finished.length > 0 && <More text={`${finished.length} finished`} tasks={finished} selected={selected} />}
+      <button className="action plain only-icon" aria-label="Desktop notifications" aria-pressed={notifying === "on"} title={BELL[notifying]} disabled={notifying === "blocked"} onClick={() => void toggle()}>
         <Icon name={notifying === "on" ? "bell" : "bell-off"} />
       </button>
     </header>

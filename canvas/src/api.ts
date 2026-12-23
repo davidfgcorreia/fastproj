@@ -5,7 +5,8 @@ export type GraphNode = { id: string; kind: NodeKind; label: string; language: s
 export type Hop = Location & { symbol: string };
 export type GraphLink = { from: string; to: string; kind: LinkKind; certainty: "proven" | "guessed"; evidence: Hop[]; /** The function behind it, when many blocks go through that. */ shared?: string };
 export type Graph = { nodes: GraphNode[]; links: GraphLink[]; unresolved: (Location & { expression: string })[] };
-export type Analysis = { repo: string; architecture: Graph; modules: Graph };
+/** `mark` changes when the code does. */
+export type GraphReply = { kind: "architecture" | "modules"; repo: string; mark: string; graph: Graph };
 export type Excerpt = { start: number; lines: string[] };
 
 /** `to-add` and `to-change` are what a design wants while agents still work on it. */
@@ -161,11 +162,26 @@ const request = async <T>(url: string, init?: RequestInit) => (await send(url, i
 const post = <T>(url: string, body?: object) =>
   request<T>(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
-export const fetchAnalysis = () => request<Analysis>("/api/analysis");
+/** What is asked again and again. The same answer gives the same object, so that nothing is drawn again. */
+const answers = new Map<string, { text: string; value: unknown }>();
+async function again<T>(url: string): Promise<T> {
+  const text = await (await send(url)).text();
+  const known = answers.get(url);
+  if (known?.text === text) return known.value as T;
+  const value = JSON.parse(text) as T;
+  answers.set(url, { text, value });
+  return value;
+}
+
+/** What the server remembers. With `after`, the code as it is now, or nothing when that is the same. */
+export async function fetchGraph(kind: GraphReply["kind"], after?: string): Promise<GraphReply | undefined> {
+  const response = await send(`/api/${kind}${after === undefined ? "" : `?${new URLSearchParams({ after })}`}`);
+  return response.status === 204 ? undefined : { ...(await response.json() as Omit<GraphReply, "kind">), kind };
+}
 export const fetchExcerpt = ({ file, line }: Location) =>
   request<Excerpt>(`/api/source?${new URLSearchParams({ file, line: String(line) })}`);
 export const fetchReach = (block: string) => request<Reached[]>(`/api/reach?${new URLSearchParams({ block })}`);
-export const fetchRuns = () => request<Run[]>("/api/runs");
+export const fetchRuns = () => again<Run[]>("/api/runs");
 export const fetchReview = (id: string) => request<Review>(`/api/runs/${id}/review`);
 export const lookAt = (id: string) => post<News | null>(`/api/runs/${id}/seen`);
 export const fetchResults = (id: string) => request<Results>(`/api/runs/${id}/report`);
@@ -214,7 +230,7 @@ export type Feature = {
 const change = <T>(method: string, url: string, body?: object) =>
   request<T>(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
 const feature = (id: string) => `/api/features/${id}`;
-export const fetchFeatures = () => request<Feature[]>("/api/features");
+export const fetchFeatures = () => again<Feature[]>("/api/features");
 export const fetchFeature = (id: string) => request<Feature>(feature(id));
 export const createFeature = () => post<Feature>("/api/features");
 export const saveDesign = (id: string, design: Design) => change<Feature>("PUT", feature(id), design);

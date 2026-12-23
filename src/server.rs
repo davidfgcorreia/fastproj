@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
-    analyze::{Analysis, analyze},
+    analyze::{analyze, memory},
     assistant::{self, Answer},
     config::Config,
     design::{Block, Design},
@@ -30,8 +30,9 @@ use crate::{
     findings::Status,
     front::BLANK,
     gallery::{self, Pictures},
+    git::git,
     github::{self, OpenRequest, Order, Plan, PullRequest},
-    graph::{Graph, NodeId},
+    graph::{Certainty, Graph, LinkKey, Node, NodeId},
     health::{Health, examine},
     local::{self, MergePlan, Work},
     point::{self, Page, Picture},
@@ -41,7 +42,7 @@ use crate::{
     report::{Shot, Side},
     review::{News, Review},
     rules::{self, Break, Rule, Rules, Suggestion},
-    run::{ActivityPage, Measure, Measured, Options, Results, Run, RunDir, Runs, Way},
+    run::{ActivityPage, Measure, Measured, Options, Results, Run, RunDir, Runs, State as RunState, Way},
     setup::{self, Trial},
 };
 
@@ -61,8 +62,8 @@ pub struct Project {
     previews: Mutex<HashMap<String, Arc<Mutex<Option<Preview>>>>>,
     /// Only one trial at a time, because they share a checkout.
     setup: Mutex<()>,
-    /// The graph that the user looks at.
-    graph: Mutex<Option<Graph>>,
+    /// The last answer about the health of the code, and which code and history it is about.
+    health: Mutex<Option<(String, Health)>>,
     gallery: Mutex<Tour>,
 }
 
@@ -84,7 +85,7 @@ impl Project {
             runs,
             previews: Mutex::default(),
             setup: Mutex::default(),
-            graph: Mutex::default(),
+            health: Mutex::default(),
             gallery: Mutex::default(),
             root,
             data: data.to_owned(),
@@ -117,6 +118,17 @@ pub async fn serve(project: Project, port: u16) -> Result<()> {
     for feature in project.features.list()? {
         tokio::spawn(project.features.clone().drive(feature.id));
     }
+    if let Err(error) = memory::remember_in(project.data.join("known")) {
+        eprintln!("Starts will be slower: {error:#}");
+    }
+    // Before the page asks for it.
+    let (root, runs) = (project.root.clone(), project.runs.clone());
+    tokio::task::spawn_blocking(move || {
+        analyze(&root)?;
+        // The newest that wait for the user are what they open next.
+        let is_open = |run: &RunDir| run.run().is_ok_and(|run| run.state == RunState::Ready && !run.is_merged);
+        runs.list()?.iter().filter(|run| is_open(run)).take(4).try_for_each(|run| run.review().map(drop))
+    });
     let key = project.key()?;
     println!("Open http://{}/#key={key}", listener.local_addr()?);
     axum::serve(listener, router(project, key)).with_graceful_shutdown(stop_signal()).await?;
@@ -138,7 +150,8 @@ async fn stop_signal() {
 /// `key` is known to the user's browser only. An app in a preview can reach this server too, but must not use it.
 pub fn router(project: Project, key: String) -> Router {
     let api = Router::new()
-        .route("/api/analysis", get(analysis))
+        .route("/api/architecture", get(architecture))
+        .route("/api/modules", get(modules))
         .route("/api/source", get(source))
         .route("/api/reach", get(reach))
         .route("/api/gallery", get(show_gallery).post(make_gallery))
@@ -214,22 +227,75 @@ fn is_local(headers: &HeaderMap) -> bool {
         && header(header::ORIGIN).is_none_or(|origin| origin == format!("http://{host}"))
 }
 
-#[derive(Serialize)]
-struct AnalysisReply {
-    repo: String,
-    #[serde(flatten)]
-    analysis: Analysis,
+/// Asks for the graph of the user's code.
+#[derive(Deserialize)]
+struct Asked {
+    /// The `mark` of what the page shows. The answer is empty when that is still right.
+    after: Option<String>,
 }
 
-async fn analysis(State(project): State<Arc<Project>>) -> Result<Json<AnalysisReply>, Failure> {
-    let repo = project.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let work = move || -> anyhow::Result<Analysis> {
-        let analysis = analyze(&project.root)?;
-        *project.graph.lock().unwrap_or_else(PoisonError::into_inner) = Some(analysis.architecture.clone());
-        Ok(analysis)
+#[derive(Serialize)]
+struct GraphReply<'a, G> {
+    repo: &'a str,
+    mark: &'a str,
+    graph: G,
+}
+
+/// A graph of files without where in them each link is. That is most of its size, and nothing shows it.
+#[derive(Serialize)]
+struct Outline<'a> {
+    nodes: &'a [Node],
+    links: Vec<OutlineLink<'a>>,
+    unresolved: [(); 0],
+}
+
+#[derive(Serialize)]
+struct OutlineLink<'a> {
+    #[serde(flatten)]
+    key: &'a LinkKey,
+    certainty: Certainty,
+    evidence: [(); 0],
+}
+
+impl<'a> Outline<'a> {
+    fn of(graph: &'a Graph) -> Self {
+        let links = graph.links.iter();
+        let links = links.map(|link| OutlineLink { key: &link.key, certainty: link.certainty, evidence: [] }).collect();
+        Self { nodes: &graph.nodes, links, unresolved: [] }
+    }
+}
+
+/// The first answer is what is remembered, so that the page has something to show at once. Then the page asks again with
+/// `after`, and that answer is always about the code as it is now.
+async fn graph(project: Arc<Project>, asked: Asked, is_files: bool) -> Result<Response, Failure> {
+    let work = move || -> Result<Response> {
+        let known = match &asked.after {
+            None => memory::latest(&project.root).map_or_else(|| analyze(&project.root), Ok)?,
+            Some(shown) => {
+                let known = analyze(&project.root)?;
+                if known.mark == *shown {
+                    return Ok(StatusCode::NO_CONTENT.into_response());
+                }
+                known
+            }
+        };
+        let repo = &*project.root.file_name().unwrap_or_default().to_string_lossy();
+        let mark = &known.mark;
+        Ok(if is_files {
+            Json(GraphReply { repo, mark, graph: Outline::of(&known.modules) }).into_response()
+        } else {
+            Json(GraphReply { repo, mark, graph: &known.architecture }).into_response()
+        })
     };
-    let analysis = tokio::task::spawn_blocking(work).await.context("analysis stopped")??;
-    Ok(Json(AnalysisReply { repo, analysis }))
+    Ok(tokio::task::spawn_blocking(work).await.context("analysis stopped")??)
+}
+
+async fn architecture(State(project): State<Arc<Project>>, Query(asked): Query<Asked>) -> Result<Response, Failure> {
+    graph(project, asked, false).await
+}
+
+async fn modules(State(project): State<Arc<Project>>, Query(asked): Query<Asked>) -> Result<Response, Failure> {
+    graph(project, asked, true).await
 }
 
 #[derive(Deserialize)]
@@ -243,13 +309,8 @@ async fn reach(
     Query(query): Query<ReachQuery>,
 ) -> Result<Json<Vec<Reached>>, Failure> {
     let work = move || -> anyhow::Result<Vec<Reached>> {
-        let mut graph = project.graph.lock().unwrap_or_else(PoisonError::into_inner);
-        // A tab can stay open while fastproj starts again.
-        let graph = match &mut *graph {
-            Some(graph) => graph,
-            none => none.insert(analyze(&project.root)?.architecture),
-        };
-        Ok(reached(graph.links.iter(), &[query.block]))
+        let known = memory::latest(&project.root).map_or_else(|| analyze(&project.root), Ok)?;
+        Ok(reached(known.architecture.links.iter(), &[query.block]))
     };
     Ok(Json(tokio::task::spawn_blocking(work).await.context("analysis stopped")??))
 }
@@ -311,7 +372,7 @@ async fn make_gallery(State(project): State<Arc<Project>>) -> StatusCode {
     }
     tokio::task::spawn_blocking(move || {
         let work = || -> Result<()> {
-            let graph = analyze(&project.root)?.architecture;
+            let known = analyze(&project.root)?;
             let folder = gallery::folder(&project.root, project.runs.folder())?;
             let demo = project.runs.demo();
             let (app, browser) = {
@@ -319,7 +380,7 @@ async fn make_gallery(State(project): State<Arc<Project>>) -> StatusCode {
                 gallery::start(&project.root, project.runs.folder(), "gallery", demo.as_ref())?
             };
             let browser = browser.context("install Chrome or Chromium to see the components")?;
-            gallery::make(&app, browser, &graph, &folder).map(drop)
+            gallery::make(&app, browser, &known.architecture, &folder).map(drop)
         };
         let done = work();
         set(&project, done.map_or_else(|error| Tour::Failed(format!("{error:#}")), |()| Tour::Idle));
@@ -615,9 +676,21 @@ async fn continue_run(
     Ok(Json(RunView::of(&run)?))
 }
 
-async fn health(State(project): State<Arc<Project>>) -> Result<Json<Health>, Failure> {
-    let work = move || examine(&project.root, &analyze(&project.root)?);
-    Ok(Json(tokio::task::spawn_blocking(work).await??))
+async fn health(State(project): State<Arc<Project>>) -> Result<Response, Failure> {
+    let work = move || -> Result<Response> {
+        let mut last = project.health.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = analyze(&project.root)?;
+        let commit = git(&project.root, &["rev-parse", "HEAD"]).unwrap_or_default();
+        let about = format!("{} {commit}", known.mark);
+        if let Some((_, health)) = last.as_ref().filter(|(was_about, _)| *was_about == about) {
+            return Ok(Json(health).into_response());
+        }
+        let health = examine(&project.root, &known)?;
+        let reply = Json(&health).into_response();
+        *last = Some((about, health));
+        Ok(reply)
+    };
+    Ok(tokio::task::spawn_blocking(work).await??)
 }
 
 /// Something small for one agent, without a design on the map.
@@ -1037,8 +1110,13 @@ async fn mark_finding(
 async fn canvas(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
+    // The names of assets have a hash of their content in them.
+    let keep = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
     match Canvas::get(path) {
-        Some(file) => ([(header::CONTENT_TYPE, file.metadata.mimetype().to_owned())], file.data).into_response(),
+        Some(file) => {
+            let kind = file.metadata.mimetype().to_owned();
+            ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, keep.to_owned())], file.data).into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

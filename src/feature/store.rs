@@ -246,9 +246,9 @@ impl Features {
         let busy = Busy(self, id);
         let work = || -> Result<Vec<NodeId>> {
             let feature = self.get(id)?;
-            let graph = analyze(&self.root)?.architecture;
+            let analysis = analyze(&self.root)?;
             let Idea { reply, questions, design, redraw, cost_usd } =
-                assistant::talk(&self.root, &graph, &feature.design, &feature.chat)?;
+                assistant::talk(&self.root, &analysis.architecture, &feature.design, &feature.chat)?;
             self.update(id, |feature| {
                 feature.cost_usd += cost_usd;
                 feature.chat.push(Message { is_user: false, text: reply, about: None, questions });

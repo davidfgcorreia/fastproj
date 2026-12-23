@@ -54,13 +54,14 @@ const GAP = 60;
 const TILE_GAP = 14;
 
 /** Every folder as a box with its files, in one row for each project. What uses others is on the left. */
-export async function folderMap({ nodes, links }: { nodes: GraphNode[]; links: GraphLink[] }): Promise<Matrix> {
+export function folderMap({ nodes, links }: { nodes: GraphNode[]; links: GraphLink[] }): Matrix {
   const found = foldersOf(nodes.map((node) => node.location.file));
   const members = new Map<string, GraphNode[]>();
   const cellOf = new Map<string, string>();
   for (const node of nodes) {
     const folder = found.get(node.location.file) ?? "";
-    members.set(folder, [...(members.get(folder) ?? []), node]);
+    const own = members.get(folder);
+    if (own) own.push(node); else members.set(folder, [node]);
     cellOf.set(node.id, `cell:${folder}`);
   }
   const uses = new Map<string, { out: number; in: number }>();

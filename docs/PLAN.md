@@ -149,3 +149,16 @@ All seven are built, in this order.
 5. **Project health.** The map marks files that change often, code without tests, circles between folders and code that nothing uses. Each one can become a ticket.
 6. **Point at the live page.** Click an element of the running app and say what should change. The agent gets the element, a picture and the component.
 7. **Several attempts.** Agents try the same goal in different ways, also to optimise something that is measured. They are compared side by side, and one is kept.
+
+## Chosen on 2026-12-23, second round
+
+Built in this order. Each one is tested and committed before the next. Speed is measured before and after on the template and on dub.
+
+1. **Speed.** Opening the app, the map, a review and moving around must feel instant.
+2. **Easier to use, and a better design.** Every page is understandable without explanation, and looks like the product of a large company.
+3. **Automatic optimiser.** Improves one number round after round, each round from the best result so far.
+4. **Combine attempts.** Takes the design of one and the speed of another.
+5. **Learn from reviews.** Comments that repeat become suggested rules.
+6. **Missing tests.** Agents write tests for the riskiest code that *Health* finds.
+7. **Speed history.** Page speed and size over time, and which change made it slower.
+8. **Explain this project.** A guided tour of the map.

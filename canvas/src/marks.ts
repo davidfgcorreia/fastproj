@@ -22,6 +22,8 @@ export const MARKS = ["added", "changed", "removed", "problem", "reached", "busy
 
 const MARK_OF: Partial<Record<Change, Mark>> = { added: "added", "to-add": "added", changed: "changed", "to-change": "changed", removed: "removed" };
 
+export const markOf = (change: Change | undefined) => change && MARK_OF[change];
+
 /** The problems found in the code of a block. */
 export const findingsIn = ({ location, end, parts = [] }: GraphNode, findings: Finding[]) => findings.filter(({ file, line }) => (
   [{ ...location, end }, ...parts].some((part) => file === part.file && line >= part.line && line <= part.end)

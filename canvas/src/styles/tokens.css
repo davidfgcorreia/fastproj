@@ -1,30 +1,27 @@
 /*
- * The look of fastproj, after a land-use plan: every kind of block has its own ink, and only what matters is inked.
+ * The look of fastproj: white surfaces, thin lines, one ink. Colour only says what a block is, or what happened to it.
  * Hues are taken once. Blue, teal, violet and magenta say what a block is. Green, amber and red say what happened to it.
  */
 :root {
   color-scheme: light dark;
 
-  /* Paper and ink */
-  --ground: light-dark(oklch(0.957 0.005 262), oklch(0.185 0.014 262));
-  --surface: light-dark(oklch(0.995 0.001 262), oklch(0.228 0.016 262));
-  --raised: light-dark(oklch(1 0 0), oklch(0.275 0.018 262));
-  --sunken: light-dark(oklch(0.968 0.004 262), oklch(0.198 0.015 262));
-  --ink: light-dark(oklch(0.245 0.032 262), oklch(0.935 0.008 262));
-  --muted: light-dark(oklch(0.485 0.022 262), oklch(0.715 0.018 262));
-  --line: light-dark(oklch(0.905 0.007 262), oklch(0.315 0.018 262));
-  --edge: light-dark(oklch(0.82 0.012 262), oklch(0.42 0.02 262));
+  /* Surfaces, from the lowest to the highest */
+  --ground: light-dark(oklch(0.978 0.002 265), oklch(0.165 0.006 265));
+  --surface: light-dark(oklch(1 0 0), oklch(0.195 0.007 265));
+  --raised: light-dark(oklch(1 0 0), oklch(0.235 0.009 265));
+  --sunken: light-dark(oklch(0.967 0.003 265), oklch(0.26 0.01 265));
+  --ink: light-dark(oklch(0.21 0.014 265), oklch(0.95 0.004 265));
+  --muted: light-dark(oklch(0.505 0.016 265), oklch(0.7 0.012 265));
+  --line: light-dark(oklch(0.922 0.004 265), oklch(0.285 0.009 265));
+  --edge: light-dark(oklch(0.865 0.007 265), oklch(0.37 0.012 265));
 
-  /* The page bar is the one dark area, in both themes */
-  --rail: light-dark(oklch(0.262 0.048 262), oklch(0.16 0.026 262));
-  --rail-ink: light-dark(oklch(0.835 0.022 262), oklch(0.76 0.018 262));
-  --rail-lift: light-dark(oklch(0.36 0.056 262), oklch(0.265 0.022 262));
+  --rail: light-dark(oklch(0.978 0.002 265), oklch(0.165 0.006 265));
 
   /* What the user acts on */
-  --action: light-dark(oklch(0.262 0.048 262), oklch(0.935 0.008 262));
-  --action-lift: light-dark(oklch(0.36 0.062 262), oklch(1 0 0));
-  --on-action: light-dark(oklch(0.99 0 0), oklch(0.2 0.02 262));
-  --focus: light-dark(oklch(0.54 0.2 264), oklch(0.74 0.13 262));
+  --action: light-dark(oklch(0.225 0.016 265), oklch(0.95 0.004 265));
+  --action-lift: light-dark(oklch(0.335 0.02 265), oklch(1 0 0));
+  --on-action: light-dark(oklch(0.99 0 0), oklch(0.19 0.01 265));
+  --focus: light-dark(oklch(0.54 0.215 264), oklch(0.72 0.145 262));
 
   /* What a block is */
   --page: light-dark(oklch(0.5 0.155 256), oklch(0.78 0.11 253));
@@ -43,11 +40,12 @@
   --changed-badge: light-dark(oklch(0.815 0.15 78), oklch(0.83 0.135 80));
   --on-changed-badge: oklch(0.27 0.06 62);
 
-  --round: 7px;
-  --round-large: 11px;
-  --lift: 0 1px 2px light-dark(oklch(0.3 0.04 262 / 0.09), oklch(0 0 0 / 0.3));
-  --float: 0 12px 32px -8px light-dark(oklch(0.25 0.05 262 / 0.24), oklch(0 0 0 / 0.6)), 0 2px 6px light-dark(oklch(0.25 0.05 262 / 0.08), oklch(0 0 0 / 0.3));
-  --quick: 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --round: 8px;
+  --round-large: 12px;
+  --lift: 0 1px 2px light-dark(oklch(0.2 0.02 265 / 0.06), oklch(0 0 0 / 0.35));
+  --rise: 0 1px 2px light-dark(oklch(0.2 0.02 265 / 0.05), oklch(0 0 0 / 0.3)), 0 6px 16px -6px light-dark(oklch(0.2 0.03 265 / 0.12), oklch(0 0 0 / 0.5));
+  --float: 0 20px 48px -12px light-dark(oklch(0.2 0.03 265 / 0.22), oklch(0 0 0 / 0.7)), 0 4px 12px -2px light-dark(oklch(0.2 0.03 265 / 0.08), oklch(0 0 0 / 0.4));
+  --quick: 150ms cubic-bezier(0.16, 1, 0.3, 1);
 
   --sans: "Mona Sans Variable", system-ui, sans-serif;
   --mono: "JetBrains Mono Variable", ui-monospace, monospace;

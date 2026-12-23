@@ -1,7 +1,7 @@
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path, process::Command, sync::Arc};
 
 use fastproj::{
-    analyze::{Analysis, analyze},
+    analyze::{Analysis, analyze, memory::Known},
     graph::{Certainty, Graph, LinkKey, LinkKind},
 };
 use serde::Deserialize;
@@ -38,7 +38,7 @@ fn truth_of(repo: &str) -> Truth {
     truth
 }
 
-fn shop() -> Analysis {
+fn shop() -> Arc<Known> {
     analyze(Path::new(SHOP)).unwrap()
 }
 
@@ -57,7 +57,7 @@ fn finds_exactly_the_links_in_the_answer_key() {
 
 #[test]
 fn shows_endpoints_that_nothing_calls() {
-    let graph = shop().architecture;
+    let graph = shop().architecture.clone();
     let unlinked: Vec<_> = graph
         .nodes
         .iter()
@@ -69,7 +69,7 @@ fn shows_endpoints_that_nothing_calls() {
 
 #[test]
 fn ignores_requests_in_comments() {
-    let json = serde_json::to_string(&shop()).unwrap();
+    let json = serde_json::to_string(&shop().analysis).unwrap();
     for text in truth().must_not_appear {
         assert!(!json.contains(&text), "{text}");
     }
@@ -80,6 +80,7 @@ fn reports_browser_requests_whose_path_is_only_known_at_runtime() {
     let found: Vec<_> = shop()
         .architecture
         .unresolved
+        .clone()
         .into_iter()
         .map(|call| RuntimePath { file: call.location.file, expression: call.expression.replace('`', "") })
         .collect();
@@ -91,6 +92,7 @@ fn marks_a_link_as_guessed_when_the_host_is_only_known_at_runtime() {
     let guessed: Vec<_> = shop()
         .architecture
         .links
+        .clone()
         .into_iter()
         .filter(|link| link.certainty == Certainty::Guessed)
         .map(|link| (link.key.to.to_string(), link.key.kind))
@@ -128,7 +130,7 @@ fn a_link_disappears_when_its_code_is_removed() {
 #[test]
 fn a_table_covers_all_lines_of_its_definition() {
     let lines = |repo: &str, label: &str| {
-        let nodes = analyze(Path::new(repo)).unwrap().architecture.nodes;
+        let nodes = analyze(Path::new(repo)).unwrap().architecture.nodes.clone();
         let node = nodes.into_iter().find(|node| node.id.to_string() == format!("table:{label}")).unwrap();
         let text = fs::read_to_string(Path::new(repo).join(&node.location.file)).unwrap();
         text.lines().nth(node.end as usize - 1).unwrap().trim().to_owned()
@@ -150,7 +152,7 @@ fn a_table_includes_the_classes_its_columns_come_from() {
          class ItemCreate(ItemBase):\n    pass\n\nclass Item(ItemBase, table=True):\n    id: int\n",
     );
     assert!(Command::new("git").args(["init", "-q"]).current_dir(repo.path()).status().unwrap().success());
-    let nodes = analyze(repo.path()).unwrap().architecture.nodes;
+    let nodes = analyze(repo.path()).unwrap().architecture.nodes.clone();
     let table = nodes.iter().find(|node| node.id.to_string() == "table:item").unwrap();
     let parts: Vec<_> = table.parts.iter().map(|p| (p.location.file.as_str(), p.location.line, p.end)).collect();
     // `ItemCreate` only describes what a request holds.
@@ -222,7 +224,7 @@ fn graph_of(files: &[(&str, &str)]) -> Graph {
         fs::write(path, text).unwrap();
     }
     assert!(Command::new("git").args(["init", "-q"]).current_dir(repo.path()).status().unwrap().success());
-    analyze(repo.path()).unwrap().architecture
+    analyze(repo.path()).unwrap().architecture.clone()
 }
 
 /// `target certainty` for every link that starts at a block.

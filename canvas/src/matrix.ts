@@ -26,10 +26,15 @@ const LEAST: Size = { width: 260, height: 130 };
 
 const cellId = (flow: string, column: Column) => `cell:${flow}:${column}`;
 
+/** How wide the map should be for its height, and the shapes of boxes to try for that. */
+const WINDOW = 1.3;
+const SHAPES = [1.4, 2, 3, 4.5, 7, 12];
+
 /** One row for each flow, one column for each kind of block, and the links of a cell inside of it. Empty cells are places to design in. */
-export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, sizeOf: (node: GraphNode) => Size, hasEmptyCells = false): Promise<Matrix> {
+export function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, sizeOf: (node: GraphNode) => Size, hasEmptyCells = false): Matrix {
   const flowOf = flows(graph);
   const members = new Map<string, GraphNode[]>();
+  const linksOf = new Map<string, GraphLink[]>();
   const cellOf = new Map<string, string>();
   const counts = new Map<string, number>();
   for (const node of graph.nodes) {
@@ -37,19 +42,35 @@ export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, 
     const column = COLUMNS.find((column) => column === node.kind);
     if (!column) continue;
     const id = cellId(flow, column);
-    members.set(id, [...(members.get(id) ?? []), node]);
+    const own = members.get(id);
+    if (own) own.push(node); else members.set(id, [node]);
     cellOf.set(node.id, id);
     counts.set(flow, (counts.get(flow) ?? 0) + 1);
   }
+  for (const link of graph.links) {
+    const id = cellOf.get(link.from);
+    if (!id || id !== cellOf.get(link.to)) continue;
+    const own = linksOf.get(id);
+    if (own) own.push(link); else linksOf.set(id, [link]);
+  }
   const last = (flow: string) => [SHARED, OTHER].indexOf(flow);
   const names = [...counts.keys()].sort((a, b) => last(a) - last(b) || (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b));
-  // Many rows make a map tall, so their boxes get wider.
-  const shape = Math.min(8, Math.max(1.4, names.length / 7));
-  const inside = new Map(await Promise.all([...members].map(async ([id, nodes]) => {
-    const links = graph.links.filter((link) => link.from !== link.to && cellOf.get(link.from) === id && cellOf.get(link.to) === id);
-    const boxes = await layout(nodes.map((node) => ({ id: node.id, ...sizeOf(node) })), links, shape);
-    return [id, boxes] as const;
-  })));
+  // Many rows make a map tall, so their boxes get wider until it fills a window.
+  let best: Matrix | undefined;
+  for (const shape of SHAPES) {
+    best = arranged(sizeOf, hasEmptyCells, { shape, names, members, linksOf, cellOf, counts });
+    const [width, height] = [Math.max(...best.rows.map((row) => row.width), 1), Math.max(...best.rows.map((row) => row.y + row.height), 1)];
+    if (width / height >= WINDOW) break;
+  }
+  return best ?? { rows: [], columns: [], cells: [], blocks: new Map(), cellOf };
+}
+
+type Parts = { shape: number; names: string[]; members: Map<string, GraphNode[]>; linksOf: Map<string, GraphLink[]>; cellOf: Map<string, string>; counts: Map<string, number> };
+
+function arranged(sizeOf: (node: GraphNode) => Size, hasEmptyCells: boolean, { shape, names, members, linksOf, cellOf, counts }: Parts): Matrix {
+  const inside = new Map([...members].map(([id, nodes]) => (
+    [id, layout(nodes.map((node) => ({ id: node.id, ...sizeOf(node) })), linksOf.get(id) ?? [], shape)] as const
+  )));
   const sizes = new Map([...inside].map(([id, boxes]) => {
     const all = [...boxes.values()];
     return [id, {
