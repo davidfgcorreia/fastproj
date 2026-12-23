@@ -1,3 +1,5 @@
+import { newsIn } from "../src/news";
+import type { Task } from "../src/tasks";
 import { expect, test } from "bun:test";
 import type { Activity, Change, Design, Graph, GraphLink, GraphNode, NodeKind, Run, State } from "../src/api";
 import { addBlock, changeBlock, connect, editBlock, nameProblem, planned, removeBlock } from "../src/design/model";
@@ -185,4 +187,12 @@ test("a box says what changed in it, and which blocks can notice that", () => {
   const areas = new Map([["page:a", "one"], ["page:b", "one"], ["page:c", "one"], ["page:d", "two"]]);
   const finding = { file: "b.ts", line: 4, severity: "bug", title: "", why: "", fix: "", status: "open" } as const;
   expect([...marksOf(nodes, areas, [finding], new Set(["page:b", "page:c"]))]).toEqual([["one", { added: 1, changed: 1, problem: 1, reached: 1 }]]);
+});
+
+test("news is what became ready or needs the user since the last look", () => {
+  const task = (id: string, group: Task["group"], note = ""): Task => ({ id, title: id, group, note, created: 0, route: { type: "run", id } });
+  const before = [task("a", "working"), task("b", "needs-you", "Ticket 1"), task("c", "ready"), task("d", "needs-you", "same")];
+  const now = [task("a", "ready"), task("b", "needs-you", "Ticket 2"), task("c", "ready"), task("d", "needs-you", "same"), task("e", "working"), task("f", "needs-you")];
+  expect(newsIn(before, now).map(({ id }) => id)).toEqual(["a", "b", "f"]);
+  expect(newsIn(now, now)).toEqual([]);
 });

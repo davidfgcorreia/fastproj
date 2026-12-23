@@ -137,3 +137,15 @@ Decided with the user on 2026-12-22.
 - **Files** is a map like Architecture: each folder is a box with arrows to the folders it uses. Zooming in shows its files, and a click on a file its code.
 - **A review** opens on the whole project as boxes of modules. Boxes with changes have icons with counts: added, changed, removed, problems found. The others are faded. Zooming in shows the blocks.
 - The sidebar on the right of a review has the demo, how to check it by hand, the problems found, checks and benchmarks. The buttons to decide are always in view at the bottom.
+
+## Chosen on 2026-12-23
+
+Built in this order. Each one is tested and committed before the next.
+
+1. **Tell me when I'm needed.** A desktop notification when an agent has a question, is stuck or is done. A click opens the page.
+2. **What is new since I last looked.** A review that is opened again marks only what changed since the last visit, on the map and in the code.
+3. **Follow the data.** Choose a page or a table and see the whole path, step by step, with the code of each step.
+4. **Project rules.** Rules about which code may use which, checked on every run. An agent has to fix what breaks them. Rules can be suggested from the code.
+5. **Project health.** The map marks files that change often, code without tests, circles between folders and code that nothing uses. Each one can become a ticket.
+6. **Point at the live page.** Click an element of the running app and say what should change. The agent gets the element, a picture and the component.
+7. **Several attempts.** Agents try the same goal in different ways, also to optimise something that is measured. They are compared side by side, and one is kept.

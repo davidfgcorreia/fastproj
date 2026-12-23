@@ -11,6 +11,8 @@ const SHAPES = {
   play: <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" />,
   pause: <path d="M8.5 6v12M15.5 6v12" />,
   enlarge: <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />,
+  bell: <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4" />,
+  "bell-off": <path d="M6 16.5V11a6 6 0 0 1 9.5-4.9M18 11v5.5l1.5 2H8M10 21h4M4 4l16 16" />,
   added: <path d="M12 5v14M5 12h14" />,
   changed: <path d="m4 20 1-4.5L16 4.5a2.1 2.1 0 0 1 3 3L8.5 18.5z" />,
   removed: <path d="M5 12h14" />,

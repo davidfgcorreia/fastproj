@@ -1,4 +1,6 @@
 import { useRef } from "react";
+import { Icon } from "./Icons";
+import type { Notifying, useNews } from "./news";
 import { go } from "./route";
 import type { Group, Task } from "./tasks";
 
@@ -33,11 +35,17 @@ function More({ id, text, tasks, selected }: { id: string; text: string; tasks: 
   );
 }
 
+const BELL: Record<Notifying, string> = {
+  on: "You are told on your desktop when a task needs you or is ready. Click to stop that.",
+  off: "Tell me on my desktop when a task needs me or is ready",
+  blocked: "Your browser does not let this page notify you. Allow it in the settings of the page.",
+};
+
 /** More than this of one kind go behind a button, so that every kind stays in view. */
 const SHOWN = 2;
 
 /** What is going on. Pages are in the sidebar, so this only has work. */
-export function TaskBar({ tasks, selected, error }: { tasks: Task[] | undefined; selected: string | undefined; error: string | undefined }) {
+export function TaskBar({ tasks, news: { notifying, toggle }, selected, error }: { tasks: Task[] | undefined; news: ReturnType<typeof useNews>; selected: string | undefined; error: string | undefined }) {
   const finished = tasks?.filter(({ group }) => group === "finished") ?? [];
   return (
     <header>
@@ -60,6 +68,9 @@ export function TaskBar({ tasks, selected, error }: { tasks: Task[] | undefined;
       </div>
       {error && <span role="alert" title={error}>Could not read the runs</span>}
       {finished.length > 0 && <More id="finished" text={`${finished.length} finished`} tasks={finished} selected={selected} />}
+      <button className="action only-icon" aria-label="Desktop notifications" aria-pressed={notifying === "on"} title={BELL[notifying]} disabled={notifying === "blocked"} onClick={() => void toggle()}>
+        <Icon name={notifying === "on" ? "bell" : "bell-off"} />
+      </button>
     </header>
   );
 }

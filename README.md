@@ -24,7 +24,7 @@ Open the address it prints. The address holds a key, so that only your browser c
 
 fastproj, its agents and their checks together use at most 75% of your processor. Change that with `--cpu 50`, or turn it off with `--cpu 100`. The limit needs systemd. Without it, fastproj says so when it starts.
 
-The pages are on the left. The bar on top shows every task by its state: what needs you comes first, then what is being worked on, what is ready for you, and what is finished.
+The pages are on the left. The bar on top shows every task by its state: what needs you comes first, then what is being worked on, what is ready for you, and what is finished. Press the bell to be told on your desktop when a task needs you or is ready while you look at something else. The page has to stay open in a tab, whose title shows how many tasks need you.
 
 The repo needs at least one commit, because agents work in git worktrees. Your own folder only changes when you merge a run, or save a `fastproj.toml` from *Setup*. Runs are kept in `~/.local/share/fastproj`.
 

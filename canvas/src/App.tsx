@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type Analysis, fetchAnalysis, type Run } from "./api";
 import { ArchitectureView } from "./ArchitectureView";
 import { DesignView } from "./design/DesignView";
@@ -6,6 +6,7 @@ import { useFeatures } from "./design/features";
 import { FilesView } from "./FilesView";
 import { go, useRoute } from "./route";
 import { ReviewStart } from "./ReviewStart";
+import { useNews } from "./news";
 import { useRuns } from "./runs";
 import { Setup } from "./Setup";
 import { RunView } from "./RunView";
@@ -20,6 +21,9 @@ export function App() {
   const features = useFeatures();
   const { runs, error: runsError, replace, remove } = useRuns();
 
+  const tasks = useMemo(() => runs && features.features && tasksOf(runs, features.features), [runs, features.features]);
+  const news = useNews(tasks, analysis?.repo ?? "");
+
   useEffect(() => {
     fetchAnalysis().then(setAnalysis, (reason: Error) => setError(reason.message));
   }, []);
@@ -31,7 +35,7 @@ export function App() {
   return (
     <>
       <Sidebar repo={analysis.repo} route={route} />
-      <TaskBar tasks={runs && features.features && tasksOf(runs, features.features)} selected={route.type === "design" ? route.id : run?.id} error={runsError} />
+      <TaskBar tasks={tasks} news={news} selected={route.type === "design" ? route.id : run?.id} error={runsError} />
       {route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={analysis.architecture} />}
       {route.type === "repo" && route.view === "modules" && <FilesView graph={analysis.modules} />}
       {route.type === "design" && <DesignView graph={analysis.architecture} store={features} id={route.id} />}
