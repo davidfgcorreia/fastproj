@@ -241,7 +241,7 @@ The component that most files use keeps the bare name, and the others say where 
 
 Pages that were empty on the first day now give something for free. *Review* lists the newest commits, so there is something to look at without a branch. *Speed* lists the pages that ask for the most data, read from the map, until something was measured. *Proofs* begins with functions that only calculate and whose names are about money, time or limits. It finds five on dub, and none on the template, where there are none. A name is only a hint, so it shows at most five.
 
-*Speed* no longer counts what only a dialog asks for. On dub the links page went from 29 requests to 20, with 9 more once a dialog is opened. It knows a dialog by its name, such as `ExportLinksModal`, so one called `LinkBuilder` still counts.
+*Speed* no longer counts what only a dialog asks for. The map knows which components stand inside a tag such as `<Modal>`, and a component called `ExportLinksModal` counts as a dialog as well. On dub the links page went from 29 requests to 16, with 13 more once a dialog is opened.
 
 *Follow the data* shows the line with the tag. It showed the first line of the function around it, which proved nothing: on dub, 8 of 2,485 links between components showed the component, and now 2,318 do. All but five of the others hand it over without a tag, as in `icon: AppleLogo`. Long lines wrap.
 
@@ -249,4 +249,4 @@ Pages that were empty on the first day now give something for free. *Review* lis
 
 Every task begins in a folder of its own, and its code was read again although it was the same. It is now recognised by what is in the files, so on dub the second folder takes 0.1 instead of 4.6 seconds. fastproj keeps the last 40 versions on the disk.
 
-Known gaps: The requests that *Speed* counts still include some that wait for a click.
+Known gaps: The requests that *Speed* counts still include some that wait for a click outside of a dialog.

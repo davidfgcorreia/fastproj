@@ -426,6 +426,22 @@ fn a_block_renders_what_is_in_the_columns_it_hands_to_a_table() {
 }
 
 #[test]
+fn what_is_in_a_dialog_is_not_there_at_once() {
+    let part =
+        |name: &str| (format!("src/{name}.tsx"), format!("export function {name}() {{\n  return <p>a</p>\n}}\n"));
+    let parts = ["Modal", "Inside", "Outside", "Both"].map(part);
+    let mut files: Vec<_> = parts.iter().map(|(file, text)| (file.as_str(), text.as_str())).collect();
+    files.push((
+        "src/App.tsx",
+        "import { Modal } from \"./Modal\"\nimport { Inside } from \"./Inside\"\nimport { Outside } from \"./Outside\"\nimport { Both } from \"./Both\"\n\nexport function App() {\n  return <div><Modal><div><Inside /><Both /></div></Modal><Outside /><Both /></div>\n}\nexport function Start() {\n  return <App />\n}\n",
+    ));
+    let graph = graph_of(&files);
+    let links = graph.links.iter().filter(|link| link.key.from.to_string() == "component:App");
+    let hidden: Vec<_> = links.filter(|link| link.in_dialog).map(|link| link.key.to.to_string()).collect();
+    assert_eq!(hidden, ["component:Inside"]);
+}
+
+#[test]
 fn a_tag_stands_for_the_component_that_its_file_leads_to() {
     let graph = graph_of(&[
         ("package.json", r#"{"dependencies":{"next":"15","react":"19"}}"#),

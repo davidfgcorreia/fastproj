@@ -3,7 +3,7 @@ export type LinkKind = "renders" | "http" | "reads" | "writes" | "imports";
 export type Location = { file: string; line: number };
 export type GraphNode = { id: string; kind: NodeKind; label: string; language: string; location: Location; end: number; /** The row of the map it was put in by hand. */ flow?: string; /** Code elsewhere that belongs to the block, such as a base class of a table. */ parts?: (Location & { end: number })[] };
 export type Hop = Location & { symbol: string };
-export type GraphLink = { from: string; to: string; kind: LinkKind; certainty: "proven" | "guessed"; evidence: Hop[]; /** The function behind it, when many blocks go through that. */ shared?: string };
+export type GraphLink = { from: string; to: string; kind: LinkKind; certainty: "proven" | "guessed"; evidence: Hop[]; /** The function behind it, when many blocks go through that. */ shared?: string; /** It is not there until somebody opens a dialog. */ in_dialog?: true };
 export type Graph = { nodes: GraphNode[]; links: GraphLink[]; unresolved: (Location & { expression: string })[] };
 /** `mark` changes when the code does. */
 export type GraphReply = { kind: "architecture" | "modules"; repo: string; mark: string; graph: Graph };

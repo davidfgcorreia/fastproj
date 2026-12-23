@@ -315,7 +315,7 @@ mod tests {
     fn link(from: NodeId, kind: LinkKind, to: NodeId, file: &str) -> Link {
         let hop = Hop { symbol: String::new(), location: Location { file: file.to_owned(), line: 7 } };
         let key = LinkKey { from, to, kind };
-        Link { key, certainty: Certainty::Proven, evidence: vec![hop], shared: None }
+        Link { key, certainty: Certainty::Proven, evidence: vec![hop], shared: None, in_dialog: false }
     }
 
     /// Three pages. `/a` and `/c` read a table, and `/c` leaves the query to `db/`.

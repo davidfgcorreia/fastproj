@@ -149,8 +149,9 @@ test("a page weighs what it asks for when it opens", () => {
   const opened = { nodes: [inCode("page", "/a")], links: [
     link("page:/a", "component:List", "renders"), link("component:List", "endpoint:GET /items", "http"), link("component:List", "component:ExportModal (items)", "renders"),
     link("component:ExportModal (items)", "component:Formats", "renders"), link("component:Formats", "endpoint:GET /formats", "http"), link("component:Formats", "endpoint:GET /items", "http"),
+    { ...link("component:List", "component:Builder", "renders"), in_dialog: true }, link("component:Builder", "endpoint:GET /tags", "http"),
   ] };
-  expect(weightsOf(opened).map(({ asks, later }) => [asks, later])).toEqual([[["GET /items"], ["GET /formats"]]]);
+  expect(weightsOf(opened).map(({ asks, later }) => [asks, later])).toEqual([[["GET /items"], ["GET /formats", "GET /tags"]]]);
   expect(weightsOf(graph).map(({ page, asks, tables }) => [page, asks, tables])).toEqual([["/b", ["GET /items", "GET /users"], 1], ["/a", ["GET /items"], 1]]);
 });
 

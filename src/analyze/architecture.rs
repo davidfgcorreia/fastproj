@@ -18,6 +18,7 @@ struct Step {
     kind: LinkKind,
     certainty: Certainty,
     location: Location,
+    in_dialog: bool,
 }
 
 /// Blocks, plus the function where the code of each block starts.
@@ -329,7 +330,8 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         let Some((source, target)) = ends(edge) else { continue };
         // CodeGraph only knows in which function a tag is.
         let tag = edge.is_render().then(|| facts.tag_in(source, &target.name)).flatten();
-        let line = tag.or(edge.line).unwrap_or(source.start);
+        let line = tag.map(|tag| tag.location.line).or(edge.line).unwrap_or(source.start);
+        let in_dialog = tag.is_some_and(|tag| tag.in_dialog);
         let location = Location { file: source.file.clone(), line };
         // CodeGraph reads a method it cannot see as GET.
         if endpoint_of_route.contains_key(target.id.as_str())
@@ -348,12 +350,13 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
             } else {
                 continue;
             };
-        steps.entry(&source.id).or_default().push(Step { to, kind, certainty, location });
+        steps.entry(&source.id).or_default().push(Step { to, kind, certainty, location, in_dialog });
     }
     for query in &facts.queries {
         let to = NodeId::new(NodeKind::Table, &query.table);
         if let Some(symbol) = functions.enclosing(&query.location).filter(|_| blocks.nodes.contains_key(&to)) {
-            let step = Step { to, kind: query.access, certainty: query.certainty, location: query.location.clone() };
+            let (kind, certainty, location) = (query.access, query.certainty, query.location.clone());
+            let step = Step { to, kind, certainty, location, in_dialog: false };
             steps.entry(&symbol.id).or_default().push(step);
         }
     }
@@ -379,7 +382,8 @@ pub fn build(symbols: &SymbolGraph, facts: &Facts) -> Graph {
         match (endpoint, functions.enclosing(&request.location)) {
             (Some(to), Some(symbol)) => {
                 let certainty = if is_certain { Certainty::Proven } else { Certainty::Guessed };
-                let step = Step { to, kind: LinkKind::Http, certainty, location: request.location.clone() };
+                let location = request.location.clone();
+                let step = Step { to, kind: LinkKind::Http, certainty, location, in_dialog: false };
                 steps.entry(&symbol.id).or_default().push(step);
             }
             (None, _) => unresolved.push(UnresolvedCall {
@@ -475,12 +479,12 @@ fn trace<'a>(
                 continue;
             }
             let key = LinkKey { from: from.clone(), to: step.to.clone(), kind: step.kind };
-            links.entry(key.clone()).or_insert_with(|| Link {
-                key,
-                certainty: step.certainty,
-                evidence: extended(step.location.clone()),
-                shared: None,
-            });
+            // What shows at once as well counts as that.
+            if links.get(&key).is_none_or(|known: &Link| known.in_dialog && !step.in_dialog) {
+                let evidence = extended(step.location.clone());
+                let (certainty, in_dialog) = (step.certainty, step.in_dialog);
+                links.insert(key.clone(), Link { key, certainty, evidence, shared: None, in_dialog });
+            }
         }
         for edge in outgoing.get(symbol.id.as_str()).into_iter().flatten() {
             let Some(next) = symbols.get(&edge.target) else { continue };

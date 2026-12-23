@@ -128,6 +128,9 @@ pub struct Link {
     /// A function that many blocks go through, such as a login check, makes this link. It says little about `from`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<String>,
+    /// `from` shows it in a dialog, so it is not there until somebody opens that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_dialog: bool,
 }
 
 /// A request that matches no endpoint in the repo: its path is only known at runtime, or it goes to an outside service.

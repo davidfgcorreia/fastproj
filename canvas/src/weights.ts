@@ -9,24 +9,24 @@ const isOpenedLater = (id: string) => id.startsWith("component:") && /(Modal|Dia
 
 /** Every page with the data it reads, the one that asks for the most first. */
 export function weightsOf({ nodes, links }: ShownGraph): Weight[] {
-  const below = new Map<string, { to: string; kind: string }[]>();
+  const below = new Map<string, { to: string; kind: string; in_dialog?: true }[]>();
   // What a login check reads is the same for all pages.
   for (const link of links) if (!link.shared && link.kind !== "imports") below.set(link.from, [...(below.get(link.from) ?? []), link]);
-  const reached = (start: string[], isLeftOut: (id: string) => boolean) => {
+  const reached = (start: string[], isAtOnce: boolean) => {
     const [seen, asks, tables, left] = [new Set(start), new Set<string>(), new Set<string>(), new Set<string>()];
     // A set visits what is added to it while it is read.
-    for (const block of seen) for (const { to, kind } of below.get(block) ?? []) {
+    for (const block of seen) for (const { to, kind, in_dialog } of below.get(block) ?? []) {
       // What is sent when somebody presses a button does not slow down the page.
       if (kind === "http" && !to.startsWith("endpoint:GET ")) continue;
       if (kind === "http") asks.add(to.slice("endpoint:".length));
       if (kind === "reads") tables.add(to);
-      if (kind !== "writes" && !to.startsWith("page:")) (isLeftOut(to) ? left : seen).add(to);
+      if (kind !== "writes" && !to.startsWith("page:")) (isAtOnce && (in_dialog || isOpenedLater(to)) ? left : seen).add(to);
     }
     return { asks, tables, left };
   };
   const weigh = (id: string): Pick<Weight, "asks" | "later" | "tables"> => {
-    const { asks, tables, left } = reached([id], isOpenedLater);
-    const later = reached([...left], () => false).asks;
+    const { asks, tables, left } = reached([id], true);
+    const later = reached([...left], false).asks;
     return { asks: [...asks].sort(), later: [...later].filter((ask) => !asks.has(ask)).sort(), tables: tables.size };
   };
   return nodes.filter(({ kind }) => kind === "page").map(({ id, label }) => ({ id, page: label, ...weigh(id) }))

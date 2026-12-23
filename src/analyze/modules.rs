@@ -33,7 +33,13 @@ pub fn build(symbols: &SymbolGraph) -> Graph {
         };
         links
             .entry(key.clone())
-            .or_insert_with(|| Link { key, certainty: Certainty::Proven, evidence: Vec::new(), shared: None })
+            .or_insert_with(|| Link {
+                key,
+                certainty: Certainty::Proven,
+                evidence: Vec::new(),
+                shared: None,
+                in_dialog: false,
+            })
             .evidence
             .push(Hop {
                 symbol: target.name.clone(),

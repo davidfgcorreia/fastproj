@@ -11,7 +11,7 @@ fn id(text: &str) -> NodeId {
 
 fn link(from: &str, kind: LinkKind, to: &str) -> Link {
     let key = LinkKey { from: id(from), to: id(to), kind };
-    Link { key, certainty: Certainty::Proven, evidence: Vec::new(), shared: None }
+    Link { key, certainty: Certainty::Proven, evidence: Vec::new(), shared: None, in_dialog: false }
 }
 
 /// `page why through...` for every page.

@@ -20,7 +20,7 @@ pub struct Facts {
     pub requests: Vec<Request>,
     pub pages: Vec<Page>,
     /// Components in tags, such as `<Total />`.
-    pub tags: Vec<Mention>,
+    pub tags: Vec<Tag>,
     /// Names that are handed on, as in `<Table columns={columns} />` and `useTable({ columns })`.
     pub handed_on: Vec<Mention>,
     pub python: Python,
@@ -102,6 +102,13 @@ pub struct Mention {
     pub location: Location,
 }
 
+pub struct Tag {
+    pub name: String,
+    pub location: Location,
+    /// Inside of a tag such as `<Modal>`, which shows nothing until it is opened.
+    pub in_dialog: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     Sql,
@@ -179,10 +186,14 @@ impl Facts {
         Ok(())
     }
 
-    /// The line of the first `<name>` in the code of a symbol.
-    pub fn tag_in(&self, symbol: &Symbol, name: &str) -> Option<u32> {
-        let lines = self.tags.iter().filter(|tag| tag.name == name && tag.location.file == symbol.file);
-        lines.map(|tag| tag.location.line).filter(|line| (symbol.start..=symbol.end).contains(line)).min()
+    /// The first `<name>` in the code of a symbol, and rather one that shows at once.
+    pub fn tag_in(&self, symbol: &Symbol, name: &str) -> Option<&Tag> {
+        let is_there = |tag: &&Tag| {
+            tag.name == name
+                && tag.location.file == symbol.file
+                && (symbol.start..=symbol.end).contains(&tag.location.line)
+        };
+        self.tags.iter().filter(is_there).min_by_key(|tag| (tag.in_dialog, tag.location.line))
     }
 
     fn read_query(&mut self, code: &Code, node: Node) {
@@ -454,7 +465,11 @@ impl Facts {
             "jsx_self_closing_element" | "jsx_opening_element" => {
                 let name = code.field(node, "name");
                 if name.starts_with(char::is_uppercase) && !name.contains('.') {
-                    self.tags.push(mention(name));
+                    self.tags.push(Tag {
+                        name: name.to_owned(),
+                        location: code.at(node),
+                        in_dialog: is_in_dialog(code, node),
+                    });
                 }
             }
             "shorthand_property_identifier" => self.handed_on.push(mention(code.text(node))),
@@ -762,6 +777,19 @@ fn last_segment(path: &str) -> &str {
 
 fn http_method(name: &str) -> Option<String> {
     matches!(name, "get" | "post" | "put" | "patch" | "delete").then(|| name.to_uppercase())
+}
+
+/// Whether a tag is between the start and the end of a dialog. The tag of the dialog itself is not.
+fn is_in_dialog(code: &Code, tag: Node) -> bool {
+    static DIALOG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("(Modal|Dialog|Sheet|Drawer)(Content)?$").expect("valid pattern"));
+    // An opening tag lies in its own element.
+    let own = if tag.kind() == "jsx_opening_element" { tag.parent() } else { Some(tag) };
+    let above = std::iter::successors(own.and_then(|own| own.parent()), |node| node.parent());
+    above
+        .filter(|node| node.kind() == "jsx_element")
+        .filter_map(|element| element.child_by_field_name("open_tag"))
+        .any(|open| DIALOG.is_match(code.field(open, "name")))
 }
 
 #[cfg(test)]
