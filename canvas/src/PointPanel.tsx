@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { type DesignBlock, drawPage, resumeRun, type Run, startTask } from "./api";
+import { handOver } from "./attempts";
 import { changeBlock } from "./design/model";
 import type { Pointed } from "./live";
+import { go } from "./route";
 import { componentsOf, describePick, titleOf } from "./point";
 import type { ShownGraph } from "./simplify";
 
@@ -33,13 +35,15 @@ export function PointPanel({ pointed: { pick, page, block }, graph, run, onSent,
 
   const component = components.find(({ id }) => id === chosen);
   const place = describePick(pick, component, components);
-  const send = () => {
-    const goal = `${wish.trim()}\n\n${place}`;
-    const picture = drawing.step === "done" ? drawing.picture : undefined;
-    if (run) return resumeRun(run.id, goal, picture);
+  const describeTask = () => {
     const about = component ?? graph.nodes.find(({ id }) => id === block);
     const { blocks } = about ? changeBlock(NO_DESIGN, about) : NO_DESIGN;
-    return startTask({ title: titleOf(wish), goal, blocks, picture, options: { model: model || null, budget_usd: limit } });
+    return { title: titleOf(wish), goal: `${wish.trim()}\n\n${place}`, blocks, picture: drawing.step === "done" ? drawing.picture : undefined };
+  };
+  const send = () => {
+    const { goal, picture, ...task } = describeTask();
+    if (run) return resumeRun(run.id, goal, picture);
+    return startTask({ ...task, goal, picture, options: { model: model || null, budget_usd: limit } });
   };
   return (
     <form onSubmit={(event) => {
@@ -70,7 +74,7 @@ export function PointPanel({ pointed: { pick, page, block }, graph, run, onSent,
       <details><summary>What else the agent is told</summary><pre className="told">{place}</pre></details>
       <p className="quiet">{run ? "The agent of this review makes the change. The live page closes while it works." : "The agent works on a copy of your last commit. You review its work before anything is merged."}</p>
       {error && <p role="alert">{error}</p>}
-      <p className="row left"><button className="action primary" disabled={isBusy || drawing.step === "drawing"}>{isBusy ? "Sending…" : run ? "Send to the agent" : "Start an agent"}</button><button type="button" className="action" onClick={onClose}>Cancel</button></p>
+      <p className="row left"><button className="action primary" disabled={isBusy || drawing.step === "drawing"}>{isBusy ? "Sending…" : run ? "Send to the agent" : "Start an agent"}</button>{!run && <button type="button" className="action" disabled={!wish.trim() || drawing.step === "drawing"} onClick={() => { handOver(describeTask()); go({ type: "attempts", id: undefined }); }}>Try several ways</button>}<button type="button" className="action" onClick={onClose}>Cancel</button></p>
     </form>
   );
 }

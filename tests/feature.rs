@@ -679,7 +679,17 @@ impl Server {
     fn start_at(program: &Path, folder: &Path) -> Self {
         let mut command = Command::new(program);
         command.args(["open", "repo", "--port", "0"]).current_dir(folder).env("FASTPROJ_DATA", folder.join("data"));
-        Self(command.stdout(std::process::Stdio::null()).spawn().unwrap())
+        command.stdout(std::process::Stdio::null());
+        // A process of another test can still hold a program that was only just copied.
+        for _ in 0..100 {
+            match command.spawn() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                started => return Self(started.unwrap()),
+            }
+        }
+        panic!("the program stays busy")
     }
 
     /// What Ctrl+C does.

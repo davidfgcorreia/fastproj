@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State},
@@ -23,7 +23,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
     analyze::{Analysis, analyze},
-    assistant::Answer,
+    assistant::{self, Answer},
     config::Config,
     design::{Block, Design},
     feature::{Features, Ticket, View, drive_run as drive},
@@ -41,7 +41,7 @@ use crate::{
     report::{Shot, Side},
     review::{News, Review},
     rules::{self, Break, Rule, Rules, Suggestion},
-    run::{ActivityPage, Options, Results, Run, RunDir, Runs},
+    run::{ActivityPage, Measure, Measured, Options, Results, Run, RunDir, Runs, Way},
     setup::{self, Trial},
 };
 
@@ -158,6 +158,9 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
         .route("/api/runs/{id}/pull-request", get(pull_request_plan).post(publish))
+        .route("/api/runs/{id}/keep", post(keep_run))
+        .route("/api/attempts", post(start_attempts))
+        .route("/api/attempts/ways", post(find_ways))
         .route("/api/health", get(health))
         .route("/api/rules", get(show_rules).post(save_rules))
         .route("/api/setup", get(read_setup).post(save_setup))
@@ -339,13 +342,14 @@ struct RunView {
     run: Run,
     is_over_limit: bool,
     progress: Vec<Step>,
+    measured: Option<Measured>,
 }
 
 impl RunView {
     fn of(run: &RunDir) -> Result<Self> {
-        let progress = run.progress();
+        let (progress, measured) = (run.progress(), run.measured());
         let run = run.run()?;
-        Ok(Self { is_over_limit: run.is_over_limit(), run, progress })
+        Ok(Self { is_over_limit: run.is_over_limit(), run, progress, measured })
     }
 }
 
@@ -631,14 +635,79 @@ struct Task {
     picture: Option<Picture>,
 }
 
-async fn start_task(State(project): State<Arc<Project>>, Json(task): Json<Task>) -> Result<Json<RunView>, Failure> {
-    let Task { title, goal, blocks, options, picture } = task;
-    let picture = picture.map(|picture| anyhow::Ok((point::file()?, picture.read()?))).transpose()?;
-    let goal = picture.as_ref().map_or(goal.clone(), |(file, _)| point::with_picture(&goal, file));
-    let design = Design { title: title.trim().to_owned(), goal, blocks, links: Vec::new() };
-    if design.title.is_empty() {
-        return Err(anyhow::anyhow!("the task needs a title").into());
+/// Where it goes in the copy of the agent, and its bytes.
+type Shown = (String, Vec<u8>);
+
+impl Task {
+    /// The picture comes with the name of the file that it goes to.
+    fn read(self) -> Result<(Design, Options, Option<Shown>)> {
+        let Self { title, goal, blocks, options, picture } = self;
+        let picture = picture.map(|picture| anyhow::Ok((point::file()?, picture.read()?))).transpose()?;
+        let goal = picture.as_ref().map_or(goal.clone(), |(file, _)| point::with_picture(&goal, file));
+        let title = title.trim().to_owned();
+        ensure!(!title.is_empty(), "the task needs a title");
+        Ok((Design { title, goal, blocks, links: Vec::new() }, options, picture))
     }
+}
+
+/// The same task for several agents.
+#[derive(Deserialize)]
+struct Attempts {
+    task: Task,
+    ways: Vec<Way>,
+    #[serde(default)]
+    measure: Option<Measure>,
+}
+
+async fn start_attempts(
+    State(project): State<Arc<Project>>,
+    Json(Attempts { task, ways, measure }): Json<Attempts>,
+) -> Result<Json<Vec<RunView>>, Failure> {
+    let (design, options, picture) = task.read()?;
+    let work = move || -> Result<Vec<RunDir>> {
+        let runs = project.runs.attempt(&design, &options, ways, measure.as_ref())?;
+        if let Some((file, picture)) = picture {
+            runs.iter().try_for_each(|run| run.show_agent(&file, &picture))?;
+        }
+        Ok(runs)
+    };
+    let runs = tokio::task::spawn_blocking(work).await??;
+    runs.iter().cloned().for_each(drive);
+    Ok(Json(runs.iter().map(RunView::of).collect::<Result<_>>()?))
+}
+
+#[derive(Deserialize)]
+struct WaysWanted {
+    goal: String,
+    measure: Option<String>,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct WaysReply {
+    ways: Vec<String>,
+    cost_usd: f64,
+}
+
+async fn find_ways(
+    State(project): State<Arc<Project>>,
+    Json(WaysWanted { goal, measure, count }): Json<WaysWanted>,
+) -> Result<Json<WaysReply>, Failure> {
+    let work = move || assistant::ways(&project.root, &goal, measure.as_deref(), count.clamp(2, 4));
+    let (ways, cost_usd) = tokio::task::spawn_blocking(work).await??;
+    Ok(Json(WaysReply { ways, cost_usd }))
+}
+
+async fn keep_run(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<RunView>, Failure> {
+    let work = move || {
+        project.runs.keep(&id)?;
+        RunView::of(&project.runs.get(&id)?)
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
+async fn start_task(State(project): State<Arc<Project>>, Json(task): Json<Task>) -> Result<Json<RunView>, Failure> {
+    let (design, options, picture) = task.read()?;
     let work = move || -> Result<RunDir> {
         let run = project.runs.create(design, options)?;
         if let Some((file, picture)) = picture {

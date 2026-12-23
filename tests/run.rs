@@ -16,7 +16,7 @@ use fastproj::{
     github::{self, Order},
     local::{self, Outcome},
     run::{
-        Assignment, Options, PartOf, Run, RunDir, Runs, State,
+        Assignment, Measure, Options, PartOf, Run, RunDir, Runs, State, Way,
         hooks::{self, Event, Input},
     },
 };
@@ -1575,4 +1575,37 @@ async fn a_ticket_that_others_already_made_is_done_after_taking_in_work_twice() 
         run.drive().await.unwrap();
         assert_eq!(run.run().unwrap().state, State::Ready, "{script}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_attempts_are_measured_and_one_is_kept() {
+    let lab = lab("sh:head -c 50 big.txt > small.txt; mv small.txt big.txt");
+    sh(&lab.repo, &format!("head -c 100 /dev/zero | tr '\\0' x > big.txt; {COMMIT_ALL} big"));
+    let measure = Measure { command: "echo size; cat big* | wc -c".into(), is_lower_better: true, target: None };
+    let design = Design { title: "Test".into(), goal: String::new(), blocks: Vec::new(), links: Vec::new() };
+    let options = Options { model: None, budget_usd: 5.0, team: false, review: false };
+    let way = |text: &str| Way { text: text.into(), model: None };
+    let start = |ways: Vec<Way>| lab.runs.attempt(&design, &options, ways, Some(&measure));
+    assert!(start(vec![way("only one")]).is_err());
+    let runs = start(vec![way("cut it"), way("pack it")]).unwrap();
+    let brief = hooks::handle(Event::SessionStart, &runs[1], &Input::default()).unwrap().unwrap().to_string();
+    assert!(brief.contains("pack it") && !brief.contains("cut it") && brief.contains("wc -c"), "{brief}");
+    for run in &runs {
+        run.drive().await.unwrap();
+        assert_eq!(run.run().unwrap().state, State::Ready);
+    }
+    let measured = serde_json::to_value(runs[0].measured().unwrap()).unwrap();
+    assert_eq!(measured, serde_json::json!({ "before": [100.0, 100.0, 100.0], "after": [50.0, 50.0, 50.0] }));
+
+    // One that makes it worse has to go on, and so does one that changes how it is measured.
+    runs[0].resume("sh:head -c 200 /dev/zero > big.txt").unwrap();
+    runs[0].drive().await.unwrap();
+    assert!(reason(&runs[0]).contains("the measured number is better"), "{}", reason(&runs[0]));
+
+    let ids: Vec<_> = runs.iter().map(|run| run.run().unwrap().id).collect();
+    let dropped = || [0, 1].map(|index: usize| runs[index].run().unwrap().attempt.unwrap().is_dropped);
+    lab.runs.keep(&ids[1]).unwrap();
+    assert_eq!(dropped(), [true, false]);
+    lab.runs.keep(&ids[0]).unwrap();
+    assert_eq!(dropped(), [false, true]);
 }

@@ -140,7 +140,7 @@ Decided with the user on 2026-12-22.
 
 ## Chosen on 2026-12-23
 
-Built in this order. Each one is tested and committed before the next.
+All seven are built, in this order.
 
 1. **Tell me when I'm needed.** A desktop notification when an agent has a question, is stuck or is done. A click opens the page.
 2. **What is new since I last looked.** A review that is opened again marks only what changed since the last visit, on the map and in the code.

@@ -168,6 +168,16 @@ fn brief(dir: &RunDir, run: &Run) -> Result<String> {
         ));
     }
     let mut text = run.design.brief() + &rules;
+    if let Some(attempt) = &run.attempt {
+        if !attempt.way.is_empty() {
+            text += &format!(
+                "\n## Your way\n\nOther agents build the same on their own, each in another way, and the user keeps one. \
+                 Build it in this way, also if you would choose another one:\n\n{}\n",
+                attempt.way
+            );
+        }
+        text.extend(attempt.measure.as_ref().map(super::Measure::brief));
+    }
     if needs_demo(run)? {
         text += &format!(
             "\n## Demo\n\nWrite {} as well. It is played in a real browser when you finish, and it has to work. \

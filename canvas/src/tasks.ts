@@ -1,4 +1,5 @@
 import type { Feature, Run } from "./api";
+import { type Group as Attempts, groupsOf } from "./attempts";
 import type { Route } from "./route";
 import { isInProgress, STATE_WORDS } from "./states";
 
@@ -26,6 +27,15 @@ function ofFeature({ id, design, stage, chat, busy, progress, created_at }: Feat
 /** The same code can be reviewed again. Only the last time counts. */
 const subject = ({ id, source }: Run) => (!source ? id : source.type === "pull-request" ? `#${source.number}` : `branch ${source.branch ?? ""}`);
 
+/** Attempts at the same thing are one task, until the user keeps one of them. */
+function ofAttempts({ id, title, runs, created }: Attempts): Task {
+  const task = (group: Group, note: string): Task => ({ id, title, group, note, created, route: { type: "attempts", id } });
+  const done = runs.filter((run) => !isInProgress(run));
+  if (done.length < runs.length) return task("working", `${done.length} of ${runs.length} ways done`);
+  if (runs.every(({ state }) => state.name === "cancelled")) return task("finished", "Cancelled");
+  return runs.some(({ state }) => state.name === "ready") ? task("ready", `${runs.length} ways, for you to compare`) : task("needs-you", "No way passed its checks");
+}
+
 /** Everything that is going on, what needs the user first. The run of a ticket shows in its feature. */
 export function tasksOf(runs: Run[], features: Feature[]): Task[] {
   const newest = new Map<string, Run>();
@@ -40,6 +50,9 @@ export function tasksOf(runs: Run[], features: Feature[]): Task[] {
     return state.name === "needs-you" ? task("needs-you", firstLine(state.reason)) : task("ready", run.source ? "Reviewed, for you to read" : "Built, for you to review");
   };
   const order: Group[] = ["needs-you", "working", "ready", "finished"];
-  const tasks = [...features.flatMap((feature) => ofFeature(feature) ?? []), ...runs.filter((run) => !run.part?.ticket).map(ofRun)];
+  const attempts = groupsOf(runs);
+  const open = attempts.filter(({ kept }) => !kept);
+  const isShown = (run: Run) => !run.part?.ticket && (!run.attempt || attempts.some(({ kept }) => kept === run));
+  const tasks = [...open.map(ofAttempts), ...features.flatMap((feature) => ofFeature(feature) ?? []), ...runs.filter(isShown).map(ofRun)];
   return tasks.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || b.created - a.created);
 }

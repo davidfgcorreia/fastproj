@@ -38,6 +38,8 @@ The repo needs at least one commit, because agents work in git worktrees. Your o
 
 *Review* does the same for code that is already finished: a branch, changes you have not committed, or an open pull request from GitHub. It works on a copy, so your folder stays as it is. Pull requests need [`gh`](https://cli.github.com), signed in.
 
+*Attempts* gives the same task to two to four agents, each in another way or with another model. Write the ways yourself or let Claude suggest them. You can also give a command that prints a number, such as a benchmark or the size of a build. It runs three times on the old code and three times on the new code, and an agent goes on until the number is clearly better or reaches your target. You then see the demos, the number, the speed of the pages, the problems found, the size of the change and the cost side by side. *Keep this one* stops the others and opens its review. The others stay until you delete them, so you can still change your mind. You can start this from a selected block and from *Ask for a change* too.
+
 While agents work, the planned blocks are in the graph, and each one shows who is reading or editing it. *Delete this run* removes a run with its worktree and branch.
 
 Demos and speed measurements need Chrome or Chromium, and databases need podman or docker. The Chromium from `npx playwright install chromium` works too.

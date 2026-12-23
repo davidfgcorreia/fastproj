@@ -4,6 +4,7 @@
 //! The server can therefore stop at any moment and pick the run up again later.
 
 mod activity;
+mod attempt;
 mod claude;
 pub mod hooks;
 pub mod worktree;
@@ -24,6 +25,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub use self::activity::{Activity, ActivityPage, Effort};
+pub use self::attempt::{Attempt, Measure, Measured};
 use self::claude::Process;
 use self::worktree::{Conflict, Traces, Unsettled};
 use crate::{
@@ -57,6 +59,8 @@ const ASKED: &str = "asked.json";
 const BASE_GRAPH: &str = "base-graph.json";
 /// Where the code from before the run breaks the rules.
 const OLD_BREAKS: &str = "old-breaks.json";
+/// More than this at once is hard to compare, and keeps the computer busy.
+const MOST_ATTEMPTS: usize = 4;
 /// What was written to in the installed packages, in words.
 const REWRITTEN: &str = "rewritten.json";
 /// The version of fastproj that made the base graph.
@@ -153,6 +157,15 @@ pub struct PartOf {
     pub ticket: Option<u32>,
 }
 
+/// How one of several attempts is done.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Way {
+    pub text: String,
+    /// Another model than the rest.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
 /// Work on a feature that several agents build.
 pub struct Assignment {
     pub design: Design,
@@ -167,11 +180,13 @@ pub struct Assignment {
 }
 
 /// Where a new run starts.
+#[derive(Default)]
 struct Origin {
     commit: String,
     base: Option<String>,
     source: Option<Source>,
     part: Option<PartOf>,
+    attempt: Option<Attempt>,
 }
 
 /// Finished code to check and review. Its commits are in the user's repository.
@@ -201,6 +216,9 @@ pub struct Run {
     pub source: Option<Source>,
     #[serde(default)]
     pub part: Option<PartOf>,
+    /// When several agents try the same.
+    #[serde(default)]
+    pub attempt: Option<Attempt>,
     /// What its agent still has to be told. Kept until an agent has started with it.
     #[serde(default)]
     pub unheard: Vec<String>,
@@ -683,12 +701,69 @@ impl Runs {
     }
 
     pub fn create(&self, design: Design, options: Options) -> Result<RunDir> {
-        self.add(design, options, Origin { commit: "HEAD".to_owned(), base: None, source: None, part: None })
+        self.add(design, options, Origin { commit: "HEAD".to_owned(), ..Origin::default() })
+    }
+
+    /// Starts several runs from the same commit. `ways` says how each one has to do it, and with which model.
+    pub fn attempt(
+        &self,
+        design: &Design,
+        options: &Options,
+        ways: Vec<Way>,
+        measure: Option<&Measure>,
+    ) -> Result<Vec<RunDir>> {
+        ensure!((2..=MOST_ATTEMPTS).contains(&ways.len()), "try it in two to {MOST_ATTEMPTS} ways");
+        ensure!(measure.is_none_or(|it| !it.command.trim().is_empty()), "say which command prints the number");
+        // The user can commit while these are made, and all have to begin at the same code.
+        let commit = git(&self.repo, &["rev-parse", "--verify", "HEAD"]).context("the repo needs a commit")?;
+        let group = uuid::Uuid::new_v4().to_string();
+        let mut made: Vec<RunDir> = Vec::new();
+        for (index, Way { text, model }) in ways.into_iter().enumerate() {
+            let attempt = Attempt {
+                group: group.clone(),
+                number: index + 1,
+                way: text.trim().to_owned(),
+                measure: measure.cloned(),
+                is_dropped: false,
+            };
+            let origin = Origin { commit: commit.clone(), attempt: Some(attempt), ..Origin::default() };
+            let options = Options { model: model.or_else(|| options.model.clone()), ..options.clone() };
+            match self.add(design.clone(), options, origin) {
+                Ok(run) => made.push(run),
+                Err(error) => {
+                    // Fewer than were asked for would look like a finished comparison.
+                    for run in &made {
+                        run.cancel()?;
+                        self.delete(&run.run()?.id)?;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(made)
+    }
+
+    /// Keeps one of several attempts. The others stop, and stay where they are until the user deletes them.
+    pub fn keep(&self, id: &str) -> Result<()> {
+        let attempt = self.get(id)?.run()?.attempt.context("this is not one of several attempts")?;
+        for other in self.list()? {
+            let run = other.run()?;
+            if run.attempt.as_ref().is_none_or(|it| it.group != attempt.group) {
+                continue;
+            }
+            let is_dropped = run.id != id;
+            other.update(|run| run.attempt.iter_mut().for_each(|attempt| attempt.is_dropped = is_dropped))?;
+            if is_dropped {
+                other.cancel()?;
+            }
+        }
+        Ok(())
     }
 
     pub fn assign(&self, assignment: Assignment) -> Result<RunDir> {
         let Assignment { design, options, part, commit, base, mockups } = assignment;
-        let dir = self.add(design, options, Origin { commit, base: Some(base), source: None, part: Some(part) })?;
+        let dir =
+            self.add(design, options, Origin { commit, base: Some(base), part: Some(part), ..Origin::default() })?;
         if !mockups.is_empty() {
             let workspace = dir.run()?.workspace;
             let folder = workspace.join(demo::FOLDER);
@@ -719,7 +794,8 @@ impl Runs {
     /// Checks and reviews finished code like the work of an agent.
     pub fn take_in(&self, taken: TakenIn, options: Options) -> Result<RunDir> {
         let (title, goal) = (taken.title.clone(), taken.goal.clone());
-        let origin = Origin { commit: taken.head, base: Some(taken.base), source: Some(taken.source), part: None };
+        let origin =
+            Origin { commit: taken.head, base: Some(taken.base), source: Some(taken.source), ..Origin::default() };
         self.add(Design { title, goal, blocks: Vec::new(), links: Vec::new() }, options, origin)
     }
 
@@ -745,6 +821,7 @@ impl Runs {
             base: origin.base.unwrap_or(worktree.base),
             source: origin.source,
             part: origin.part,
+            attempt: origin.attempt,
             session: uuid::Uuid::new_v4().to_string(),
             messages: Vec::new(),
             effort: Effort::default(),
@@ -1055,6 +1132,11 @@ impl RunDir {
             result("the rules of the project are kept", true, rules::describe_new(&rules.breaks(&analysis)?, &before));
         }
         edited.extend(worktree::check_setting_changes(run, &changed));
+        let measure = run.attempt.as_ref().and_then(|attempt| attempt.measure.as_ref());
+        if let Some(measure) = measure {
+            let used = changed.iter().filter(|file| measure.command.contains(file.as_str()));
+            edited.extend(used.map(|file| format!("The number is measured with {file}, which was changed.")));
+        }
         result(NOT_WEAKENED, false, open(edited).join("\n"));
         self.write(ASKED, &asked)?;
         // A pull request has no design, and may take things away on purpose. The graph shows them.
@@ -1069,6 +1151,17 @@ impl RunDir {
                 let work = |_: &Traces| self.browser_test(run, test, &progress);
                 results.extend(worktree::without_traces(run, &self.file(IGNORED), false, work)?);
             }
+        }
+        if let Some(measure) = measure.filter(|_| !is_broken && !changed.is_empty()) {
+            let work = |_: &Traces| progress.follow("measure", || self.try_number(run, measure), Option::is_none);
+            let problem = worktree::without_traces(run, &self.file(IGNORED), false, work)?;
+            results.push(CheckResult {
+                name: "the measured number is better".to_owned(),
+                passed: problem.is_none(),
+                failed_before: false,
+                is_for_agent: true,
+                output: problem.unwrap_or_default(),
+            });
         }
         if !is_broken && hooks::needs_demo(run)? {
             let show = || self.show(run).unwrap_or_else(|error| Some(format!("{error:#}")));

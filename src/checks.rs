@@ -292,6 +292,10 @@ impl Package {
         self.on_finish.iter().filter(|command| command.ends_with(&["run".to_owned(), "build".to_owned()]))
     }
 
+    pub fn on_finish(&self) -> &[Vec<String>] {
+        &self.on_finish
+    }
+
     /// Takes out a check that runs elsewhere.
     pub fn leave_out(&mut self, dir: &str, command: &str) {
         if self.dir == dir {

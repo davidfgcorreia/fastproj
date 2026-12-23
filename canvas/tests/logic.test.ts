@@ -1,10 +1,11 @@
+import { compare, groupsOf } from "../src/attempts";
 import { componentsOf, describePick, titleOf } from "../src/point";
 import { blocksOn, trailsOf } from "../src/trail";
 import { onlyNew } from "../src/since";
 import { newsIn } from "../src/news";
 import type { Task } from "../src/tasks";
 import { expect, test } from "bun:test";
-import type { Activity, Change, Design, Graph, GraphLink, GraphNode, NodeKind, Run, State } from "../src/api";
+import type { Activity, Change, Design, Graph, GraphLink, GraphNode, NodeKind, Results, Run, State } from "../src/api";
 import { addBlock, changeBlock, connect, editBlock, nameProblem, planned, removeBlock } from "../src/design/model";
 import { flows } from "../src/flows";
 import { folderMap, foldersOf } from "../src/folders";
@@ -237,4 +238,29 @@ test("what the user points at is traced to the nearest component of the project"
   expect(describePick({ ...pick, text: "" }, undefined, found)).toEndWith("- Element: <button>");
   expect(titleOf("Make it red. And larger")).toBe("Make it red");
   expect(titleOf("word ".repeat(30)).length).toBeLessThanOrEqual(60);
+});
+
+test("attempts at the same thing are one task until one is kept, and the best numbers are marked", () => {
+  const run = (number: number, state: State["name"], after: number, more: Partial<Run> = {}, isDropped = false) => ({
+    id: `r${number}`, created_at: number, state: { name: state }, design: { ...EMPTY, title: "Faster" }, progress: [], checks: [], source: null, review_usd: 0, effort: { cost_usd: number },
+    attempt: { group: "g", number, way: "", measure: { command: "bench", is_lower_better: true, target: null }, is_dropped: isDropped }, measured: { before: [9, 9, 9], after: [after, after, after] }, ...more,
+  }) as unknown as Run;
+  // The second has the lowest number, but it does not work.
+  const runs = [run(3, "ready", 5), run(1, "ready", 7), run(2, "needs-you", 1)];
+  expect(tasksOf(runs, []).map(({ id, group }) => [id, group])).toEqual([["g", "ready"]]);
+  expect(tasksOf([...runs, run(4, "working", 1)], [])[0]?.note).toBe("3 of 4 ways done");
+  const [group] = groupsOf(runs);
+  expect(group?.runs.map(({ id }) => id)).toEqual(["r1", "r2", "r3"]);
+  const [measured, cost] = compare(group?.runs ?? [], new Map());
+  expect(measured?.name).toBe("Measured (before: 9)");
+  expect(measured?.cells.map(({ isBest }) => isBest)).toEqual([false, false, true]);
+  expect(cost?.cells[0]).toEqual({ text: "$1.00", isBest: true });
+  const speeds = (times: number[]) => new Map(times.map((shown, index) => [`r${index + 1}`, { report: { pages: [{ path: "/", after: { result: "shown", shown } }], code: {} } } as unknown as Results]));
+  const best = (times: number[]) => compare([run(1, "ready", 1), run(2, "ready", 1), run(3, "ready", 1)], speeds(times)).find(({ name }) => name.startsWith("/ "))?.cells.map(({ isBest }) => isBest);
+  // Small differences are chance.
+  expect(best([76, 80, 90])).toEqual([false, false, false]);
+  expect(best([76, 80, 140])).toEqual([true, true, false]);
+  const kept = [run(1, "ready", 7, {}, true), run(3, "ready", 5)];
+  expect(tasksOf(kept, []).map(({ id }) => id)).toEqual(["r3"]);
+  expect(tasksOf([run(1, "ready", 7, { is_merged: true }), run(2, "ready", 5)], []).map(({ id }) => id)).toEqual(["r1"]);
 });

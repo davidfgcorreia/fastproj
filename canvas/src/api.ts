@@ -72,9 +72,16 @@ export type Run = {
   source: ({ type: "pull-request" } & OpenRequest) | { type: "local"; branch: string | null } | null;
   /** The feature it belongs to. Without a ticket it finishes the whole feature. */
   part?: { feature: string; ticket: number | null } | null;
+  /** When several agents try the same. */
+  attempt?: Attempt | null;
+  /** From the lowest to the highest. `before` is missing when the command did not work on the old code. */
+  measured?: { before: number[] | null; after: number[] } | null;
   progress: Step[];
   checks: CheckResult[];
 };
+
+export type Measure = { command: string; is_lower_better: boolean; target: number | null };
+export type Attempt = { group: string; number: number; way: string; measure: Measure | null; is_dropped: boolean };
 
 /** One step of the checks that run right now. `started` is in milliseconds since 1970. */
 export type Step = { name: string; started: number; done: { seconds: number; passed: boolean } | null };
@@ -235,6 +242,10 @@ export type Health = { files: FileHealth[]; circles: Circle[] };
 export const fetchHealth = () => request<Health>("/api/health");
 export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number }; /** What the user pointed at. */ picture?: string };
 export const startTask = (task: Task) => post<Run>("/api/runs", task);
+export type Way = { text: string; model: string | null };
+export const startAttempts = (task: Task, ways: Way[], measure: Measure | null) => post<Run[]>("/api/attempts", { task, ways, measure });
+export const findWays = (goal: string, measure: string | null, count: number) => post<{ ways: string[]; cost_usd: number }>("/api/attempts/ways", { goal, measure, count });
+export const keepAttempt = (id: string) => post<Run>(`/api/runs/${id}/keep`);
 export type Rule = { name: string; from?: string; never?: string; except?: string[] };
 export type RulesReply = { rules: Rule[]; breaks: { rule: string; from: string; to: string; location: Location }[]; suggestions: { rule: Rule; why: string }[] };
 export const fetchRules = () => request<RulesReply>("/api/rules");

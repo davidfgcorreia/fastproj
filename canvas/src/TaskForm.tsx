@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { type Run, startTask, type Task } from "./api";
+import { handOver } from "./attempts";
+import { go } from "./route";
 
 const MODELS = ["haiku", "sonnet", "opus"];
 
@@ -27,7 +29,7 @@ export function TaskForm({ title, goal, blocks, onStarted, onCancel }: { title: 
       </div>
       <p className="quiet">The agent works on a copy of your last commit. You review its work before anything is merged.</p>
       {error && <p role="alert">{error}</p>}
-      <p className="row left"><button className="action primary" disabled={isBusy}>{isBusy ? "Starting…" : "Start an agent"}</button><button type="button" className="action" onClick={onCancel}>Cancel</button></p>
+      <p className="row left"><button className="action primary" disabled={isBusy}>{isBusy ? "Starting…" : "Start an agent"}</button><button type="button" className="action" onClick={() => { handOver({ title: draft.title, goal: draft.goal, blocks }); go({ type: "attempts", id: undefined }); }}>Try several ways</button><button type="button" className="action" onClick={onCancel}>Cancel</button></p>
     </form>
   );
 }

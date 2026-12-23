@@ -70,21 +70,33 @@ function Stage({ recording, pictures, index, onIndex, isPlaying, onPlaying }: {
 export const pageOf = ({ steps }: Recording) => steps.flatMap((step) => (step.do === "visit" && !step.is_start ? [step.path] : [])).at(-1)
   ?? steps.flatMap((step) => (step.do === "visit" ? [step.path] : [])).at(-1);
 
-export function DemoPlayer({ runId, recording, onTry }: { runId: string; recording: Recording; onTry: ((path: string) => void) | undefined }) {
-  const pictures = usePictures(runId, recording);
-  const last = recording.steps.length - 1;
-  const path = pageOf(recording);
+/** Shows the end of the demo first, and plays it on request. */
+function usePlaying(last: number) {
   const [index, setIndex] = useState(last);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isWhole, setIsWhole] = useState(last <= LISTED);
-  const large = useRef<HTMLDialogElement>(null);
-
   useEffect(() => {
     if (!isPlaying) return;
     if (index >= last) { setIsPlaying(false); return; }
     const timer = setTimeout(() => setIndex(index + 1), PACE);
     return () => clearTimeout(timer);
   }, [isPlaying, index, last]);
+  return { index, setIndex, isPlaying, setIsPlaying };
+}
+
+/** Only the pictures, without the list of steps. */
+export function DemoStage({ runId, recording }: { runId: string; recording: Recording }) {
+  const pictures = usePictures(runId, recording);
+  const { index, setIndex, isPlaying, setIsPlaying } = usePlaying(recording.steps.length - 1);
+  return <Stage {...{ recording, pictures, index, isPlaying }} onIndex={setIndex} onPlaying={setIsPlaying} />;
+}
+
+export function DemoPlayer({ runId, recording, onTry }: { runId: string; recording: Recording; onTry: ((path: string) => void) | undefined }) {
+  const pictures = usePictures(runId, recording);
+  const last = recording.steps.length - 1;
+  const path = pageOf(recording);
+  const { index, setIndex, isPlaying, setIsPlaying } = usePlaying(last);
+  const [isWhole, setIsWhole] = useState(last <= LISTED);
+  const large = useRef<HTMLDialogElement>(null);
 
   const stage = <Stage {...{ recording, pictures, index, isPlaying }} onIndex={setIndex} onPlaying={setIsPlaying} />;
   return (

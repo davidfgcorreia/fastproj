@@ -1,10 +1,12 @@
 import { Icon, type IconName } from "./Icons";
+import { forgetDraft } from "./attempts";
 import { go, type Route } from "./route";
 
 const PAGES: { name: string; icon: IconName; to: Route; types: Route["type"][] }[] = [
   { name: "Architecture", icon: "map", to: { type: "repo", view: "architecture" }, types: ["design"] },
   { name: "Files", icon: "folder", to: { type: "repo", view: "modules" }, types: [] },
   { name: "Review", icon: "review", to: { type: "pulls" }, types: ["pulls", "run"] },
+  { name: "Attempts", icon: "attempts", to: { type: "attempts", id: undefined }, types: ["attempts"] },
   { name: "Rules", icon: "rules", to: { type: "rules" }, types: ["rules"] },
   { name: "Setup", icon: "setup", to: { type: "setup" }, types: ["setup"] },
 ];
@@ -23,7 +25,7 @@ export function Sidebar({ repo, route }: { repo: string; route: Route }) {
         <strong>{repo}</strong>
       </div>
       {PAGES.map((page) => (
-        <button key={page.name} title={page.name} aria-current={isHere(page) ? "page" : undefined} onClick={() => go(page.to)}><Icon name={page.icon} /><span>{page.name}</span></button>
+        <button key={page.name} title={page.name} aria-current={isHere(page) ? "page" : undefined} onClick={() => { forgetDraft(); go(page.to); }}><Icon name={page.icon} /><span>{page.name}</span></button>
       ))}
     </nav>
   );

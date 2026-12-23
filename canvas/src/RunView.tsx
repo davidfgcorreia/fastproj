@@ -12,6 +12,7 @@ import { MapCanvas } from "./MapCanvas";
 import { useNotes } from "./notes";
 import { plan, presence } from "./presence";
 import { PointPanel } from "./PointPanel";
+import { go } from "./route";
 import { RunPanel } from "./RunPanel";
 import { useActivity, useNewSince, useResults, useReview } from "./runs";
 import { isInProgress } from "./states";
@@ -106,6 +107,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
           )}
           {graph && <Find graph={graph} onChoose={goTo} />}
           {graph && <button className="action" onClick={showAll}>Whole project</button>}
+          {run.attempt && <button className="action" onClick={() => go({ type: "attempts", id: run.attempt?.group })}>Compare the ways</button>}
           {simplified.notice}
         </div>
         {load.status === "loading" && <p className="message">Reading the changes…</p>}

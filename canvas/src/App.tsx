@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { type Analysis, fetchAnalysis, type Run } from "./api";
 import { ArchitectureView } from "./ArchitectureView";
+import { AttemptsView } from "./AttemptsView";
 import { DesignView } from "./design/DesignView";
 import { useFeatures } from "./design/features";
 import { FilesView } from "./FilesView";
@@ -36,12 +37,13 @@ export function App() {
   return (
     <>
       <Sidebar repo={analysis.repo} route={route} />
-      <TaskBar tasks={tasks} news={news} selected={route.type === "design" ? route.id : run?.id} error={runsError} />
+      <TaskBar tasks={tasks} news={news} selected={route.type === "design" || route.type === "attempts" ? route.id : tasks?.find(({ id }) => id === run?.attempt?.group)?.id ?? run?.id} error={runsError} />
       {route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={analysis.architecture} onStarted={started} />}
       {route.type === "repo" && route.view === "modules" && <FilesView graph={analysis.modules} onStarted={started} />}
       {route.type === "design" && <DesignView graph={analysis.architecture} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}
       {route.type === "rules" && <RulesView onStarted={started} />}
+      {route.type === "attempts" && runs && <AttemptsView runs={runs} id={route.id} onStarted={(started) => { started.forEach(replace); const group = started[0]?.attempt?.group; if (group) go({ type: "attempts", id: group }); }} onChange={replace} />}
       {route.type === "setup" && <Setup />}
       {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} onDeleted={(id) => { remove(id); go({ type: "pulls" }); }} />}
       {route.type === "run" && !run && (
