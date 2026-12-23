@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Icon } from "./Icons";
 import type { ShownGraph } from "./simplify";
 
 const RESULTS = 12;
@@ -20,6 +21,7 @@ export function Find({ graph, what = "page, endpoint, table", onChoose }: { grap
 
   return (
     <div className="find" role="search">
+      <Icon name="search" />
       <input
         type="search" aria-label="Find a block" placeholder={`Find a ${what}…`} value={text}
         onChange={(event) => setText(event.target.value)}

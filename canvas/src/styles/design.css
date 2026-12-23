@@ -1,0 +1,33 @@
+/* Designing a feature, and its tickets */
+aside.design figure { margin: 8px 0; }
+aside.design .switch { margin: 4px 0 10px; }
+.composer { padding: 14px 20px; border-top: 1px solid var(--line); }
+.composer textarea { width: 100%; resize: vertical; }
+.composer p { margin: 0 0 6px; }
+.scroll .composer { padding: 14px 0; border: 0; }
+.chat ul { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 10px; }
+.chat li { padding: 9px 13px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat li p { margin: 0; }
+.chat li small { display: block; color: inherit; opacity: 0.8; }
+.chat li[data-from="user"] { justify-self: end; max-width: 90%; background: var(--action); color: var(--on-action); border-bottom-right-radius: 4px; }
+.chat li[data-from="user"] code.name { background: color-mix(in oklab, var(--on-action) 18%, transparent); }
+.chat li[data-from="claude"] { justify-self: start; background: var(--sunken); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.ask { margin: 14px 0; padding: 8px 14px 12px; border: 1px solid var(--edge); border-radius: var(--round-large); }
+.ask legend { font-weight: 640; padding: 0 5px; }
+.ask label { display: flex; gap: 9px; align-items: baseline; margin: 0 -8px; padding: 6px 8px; border-radius: var(--round); cursor: pointer; transition: background var(--quick); }
+.ask label:hover { background: var(--sunken); }
+.ask label > input:is([type="radio"], [type="checkbox"]) { transform: translateY(2px); }
+.ask label > span { flex: 1; display: grid; }
+.ask small { color: var(--muted); }
+
+.board { display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr)); gap: 18px; padding: 18px; overflow: auto; align-items: start; }
+.board h2 { display: flex; gap: 8px; margin: 0 0 10px; padding-bottom: 9px; border-bottom: 2px solid var(--edge); font-size: 14px; font-weight: 640; }
+.board h2 small { color: var(--muted); font-weight: 400; font-size: inherit; }
+.board ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.card { display: grid; gap: 5px; width: 100%; padding: 11px 13px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: var(--round-large); box-shadow: var(--lift); overflow-wrap: anywhere; transition: border-color var(--quick); }
+.card:hover { border-color: var(--muted); }
+.card strong { font-weight: 600; line-height: 1.35; }
+.card small, .card span { color: var(--muted); font-size: var(--small); }
+.card .reason { max-height: none; margin: 2px 0 0; padding: 0; border: 0; background: none; color: var(--changed); font: inherit; font-size: var(--small); }
+.card[data-status="needs-you"] { border-color: var(--changed); }
+.card[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; }

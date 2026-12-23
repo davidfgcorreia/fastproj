@@ -61,6 +61,9 @@ export async function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, 
   const used = hasEmptyCells ? [...COLUMNS] : COLUMNS.filter((column) => names.some((flow) => members.has(cellId(flow, column))));
   const columns: Matrix["columns"] = [];
   const widths = new Map(used.map((column) => [column, Math.max(LEAST.width, ...names.map((flow) => sizes.get(cellId(flow, column))?.width ?? 0))]));
+  // A column with little in it still has room for its names.
+  const narrowest = 0.11 * [...widths.values()].reduce((sum, width) => sum + width, 0);
+  for (const [column, width] of widths) widths.set(column, Math.max(width, narrowest));
   const label = Math.max(300, 0.14 * [...widths.values()].reduce((sum, width) => sum + width, 0));
   let x = label + GAP;
   for (const [column, width] of widths) {

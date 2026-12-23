@@ -28,16 +28,20 @@ type LaneNode = Node<{ row: Row; isAside?: boolean; isChosen?: boolean; onChoose
 type ColumnNode = Node<{ kind: string; name: string }, "column">;
 type CellNode = Node<{ cell: Area; planned: number; marks?: Marks; isPlan: boolean; isAside: boolean; isFar: boolean; isChosen: boolean }, "cell">;
 
+/** The letters of the longest part that stays on one line. A name is not made larger than what fits. */
+const lettersOf = (name: string) => Math.max(6, ...name.split(/[\s/]/).map((part) => part.length));
 /** Lets a path go on in the next line after a slash. */
 const breakable = (name: string) => name.replaceAll("/", "/\u200b");
 const Lane = ({ data: { row: { name, count, label }, isAside, isChosen, onChoose } }: NodeProps<LaneNode>) => (
-  <div className="lane" data-chosen={isChosen} data-aside={isAside} style={{ "--label": `${label}px` } as CSSProperties}><div><strong>{onChoose ? <button aria-pressed={isChosen} title={`Say what you want for ${name}`} onClick={onChoose}>{breakable(name)}</button> : breakable(name)}</strong><span>{count}</span></div></div>
+  <div className="lane" data-chosen={isChosen} data-aside={isAside} style={{ "--label": `${label}px`, "--letters": lettersOf(name) } as CSSProperties}><div><strong>{onChoose ? <button aria-pressed={isChosen} title={`Say what you want for ${name}`} onClick={onChoose}>{breakable(name)}</button> : breakable(name)}</strong><span>{count}</span></div></div>
 );
 const ColumnHead = ({ data: { kind, name } }: NodeProps<ColumnNode>) => (
-  <div className="column" data-kind={kind}><strong>{name}</strong></div>
+  <div className="column" data-kind={kind} style={{ "--letters": lettersOf(name) } as CSSProperties}><strong>{name}</strong></div>
 );
-const Cell = ({ data: { cell: { name, kind, place, count }, planned, marks, isPlan, isAside, isFar, isChosen } }: NodeProps<CellNode>) => (
-  <div className="cell" data-kind={kind} data-far={isFar} data-empty={count === 0} data-planned={planned > 0} data-aside={isAside} data-touched={marks !== undefined} data-plan={isPlan} data-chosen={isChosen}>
+/** A box this much wider than it is high has its name and the rest next to each other. */
+const FLAT = 3;
+const Cell = ({ data: { cell: { name, kind, place, count, width, height }, planned, marks, isPlan, isAside, isFar, isChosen } }: NodeProps<CellNode>) => (
+  <div className="cell" data-kind={kind} data-far={isFar} data-flat={width > FLAT * height} data-empty={count === 0} data-planned={planned > 0} data-aside={isAside} data-touched={marks !== undefined} data-plan={isPlan} data-chosen={isChosen} style={{ "--letters": lettersOf(name) } as CSSProperties}>
     <Handle type="target" position={Position.Left} />
     <strong>{breakable(name)}</strong><span className="count">{kind === "module" ? `${isFar ? "" : `${place} · `}${count} ${count === 1 ? "file" : "files"}` : `${place} · ${count}`}{planned > 0 && `, ${planned} in this design`}</span>
     {marks && <span className="marks">{MARKS.map((mark) => marks[mark] !== undefined && (

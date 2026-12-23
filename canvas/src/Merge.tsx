@@ -34,7 +34,7 @@ export function Merge({ run, onChange }: { run: Run; onChange: (run: Run) => voi
           <p>Both sides changed these files, and git could not show both versions in one. Look at them first:</p>
           <ul>{plan.undecided.map((file) => <li key={file}>{file}</li>)}</ul>
         </>}
-        <button className="action" disabled={isBusy} onClick={() => attempt(mergeRun(id), setPlan)}>{isBusy ? "Merging…" : `Merge into ${plan.into}`}</button>
+        <button className="action primary" disabled={isBusy} onClick={() => attempt(mergeRun(id), setPlan)}>{isBusy ? "Merging…" : `Merge into ${plan.into}`}</button>
       </>}
       {plan?.outcome.name === "conflicts" && <>
         <p><code>{plan.into}</code> changed in the same places since this run began:</p>

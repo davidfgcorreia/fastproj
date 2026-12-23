@@ -8,6 +8,8 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/mona-sans": "^5.3.1",
     "@xyflow/react": "^13.1.0",
     "elkjs": "^0.12.2",
     "react": "^19.3.1",

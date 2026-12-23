@@ -1,0 +1,69 @@
+/*
+ * The look of fastproj, after a land-use plan: every kind of block has its own ink, and only what matters is inked.
+ * Hues are taken once. Blue, teal, violet and magenta say what a block is. Green, amber and red say what happened to it.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Paper and ink */
+  --ground: light-dark(oklch(0.957 0.005 262), oklch(0.185 0.014 262));
+  --surface: light-dark(oklch(0.995 0.001 262), oklch(0.228 0.016 262));
+  --raised: light-dark(oklch(1 0 0), oklch(0.275 0.018 262));
+  --sunken: light-dark(oklch(0.968 0.004 262), oklch(0.198 0.015 262));
+  --ink: light-dark(oklch(0.245 0.032 262), oklch(0.935 0.008 262));
+  --muted: light-dark(oklch(0.485 0.022 262), oklch(0.715 0.018 262));
+  --line: light-dark(oklch(0.905 0.007 262), oklch(0.315 0.018 262));
+  --edge: light-dark(oklch(0.82 0.012 262), oklch(0.42 0.02 262));
+
+  /* The page bar is the one dark area, in both themes */
+  --rail: light-dark(oklch(0.262 0.048 262), oklch(0.16 0.026 262));
+  --rail-ink: light-dark(oklch(0.835 0.022 262), oklch(0.76 0.018 262));
+  --rail-lift: light-dark(oklch(0.36 0.056 262), oklch(0.265 0.022 262));
+
+  /* What the user acts on */
+  --action: light-dark(oklch(0.262 0.048 262), oklch(0.935 0.008 262));
+  --action-lift: light-dark(oklch(0.36 0.062 262), oklch(1 0 0));
+  --on-action: light-dark(oklch(0.99 0 0), oklch(0.2 0.02 262));
+  --focus: light-dark(oklch(0.54 0.2 264), oklch(0.74 0.13 262));
+
+  /* What a block is */
+  --page: light-dark(oklch(0.5 0.155 256), oklch(0.78 0.11 253));
+  --component: light-dark(oklch(0.495 0.088 205), oklch(0.8 0.09 203));
+  --endpoint: light-dark(oklch(0.5 0.165 303), oklch(0.79 0.115 305));
+  --table: light-dark(oklch(0.525 0.17 348), oklch(0.79 0.12 348));
+  --module: light-dark(oklch(0.485 0.022 262), oklch(0.715 0.018 262));
+
+  /* What happened to it */
+  --added: light-dark(oklch(0.5 0.125 150), oklch(0.81 0.15 152));
+  --changed: light-dark(oklch(0.545 0.118 66), oklch(0.83 0.135 80));
+  --removed: light-dark(oklch(0.525 0.19 25), oklch(0.755 0.14 22));
+
+  /* The same as solid badges. Amber is only itself when it is light. */
+  --on-badge: var(--surface);
+  --changed-badge: light-dark(oklch(0.815 0.15 78), oklch(0.83 0.135 80));
+  --on-changed-badge: oklch(0.27 0.06 62);
+
+  --round: 7px;
+  --round-large: 11px;
+  --lift: 0 1px 2px light-dark(oklch(0.3 0.04 262 / 0.09), oklch(0 0 0 / 0.3));
+  --float: 0 12px 32px -8px light-dark(oklch(0.25 0.05 262 / 0.24), oklch(0 0 0 / 0.6)), 0 2px 6px light-dark(oklch(0.25 0.05 262 / 0.08), oklch(0 0 0 / 0.3));
+  --quick: 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --sans: "Mona Sans Variable", system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --small: 12.5px;
+  --code: 12px/1.65 var(--mono);
+  font: 14px/1.5 var(--sans);
+  color: var(--ink);
+  background: var(--ground);
+}
+
+[data-kind] { --accent: var(--module); }
+[data-kind="page"] { --accent: var(--page); }
+[data-kind="component"] { --accent: var(--component); }
+[data-kind="endpoint"] { --accent: var(--endpoint); }
+[data-kind="table"] { --accent: var(--table); }
+
+:is([data-change="to-add"], [data-change="added"], [data-mark="added"]) { --mark: var(--added); }
+:is([data-change="to-change"], [data-change="changed"], [data-mark="changed"]) { --mark: var(--changed); }
+:is([data-change="removed"], [data-mark="removed"]) { --mark: var(--removed); }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type DemoStep, fetchPicture, type Recording } from "./api";
+import { Icon } from "./Icons";
 
 const PICTURE = { width: 1280, height: 800 };
 const PACE = 1600;
@@ -54,11 +55,11 @@ function Stage({ recording, pictures, index, onIndex, isPlaying, onPlaying }: {
       <figcaption>
         <span aria-live="polite"><b>{index + 1}/{last + 1}</b> {played.why || describe(played)}</span>
         <span className="controls">
-          <button className="action" disabled={index === 0} onClick={() => { onPlaying(false); onIndex(index - 1); }} aria-label="Previous step">←</button>
+          <button className="action only-icon" title="Previous step" disabled={index === 0} onClick={() => { onPlaying(false); onIndex(index - 1); }} aria-label="Previous step"><Icon name="previous" /></button>
           <button className="action" onClick={() => { if (!isPlaying && index === last) onIndex(0); onPlaying(!isPlaying); }}>
-            {isPlaying ? "Pause" : "Play"}
+            <Icon name={isPlaying ? "pause" : "play"} />{isPlaying ? "Pause" : "Play"}
           </button>
-          <button className="action" disabled={index === last} onClick={() => { onPlaying(false); onIndex(index + 1); }} aria-label="Next step">→</button>
+          <button className="action only-icon" title="Next step" disabled={index === last} onClick={() => { onPlaying(false); onIndex(index + 1); }} aria-label="Next step"><Icon name="next" /></button>
         </span>
       </figcaption>
     </figure>
@@ -90,7 +91,7 @@ export function DemoPlayer({ runId, recording, onTry }: { runId: string; recordi
     <>
       <h3>Demo</h3>
       {stage}
-      <button className="action" onClick={() => large.current?.showModal()}>Show large</button>
+      <button className="action" onClick={() => large.current?.showModal()}><Icon name="enlarge" />Show large</button>
       <dialog ref={large} aria-label="Demo">
         {stage}
         <button className="action" onClick={() => large.current?.close()}>Close</button>

@@ -1,0 +1,119 @@
+/* The plan. Rows are sheets of paper, and the boxes on them are inked in the colour of their kind. */
+.react-flow { --xy-background-color: var(--ground); --xy-background-pattern-color: color-mix(in oklab, var(--edge) 55%, transparent); --xy-edge-label-background-color: var(--surface); --xy-edge-label-color: var(--muted); --xy-attribution-background-color: transparent; font-family: var(--sans); }
+.react-flow__attribution a { color: var(--muted); }
+.react-flow__controls { overflow: hidden; border: 1px solid var(--edge); border-radius: var(--round); box-shadow: var(--lift); --xy-controls-button-background-color: var(--raised); --xy-controls-button-background-color-hover: var(--sunken); --xy-controls-button-color: var(--ink); --xy-controls-button-color-hover: var(--ink); --xy-controls-button-border-color: var(--line); }
+
+.lane, .cell, .column { width: 100%; height: 100%; container-type: size; border-radius: clamp(12px, 7px / var(--zoom), 60px); }
+.lane { display: flex; align-items: center; background: color-mix(in oklab, var(--surface) 72%, transparent); }
+.lane > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: calc(var(--label) * 0.04); width: var(--label); padding: 0 calc(var(--label) * 0.09); overflow-wrap: break-word; }
+/* Names keep about the same size on the screen, as far as their box has room. */
+.lane strong, .column strong { font-weight: 660; letter-spacing: -0.012em; line-height: 1.12; }
+.lane strong { min-width: 0; font-size: min(clamp(22px, 16px / var(--zoom), var(--label) * min(0.14, 1.05 / var(--letters))), 66cqh); }
+.lane span { font-size: min(clamp(14px, 12px / var(--zoom), var(--label) * 0.1), 54cqh); color: var(--muted); }
+.column { display: flex; align-items: end; justify-content: start; white-space: nowrap; color: var(--accent); }
+.column strong { display: flex; align-items: center; gap: 0.45em; font-size: min(clamp(26px, 15px / var(--zoom), 260px), 145cqw / (var(--letters) + 2)); padding-bottom: 0.15em; }
+.column strong::before { content: ""; width: 0.62em; height: 0.62em; border-radius: 0.17em; background: var(--accent); }
+
+.cell { position: relative; display: flex; flex-direction: column; padding: 16px 24px; background: color-mix(in oklab, var(--accent) 7%, var(--surface)); text-align: left; transition: background var(--quick); }
+.cell::after { content: ""; position: absolute; inset: 0; border: 1.5px solid color-mix(in oklab, var(--accent) 26%, transparent); border-radius: inherit; pointer-events: none; }
+.cell strong { font-size: 20px; font-weight: 660; color: var(--accent); }
+.cell .count { color: var(--muted); }
+.cell[data-far="true"] { justify-content: center; padding: 0; background: light-dark(color-mix(in oklab, var(--accent) 19%, var(--surface)), color-mix(in oklab, var(--accent) 25%, var(--surface))); }
+.cell[data-far="true"]::after { border-width: 0; }
+.cell[data-far="true"] > :is(strong, span) { margin-inline: min(calc(14px / var(--zoom)), 9cqw); }
+.cell[data-far="true"] strong { font-size: min(calc(16.5px / var(--zoom)), calc(122cqw / var(--letters)), 34cqh); line-height: 1.12; letter-spacing: -0.012em; color: color-mix(in oklab, var(--accent) 45%, var(--ink)); overflow-wrap: anywhere; }
+.cell[data-far="true"] .count { font-size: min(calc(12.5px / var(--zoom)), 12.5cqw, 19cqh); line-height: 1.35; }
+.cell[data-far="true"] .count { color: color-mix(in oklab, var(--accent) 60%, var(--ink)); }
+.map .react-flow__node-cell { cursor: zoom-in; }
+.map .react-flow__node-cell:hover .cell[data-far="true"] { background: color-mix(in oklab, var(--accent) 34%, var(--surface)); }
+.cell[data-far="true"][data-flat="true"] { flex-direction: row; align-items: center; justify-content: start; }
+.cell[data-far="true"][data-flat="true"] > strong { margin-right: 0; font-size: min(calc(16.5px / var(--zoom)), 75cqw / var(--letters), 64cqh); white-space: nowrap; }
+.cell[data-far="true"][data-flat="true"] > .count { font-size: min(calc(12.5px / var(--zoom)), 7cqw, 50cqh); white-space: nowrap; }
+.cell[data-far="true"][data-flat="true"] > .marks { flex-wrap: nowrap; margin: 0; font-size: min(calc(13.5px / var(--zoom)), 8cqw, 46cqh); }
+.cell[data-kind="module"][data-far="true"] { background: var(--raised); }
+.cell[data-kind="module"][data-far="true"]::after { border-width: calc(1px / var(--zoom)); border-color: var(--edge); }
+.map .react-flow__node-cell:hover .cell[data-kind="module"][data-far="true"] { background: var(--raised); }
+.map .react-flow__node-cell:hover .cell[data-kind="module"][data-far="true"]::after { border-color: var(--ink); }
+
+/* In a review, what did not change stays blank paper. */
+.cell[data-aside="true"], .cell[data-aside="true"][data-far="true"] { background: var(--surface); }
+.cell[data-aside="true"]::after { border: calc(1px / var(--zoom)) solid var(--line); }
+.cell[data-aside="true"] :is(strong, .count), .cell[data-aside="true"][data-far="true"] :is(strong, .count) { color: var(--muted); font-weight: 460; }
+.lane[data-aside="true"] strong { color: var(--muted); font-weight: 480; }
+.cell[data-touched="true"][data-far="true"] { background: color-mix(in oklab, var(--accent) 29%, var(--surface)); }
+.cell[data-touched="true"]::after, .cell[data-touched="true"][data-far="true"]::after { border: calc(1.75px / var(--zoom)) solid var(--accent); }
+.cell[data-touched="true"][data-plan="true"]::after { border-style: dashed; }
+.cell .marks { position: absolute; top: 16px; right: 20px; font-size: 14px; }
+.cell[data-far="true"] .marks { position: static; flex-wrap: wrap; margin-top: 0.4em; font-size: min(calc(13.5px / var(--zoom)), 14cqw, 18cqh); }
+.cell[data-touched="true"][data-far="true"]:not([data-flat="true"]) > strong { font-size: min(calc(16.5px / var(--zoom)), calc(122cqw / var(--letters)), 27cqh); }
+.cell[data-touched="true"][data-far="true"]:not([data-flat="true"]) > .count { font-size: min(calc(12.5px / var(--zoom)), 12.5cqw, 16cqh); }
+
+.cell[data-empty="true"], .cell[data-empty="true"][data-far="true"] { background: var(--ground); }
+.cell[data-empty="true"]::after, .cell[data-empty="true"][data-far="true"]::after { border: calc(1px / var(--zoom)) dashed var(--edge); }
+.cell[data-empty="true"] :is(strong, .count), .cell[data-empty="true"][data-far="true"] :is(strong, .count) { color: var(--muted); font-weight: 420; }
+.cell[data-planned="true"]::after, .cell[data-planned="true"][data-far="true"]::after { border: calc(2px / var(--zoom)) dashed var(--added); }
+.cell[data-planned="true"] .count, .cell[data-planned="true"][data-far="true"] .count { color: color-mix(in oklab, var(--added) 70%, var(--ink)); font-weight: 620; }
+.lane[data-chosen="true"], .cell[data-chosen="true"] { outline: calc(2.5px / var(--zoom)) solid var(--ink); outline-offset: calc(2px / var(--zoom)); }
+
+.block { display: flex; flex-direction: column; justify-content: center; gap: 7px; width: 100%; height: 100%; padding: 7px 14px; background: var(--raised); border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--line)); border-radius: 10px; box-shadow: var(--lift); text-align: left; transition: border-color var(--quick), box-shadow var(--quick); }
+.react-flow__node-block:hover .block { border-color: var(--accent); }
+.block .title { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+.block small { color: var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.block small.quiet { color: var(--muted); font-weight: 400; }
+.block strong { grid-column: 1 / -1; font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block b { font-size: 12px; color: var(--mark); }
+.block b.quiet { color: var(--muted); }
+.block .remarks { color: var(--removed); }
+.block .react-flow__handle, .map .react-flow__handle { opacity: 0; }
+.map .react-flow__handle { pointer-events: none; }
+.block:is([data-change="to-add"], [data-change="to-change"]) { border: 2px dashed var(--mark); }
+.block:is([data-change="added"], [data-change="changed"], [data-change="removed"]) { border: 2px solid var(--mark); }
+.block[data-change="removed"] { border-style: dotted; }
+.block[data-change="same"] { background: var(--surface); border-color: var(--line); box-shadow: none; color: var(--muted); }
+.block[data-change="same"] small { color: var(--muted); font-weight: 400; }
+.block[data-change="same"] strong { font-weight: 500; }
+.block[data-present="now"] { border-style: solid; box-shadow: 0 2px 14px color-mix(in oklab, var(--mark) 45%, transparent); }
+.block[data-status] { border-style: solid; }
+.block:is([data-status="working"], [data-status="review"]) { border-color: var(--focus); }
+.block[data-status="needs-you"] { border-color: var(--changed); }
+.block[data-status="needs-you"] b { color: var(--changed); }
+.block[data-status="done"] { border-color: var(--added); }
+.block[data-status="done"] b { color: var(--added); }
+.selected > .block, .react-flow__node-block.selected:hover .block { outline: 2px solid var(--ink); outline-offset: 2px; }
+.map .react-flow__node.aside .block { opacity: 0.45; }
+.map .block[data-drawing="true"] .react-flow__handle { opacity: 1; pointer-events: all; width: 12px; height: 12px; background: var(--accent); border: 2px solid var(--raised); }
+.map .react-flow__node-lane, .map .react-flow__node-column { pointer-events: none; }
+.map .react-flow__node-lane button { pointer-events: all; margin-left: -0.45em; padding: 0.12em 0.45em; border: 0; border-radius: 0.4em; background: color-mix(in oklab, var(--ink) 6%, transparent); text-align: left; font: inherit; letter-spacing: inherit; }
+.map .react-flow__node-lane button:hover { background: color-mix(in oklab, var(--ink) 13%, transparent); }
+.map .react-flow__node-lane button[aria-pressed="true"] { background: var(--action); color: var(--on-action); }
+
+.looks { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.looks figure { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
+.mockup { position: relative; overflow: hidden; width: 100%; }
+.mockup iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; pointer-events: none; color-scheme: light; }
+
+.live { display: flex; flex-direction: column; align-items: start; gap: 6px; min-height: 0; color: var(--ink); cursor: auto; }
+.live:has(iframe, pre, form) { flex: 1; align-items: stretch; }
+.live > button { align-self: start; }
+.live .row { justify-content: start; padding: 0; }
+.live form { display: flex; gap: 6px; }
+.live input { flex: 1; min-width: 0; }
+.live p { margin: 0; font-size: 12px; }
+.live pre { flex: 1; min-height: 0; overflow: auto; margin: 0; font: var(--code); cursor: text; }
+/* The app gets the width of a desktop window, and is then made smaller to fit. */
+.live .screen { flex: 1; min-height: 0; overflow: hidden; }
+.live iframe { width: 1280px; height: 800px; transform: scale(0.746); transform-origin: 0 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; color-scheme: light; }
+
+.react-flow__edge { --xy-edge-stroke: color-mix(in oklab, var(--muted) 80%, var(--surface)); cursor: pointer; }
+.react-flow__edge.guessed path.react-flow__edge-path { stroke-dasharray: 6 5; }
+.react-flow__edge.to-add { --xy-edge-stroke: var(--added); --xy-edge-label-color: var(--added); stroke-dasharray: 6 4; }
+.react-flow__edge.added { --xy-edge-stroke: var(--added); --xy-edge-label-color: var(--added); }
+.react-flow__edge.removed { --xy-edge-stroke: var(--removed); --xy-edge-label-color: var(--removed); }
+.react-flow__edge.removed path.react-flow__edge-path { stroke-dasharray: 1 5; stroke-linecap: round; stroke-width: 2.5; }
+.react-flow__edge.added path.react-flow__edge-path { stroke-width: 2; }
+.react-flow__edge.same path.react-flow__edge-path { opacity: 0.55; }
+.react-flow__edge.selected path.react-flow__edge-path { stroke: var(--ink); stroke-width: 2.5; }
+.map .react-flow__edge.quiet path.react-flow__edge-path { opacity: 0.3; }
+.map:has(.cell[data-kind="module"]) .react-flow__edge.quiet path.react-flow__edge-path { opacity: 0.22; }
+.map .react-flow__edge.near path.react-flow__edge-path { stroke: var(--focus); stroke-width: 2.5; opacity: 1; }
+.map .react-flow__edge.faint path.react-flow__edge-path { opacity: 0.06; }
