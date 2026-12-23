@@ -12,46 +12,67 @@ use std::{
 };
 
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use super::{Analysis, list_files, read_code};
+use super::{Analysis, list_files, read_code, snapshot::Snapshot};
 
 /// Each one takes some megabytes. Runs that nobody looks at do not need theirs.
 const MOST: usize = 8;
+const MOST_ON_DISK: usize = 40;
 const OLDEST: Duration = Duration::from_secs(30 * 24 * 3600);
 /// Two changes of a file this close to each other could look like one.
 const TICK: Duration = Duration::from_millis(20);
 
 /// The code of one folder at one moment.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct Known {
     /// Stays the same as long as no file changes.
     pub mark: String,
-    pub analysis: Analysis,
+    /// The same for all folders with the same code.
+    pub analysis: Arc<Analysis>,
 }
 
-type Slot = Arc<Mutex<Option<Arc<Known>>>>;
+/// What is kept on the disk about a folder.
+#[derive(Serialize, Deserialize)]
+struct Folder {
+    mark: String,
+    /// The name of its code.
+    code: String,
+}
+
+type Slot<T> = Arc<Mutex<Option<Arc<T>>>>;
 /// The one that was used last is at the end.
-static KNOWN: Mutex<Vec<(PathBuf, Slot)>> = Mutex::new(Vec::new());
+type Recent<K, T> = Mutex<Vec<(K, Slot<T>)>>;
+static KNOWN: Recent<PathBuf, Known> = Mutex::new(Vec::new());
+/// By the name of the code. Every task begins in a new folder, and most begin with code that was read before.
+static CODES: Recent<String, Analysis> = Mutex::new(Vec::new());
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 /// Also keeps it on the disk, for the next start.
 pub fn remember_in(folder: PathBuf) -> Result<()> {
     fs::create_dir_all(&folder)?;
-    for entry in fs::read_dir(&folder)?.flatten() {
-        let age = entry.metadata().and_then(|info| info.modified()).ok().and_then(|at| at.elapsed().ok());
-        if age.is_some_and(|age| age > OLDEST) {
-            let _ = fs::remove_file(entry.path());
+    for (age, file) in by_age(&folder)? {
+        if age > OLDEST {
+            let _ = fs::remove_file(file);
         }
     }
     let _ = FOLDER.set(folder);
     Ok(())
 }
 
-fn slot(root: &Path) -> Slot {
-    let mut all = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let found = all.iter().position(|(path, _)| path == root).map(|index| all.remove(index));
-    let entry = found.unwrap_or_else(|| (root.to_owned(), Slot::default()));
+/// The files of a folder and how long ago each was written, the newest first.
+fn by_age(folder: &Path) -> Result<Vec<(Duration, PathBuf)>> {
+    let age = |entry: &fs::DirEntry| entry.metadata().ok()?.modified().ok()?.elapsed().ok();
+    let mut files: Vec<_> =
+        fs::read_dir(folder)?.flatten().map(|entry| (age(&entry).unwrap_or_default(), entry.path())).collect();
+    files.sort();
+    Ok(files)
+}
+
+fn slot<K: PartialEq, T>(recent: &Recent<K, T>, key: K) -> Slot<T> {
+    let mut all = recent.lock().unwrap_or_else(PoisonError::into_inner);
+    let found = all.iter().position(|(known, _)| *known == key).map(|index| all.remove(index));
+    let entry = found.unwrap_or_else(|| (key, Slot::default()));
     let slot = entry.1.clone();
     all.push(entry);
     if all.len() > MOST {
@@ -66,13 +87,23 @@ fn file_of(root: &Path) -> Option<PathBuf> {
     Some(FOLDER.get()?.join(format!("{:016x}.json", hasher.finish())))
 }
 
+const CODE: &str = "code-";
+fn file_of_code(code: &str) -> Option<PathBuf> {
+    Some(FOLDER.get()?.join(format!("{CODE}{code}.json")))
+}
+
+fn load<T: DeserializeOwned>(file: Option<PathBuf>) -> Option<T> {
+    serde_json::from_slice(&fs::read(file?).ok()?).ok()
+}
+
 fn from_disk(root: &Path) -> Option<Arc<Known>> {
-    serde_json::from_slice(&fs::read(file_of(root)?).ok()?).ok().map(Arc::new)
+    let Folder { mark, code } = load(file_of(root))?;
+    Some(Arc::new(Known { mark, analysis: Arc::new(load(file_of_code(&code))?) }))
 }
 
 /// What the code says now. Only reads it again when a file changed.
 pub fn known(root: &Path) -> Result<Arc<Known>> {
-    let slot = slot(root);
+    let slot = slot(&KNOWN, root.to_owned());
     // Whoever asks at the same time waits for this one, instead of doing the same work.
     let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
     // Taken first. A file that changes while the code is read then has another mark the next time.
@@ -83,18 +114,45 @@ pub fn known(root: &Path) -> Result<Arc<Known>> {
     if let Some(known) = slot.as_ref().filter(|known| known.mark == mark) {
         return Ok(known.clone());
     }
-    let known = Arc::new(Known { mark, analysis: read_code(root)? });
+    let snapshot = Snapshot::take(root)?;
+    let code = name(&snapshot)?;
+    let known = Arc::new(Known { mark, analysis: analysis_of(&code, &snapshot)? });
     *slot = Some(known.clone());
-    if let Some(file) = file_of(root) {
-        // Without it, the next start is only slower.
-        let _ = save(&file, &known);
-    }
+    // Without it, the next start is only slower.
+    let _ = save(file_of(root), &Folder { mark: known.mark.clone(), code });
     Ok(known)
 }
 
-fn save(file: &Path, known: &Known) -> Result<()> {
+/// Reads the code, unless the same code was read before, in this folder or in another.
+fn analysis_of(code: &str, snapshot: &Snapshot) -> Result<Arc<Analysis>> {
+    let slot = slot(&CODES, code.to_owned());
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if slot.is_none() {
+        *slot = load(file_of_code(code)).map(Arc::new);
+    }
+    if let Some(analysis) = slot.as_ref() {
+        return Ok(analysis.clone());
+    }
+    let analysis = Arc::new(read_code(snapshot)?);
+    *slot = Some(analysis.clone());
+    let _ = save(file_of_code(code), &*analysis).and_then(|()| forget_old_codes());
+    Ok(analysis)
+}
+
+/// Agents change the code all the time, and each version takes some megabytes.
+fn forget_old_codes() -> Result<()> {
+    let Some(folder) = FOLDER.get() else { return Ok(()) };
+    let is_code = |file: &Path| file.file_name().is_some_and(|name| name.to_string_lossy().starts_with(CODE));
+    for (_, file) in by_age(folder)?.into_iter().filter(|(_, file)| is_code(file)).skip(MOST_ON_DISK) {
+        let _ = fs::remove_file(file);
+    }
+    Ok(())
+}
+
+fn save(file: Option<PathBuf>, value: &impl Serialize) -> Result<()> {
+    let Some(file) = file else { return Ok(()) };
     let mut new = tempfile::NamedTempFile::new_in(file.parent().expect("a file in a folder"))?;
-    serde_json::to_writer(std::io::BufWriter::new(new.as_file_mut()), known)?;
+    serde_json::to_writer(std::io::BufWriter::new(new.as_file_mut()), value)?;
     new.persist(file)?;
     Ok(())
 }
@@ -109,7 +167,7 @@ impl std::ops::Deref for Known {
 
 /// What the code said the last time, which can be out of date. Does not wait while it is read again.
 pub fn latest(root: &Path) -> Option<Arc<Known>> {
-    let slot = slot(root);
+    let slot = slot(&KNOWN, root.to_owned());
     match slot.try_lock() {
         Ok(mut slot) => {
             if slot.is_none() {
@@ -119,6 +177,20 @@ pub fn latest(root: &Path) -> Option<Arc<Known>> {
         }
         Err(_) => from_disk(root),
     }
+}
+
+/// Says what is in all files, wherever they are. Also changes with the programs that read them.
+fn name(snapshot: &Snapshot) -> Result<String> {
+    // Two of them, because one is short enough for two versions to have the same by chance.
+    let mut hashers = [DefaultHasher::new(), DefaultHasher::new()];
+    1.hash(&mut hashers[1]);
+    let mut add = |part: &[u8]| hashers.iter_mut().for_each(|hasher| part.hash(hasher));
+    add(readers().as_bytes());
+    for file in &snapshot.files {
+        add(file.as_bytes());
+        add(&fs::read(snapshot.path().join(file))?);
+    }
+    Ok(hashers.map(|hasher| format!("{:016x}", hasher.finish())).concat())
 }
 
 /// Changes with every file, and with the programs that read them.

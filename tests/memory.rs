@@ -28,3 +28,18 @@ fn code_is_read_again_only_when_it_changed() {
     fs::remove_file(repo.path().join("b.ts")).unwrap();
     assert_eq!(analyze(repo.path()).unwrap().modules.nodes.len(), 1);
 }
+
+/// Every task begins in a folder of its own.
+#[test]
+fn the_same_code_in_another_folder_is_not_read_again() {
+    let folder = |text: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(Command::new("git").args(["init", "--quiet"]).current_dir(folder.path()).status().unwrap().success());
+        fs::write(folder.path().join("a.ts"), text).unwrap();
+        folder
+    };
+    let [one, same, other] = ["const a = 1;\n", "const a = 1;\n", "const b = 1;\n"].map(folder);
+    let [one, same, other] = [&one, &same, &other].map(|folder| analyze(folder.path()).unwrap());
+    assert!(Arc::ptr_eq(&one.analysis, &same.analysis));
+    assert!(!Arc::ptr_eq(&one.analysis, &other.analysis));
+}

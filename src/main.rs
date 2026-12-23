@@ -88,7 +88,7 @@ async fn main() -> Result<()> {
             process::exit(0);
         }
         Command::Analyze { repo } => {
-            println!("{}", serde_json::to_string_pretty(&analyze(&repo)?.analysis)?);
+            println!("{}", serde_json::to_string_pretty(&*analyze(&repo)?.analysis)?);
             Ok(())
         }
         Command::Sandbox { workspace, command } => {

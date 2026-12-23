@@ -69,7 +69,7 @@ fn shows_endpoints_that_nothing_calls() {
 
 #[test]
 fn ignores_requests_in_comments() {
-    let json = serde_json::to_string(&shop().analysis).unwrap();
+    let json = serde_json::to_string(&*shop().analysis).unwrap();
     for text in truth().must_not_appear {
         assert!(!json.contains(&text), "{text}");
     }

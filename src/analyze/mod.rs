@@ -29,8 +29,8 @@ pub fn analyze(root: &Path) -> Result<Arc<memory::Known>> {
     memory::known(root)
 }
 
-fn read_code(root: &Path) -> Result<Analysis> {
-    let snapshot = snapshot::Snapshot::take(root)?;
+/// Only looks at what is in the files, so code that is the same always gives the same.
+fn read_code(snapshot: &snapshot::Snapshot) -> Result<Analysis> {
     let symbols = symbols::index(snapshot.path())?;
     let mut facts = facts::Facts::default();
     for file in &snapshot.files {

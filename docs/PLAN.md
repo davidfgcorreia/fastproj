@@ -247,4 +247,6 @@ Pages that were empty on the first day now give something for free. *Review* lis
 
 *Design a feature* is drawn on dotted paper, and the app of today has no colours there. A table without a row of its own goes to the row that its last word names, so `DefaultDomains` is under *Domains*. On dub that moved 16 of 64 blocks out of *Other*.
 
+Every task begins in a folder of its own, and its code was read again although it was the same. It is now recognised by what is in the files, so on dub the second folder takes 0.1 instead of 4.6 seconds. fastproj keeps the last 40 versions on the disk.
+
 Known gaps: The requests that *Speed* counts still include some that wait for a click.
