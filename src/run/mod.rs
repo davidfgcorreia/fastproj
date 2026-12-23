@@ -887,8 +887,9 @@ struct Driver<'a>(&'a Path);
 static DRIVEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
 impl<'a> Driver<'a> {
+    /// Only makes one when nobody has it, because dropping it frees the run.
     fn take(run: &'a Path) -> Option<Self> {
-        DRIVEN.lock().unwrap_or_else(PoisonError::into_inner).insert(run.to_owned()).then_some(Self(run))
+        DRIVEN.lock().unwrap_or_else(PoisonError::into_inner).insert(run.to_owned()).then(|| Self(run))
     }
 
     fn is_active(run: &Path) -> bool {

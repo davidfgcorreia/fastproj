@@ -1684,3 +1684,16 @@ async fn one_attempt_takes_over_a_part_of_another() {
     both.drive().await.unwrap();
     assert_eq!(both.run().unwrap().state, State::Ready);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_is_driven_twice_does_not_stop_everything() {
+    let lab = lab("hang");
+    let run = lab.create();
+    let first = spawn(&run);
+    until(&run, is_hanging).await;
+    let second = tokio::time::timeout(Duration::from_secs(5), spawn(&run)).await;
+    second.expect("the second loop leaves the run to the first").unwrap();
+    assert!(!run.is_still().unwrap(), "the first loop still drives it");
+    run.cancel().unwrap();
+    first.await.unwrap();
+}
