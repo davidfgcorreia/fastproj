@@ -133,8 +133,12 @@ pub fn attempt(root: &Path, data: &Path, toml: &str) -> Result<Trial> {
 /// Starts the app as `toml` says, on a copy of the last commit. `name` keeps what it saves apart from other copies.
 pub fn start_app(root: &Path, data: &Path, name: &str, toml: &str) -> Result<Preview> {
     let commit = git(root, &["rev-parse", "--verify", "HEAD"]).context("the repo needs at least one commit")?;
-    let folder = data.join("setup");
-    let workspace = worktree::checkout(root, &commit, &folder)?;
+    start_commit(root, &commit, &data.join("setup"), name, toml)
+}
+
+/// The same for any commit of the user. `folder` holds the copy and what the app saves.
+pub fn start_commit(root: &Path, commit: &str, folder: &Path, name: &str, toml: &str) -> Result<Preview> {
+    let workspace = worktree::checkout(root, commit, folder)?;
     write_inside(&workspace, config::FILE, toml.as_bytes())?;
     let app = folder.join(name);
     let start = || {

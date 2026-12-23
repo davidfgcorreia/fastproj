@@ -204,6 +204,19 @@ pub fn checkout(repo: &Path, commit: &str, folder: &Path) -> Result<PathBuf> {
     })
 }
 
+/// Removes the checkouts in `folder` that nobody needs any more. What stays only takes room.
+pub fn clear_checkouts(repo: &Path, folder: &Path, is_needed: &dyn Fn(&str) -> bool) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(path) = entry.path().join("worktree").to_str().map(str::to_owned) else { continue };
+        if entry.path().join(CHECKOUT).exists() && !is_needed(&name) {
+            let _ = fs::remove_file(folder.join(format!("{name}.ready")));
+            let _ = git(repo, &["worktree", "remove", "--force", "--force", &path]);
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn check_out(
     repo: &Path,
     commit: &str,

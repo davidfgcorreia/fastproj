@@ -1,14 +1,14 @@
 import { duration } from "./duration";
 import type { Loaded, PageSpeed, Report, Run, Speed } from "./api";
 
-const ms = (value: number) => `${Math.round(value)} ms`;
+export const ms = (value: number) => `${Math.round(value)} ms`;
 const count = (value: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 
 /** Nobody notices less, and a busy computer easily causes it. */
 const NOTICEABLE_MS = 20;
 
 /** Loads differ by chance. A change only counts when the two ranges are clearly apart. */
-function verdict(before: Loaded, after: Loaded) {
+export function verdict(before: Loaded, after: Loaded) {
   if (after.result === "failed") return { tone: "failed", text: after.problem };
   if (after.result !== "shown") return undefined;
   switch (before.result) {

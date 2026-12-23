@@ -54,7 +54,7 @@ const LINE = 58;
 const BESIDE = 105;
 /** More names than this never fit in a box. */
 const NAMES = 40;
-type Member = { name: string; mark?: Mark };
+type Member = { name: string; mark?: Mark; isOnTrail: boolean };
 const Cell = ({ data: { cell: { name, kind, place, count }, members, planned, marks, isPlan, isAside, isFar, isFlat, isChosen } }: NodeProps<CellNode>) => (
   <div className="cell" data-kind={kind} data-far={isFar} data-flat={isFlat} data-empty={count === 0} data-planned={planned > 0} data-aside={isAside} data-touched={marks !== undefined} data-plan={isPlan} data-chosen={isChosen} style={{ "--letters": lettersOf(name) } as CSSProperties}>
     <Handle type="target" position={Position.Left} />
@@ -62,7 +62,7 @@ const Cell = ({ data: { cell: { name, kind, place, count }, members, planned, ma
     {marks && <span className="marks">{MARKS.map((mark) => marks[mark] !== undefined && (
       <span key={mark} data-mark={mark} role="img" aria-label={describeMark(mark, marks[mark], isPlan)} title={describeMark(mark, marks[mark], isPlan)}><Icon name={mark} />{marks[mark]}</span>
     ))}</span>}
-    {isFar && members.length > 0 && <ul>{members.map(({ name, mark }) => <li key={name} data-mark={mark}>{name}</li>)}</ul>}
+    {isFar && members.length > 0 && <ul>{members.map(({ name, mark, isOnTrail }) => <li key={name} data-mark={mark} data-trail={isOnTrail}>{name}</li>)}</ul>}
     <Handle type="source" position={Position.Right} />
   </div>
 );
@@ -156,21 +156,21 @@ function Canvas({ graph, name, drawn, after, live, selection, onSelect, target, 
     return new Set([chosen, ...links.flatMap((link) => [link.from, link.to])]);
   }, [graph, chosen, trail]);
 
-  /** What is in each box: first what changed, then what has the most connections. */
+  /** What is in each box: first what the trail goes through, then what changed, then what has the most connections. */
   const members = useMemo(() => {
     const links = new Map<string, number>();
     for (const { from, to } of graph.links) { links.set(from, (links.get(from) ?? 0) + 1); links.set(to, (links.get(to) ?? 0) + 1); }
-    const rank = (node: ShownGraph["nodes"][number]) => (hasChanged(node) ? 1e6 : 0) + (links.get(node.id) ?? 0);
+    const rank = (node: ShownGraph["nodes"][number]) => (trail?.includes(node.id) ? 1e7 : 0) + (hasChanged(node) ? 1e6 : 0) + (links.get(node.id) ?? 0);
     const all = new Map<string, Member[]>();
     for (const node of [...graph.nodes].sort((a, b) => rank(b) - rank(a))) {
       const cell = map.cellOf.get(node.id);
       if (!cell) continue;
       const own = all.get(cell) ?? [];
       all.set(cell, own);
-      if (own.length < NAMES) own.push({ name: node.kind === "module" ? node.label.split("/").at(-1) ?? node.label : node.label, mark: markOf(node.change) });
+      if (own.length < NAMES) own.push({ name: node.kind === "module" ? node.label.split("/").at(-1) ?? node.label : node.label, mark: markOf(node.change), isOnTrail: trail?.includes(node.id) ?? false });
     }
     return all;
-  }, [graph, map]);
+  }, [graph, map, trail]);
 
   const nodes = useMemo<Node[]>(() => {
     const at = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) => ({ position: { x, y }, width, height });
@@ -244,7 +244,12 @@ function Canvas({ graph, name, drawn, after, live, selection, onSelect, target, 
 
   // Goes to what was searched for, and shows a page that has just grown.
   const [isReady, setIsReady] = useState(false);
-  const goal = isReady && target ? union(target.ids.flatMap((id) => map.blocks.get(id) ?? [])) : undefined;
+  const goal = useMemo(() => {
+    if (!isReady || !target) return undefined;
+    // From far enough away to see several boxes, the boxes are what there is to see.
+    const cells = new Set(target.ids.flatMap((id) => map.cellOf.get(id) ?? []));
+    return union(cells.size > 1 ? map.cells.filter(({ id }) => cells.has(id)) : target.ids.flatMap((id) => map.blocks.get(id) ?? []));
+  }, [isReady, target, map]);
   // New pictures move the blocks. The view follows until the user moves it.
   const reached = useRef<{ count: number; isLeft: boolean }>({ count: 0, isLeft: false });
   useEffect(() => {
@@ -255,11 +260,11 @@ function Canvas({ graph, name, drawn, after, live, selection, onSelect, target, 
     isMoved.current = true;
     // Its neighbours stay in view.
     const [width, height] = [Math.max(1000, goal.width), Math.max(700, goal.height)];
-    void fitBounds({ x: goal.x + (goal.width - width) / 2, y: goal.y + (goal.height - height) / 2, width, height }, { padding: 0.08, duration: isFirst && startsAtBlock ? 0 : 500 });
+    void fitBounds({ x: goal.x + (goal.width - width) / 2, y: goal.y + (goal.height - height) / 2, width, height }, { padding: "4%", duration: isFirst && startsAtBlock ? 0 : 500 });
   }, [target?.count, goal?.x, goal?.y, goal?.width, goal?.height]);
   const grown = latest === undefined ? undefined : map.blocks.get(latest);
   useEffect(() => {
-    if (grown) void fitBounds(grown, { padding: 0.03, duration: 300 });
+    if (grown) void fitBounds(grown, { padding: "2%", duration: 300 });
   }, [latest, grown?.x, grown?.y, grown?.width, grown?.height]);
 
   /** Near enough to read the blocks, but not so near that a small box fills the window. */

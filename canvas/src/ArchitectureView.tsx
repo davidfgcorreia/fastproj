@@ -11,9 +11,10 @@ import { go } from "./route";
 import type { Selection } from "./selection";
 import { useSimplified } from "./Simplified";
 import { Source } from "./Source";
+import { TourPanel } from "./TourPanel";
 import { TrailPanel } from "./TrailPanel";
 
-export function ArchitectureView({ graph, block, onStarted }: { graph: Graph; /** Where to go first. */ block: string | undefined; onStarted: (run: Run) => void }) {
+export function ArchitectureView({ graph, block, isTour, onStarted }: { graph: Graph; /** Where to go first. */ block: string | undefined; isTour: boolean; onStarted: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
   const [target, setTarget] = useState<{ ids: string[]; count: number } | undefined>(block ? { ids: [block], count: 1 } : undefined);
   const [following, setFollowing] = useState<string>();
@@ -52,6 +53,8 @@ export function ArchitectureView({ graph, block, onStarted }: { graph: Graph; /*
           <PointPanel key={live.pointed.count} pointed={live.pointed} graph={graph} onSent={onStarted} onClose={live.clearPointed} />
         ) : following ? (
           <TrailPanel key={following} id={following} graph={graph} code={{ type: "repo" }} onTrail={follow} onOpen={goTo} onClose={() => goTo(following)} />
+        ) : isTour && !selection ? (
+          <TourPanel onStop={follow} onOpen={goTo} onEnd={() => { select(undefined); go({ type: "repo", view: "architecture" }); }} />
         ) : selection?.type === "node" || selection?.type === "link" ? (
           <Details
             key={JSON.stringify(selection)} selection={selection} graph={graph} code={{ type: "repo" }} onSelect={select} onFollow={setFollowing}
@@ -70,6 +73,7 @@ export function ArchitectureView({ graph, block, onStarted }: { graph: Graph; /*
             <li><b>Click</b> a box to go inside, and a block to read its code</li>
             <li><b>Scroll</b> to zoom, drag to move</li>
           </ul>
+          {graph.nodes.length > 0 && <p><button className="action" onClick={() => go({ type: "repo", view: "architecture", isTour: true })}>Take a tour</button></p>}
           {hasPages && gallery && (gallery.is_running || !gallery.can_run || gallery.pictures || gallery.problem) && (
             <div className="notice">
               {gallery.is_running && <span role="status">Starting your app to take pictures of its components…</span>}

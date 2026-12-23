@@ -106,6 +106,9 @@ pub struct Speed {
     pub range: (f64, f64),
     /// By method and path.
     pub requests: BTreeMap<String, f64>,
+    /// The bytes of the scripts and styles it loaded, unpacked. Reports from before this was measured have zero.
+    #[serde(default)]
+    pub code: f64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -143,6 +146,11 @@ pub struct App {
 }
 
 impl App {
+    /// An app that `browser` is already signed in to.
+    pub fn of(browser: Browser, url: &str) -> Self {
+        Self { browser, url: url.to_owned() }
+    }
+
     pub fn enter(url: &str, demo: Option<&Demo>) -> Result<Self> {
         let mut browser = Browser::open()?;
         for step in demo.iter().flat_map(|demo| &demo.start) {
@@ -183,12 +191,14 @@ impl App {
         let requests = load["requests"].as_array().into_iter().flatten();
         let requests =
             requests.filter_map(|request| Some((request["path"].as_str()?.to_owned(), request["ms"].as_f64()?)));
-        Ok(Ok(Load { shown, requests: requests.collect() }))
+        let code = load["code"].as_f64().unwrap_or_default();
+        Ok(Ok(Load { shown, code, requests: requests.collect() }))
     }
 }
 
 struct Load {
     shown: f64,
+    code: f64,
     requests: Vec<(String, f64)>,
 }
 
@@ -323,6 +333,7 @@ fn summary(loads: &[Load]) -> Speed {
     let slowest = shown.iter().copied().fold(0.0, f64::max);
     Speed {
         shown: median(shown),
+        code: median(loads.iter().map(|load| load.code).collect()),
         range: (fastest, slowest),
         requests: requests.into_iter().map(|(path, times)| (path, median(times))).collect(),
     }
@@ -347,7 +358,8 @@ const MEASURE: &str = r#"async (quiet) => {
   // A busy browser reports late what it drew. A page that stays empty never does.
   while (shown === 0 && performance.now() - start < 3000) await new Promise((resolve) => setTimeout(resolve, 50));
   const status = performance.getEntriesByType("navigation")[0]?.responseStatus;
-  return { shown, status, path: location.pathname, requests: requests().map((entry) => ({ path: new URL(entry.name).pathname, ms: entry.duration })) };
+  const code = performance.getEntriesByType("resource").filter(({ name }) => /\.(m?[jt]sx?|css|vue|svelte)$/.test(new URL(name).pathname)).reduce((sum, { decodedBodySize }) => sum + decodedBodySize, 0);
+  return { code, shown, status, path: location.pathname, requests: requests().map((entry) => ({ path: new URL(entry.name).pathname, ms: entry.duration })) };
 }"#;
 
 /// The components that changed and the pages that show them, as they are on one side.

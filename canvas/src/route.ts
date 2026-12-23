@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 /** `block` is what a page of the code goes to when it opens. */
-export type Route = { type: "home" } | { type: "repo"; view: "architecture" | "modules"; block?: string; showsHealth?: boolean } | { type: "design"; id: string | undefined } | { type: "pulls" } | { type: "setup" } | { type: "rules" } | { type: "attempts"; id: string | undefined } | { type: "run"; id: string };
+export type Route = { type: "home" } | { type: "repo"; view: "architecture" | "modules"; block?: string; showsHealth?: boolean; isTour?: boolean } | { type: "design"; id: string | undefined } | { type: "pulls" } | { type: "setup" } | { type: "rules" } | { type: "speed" } | { type: "attempts"; id: string | undefined } | { type: "run"; id: string };
 
 function read(): Route {
   const hash = new URLSearchParams(window.location.hash.slice(1));
@@ -10,8 +10,8 @@ function read(): Route {
   const view = hash.get("view");
   if (view === "design") return { type: "design", id: hash.get("feature") ?? undefined };
   if (view === "attempts") return { type: "attempts", id: hash.get("group") ?? undefined };
-  if (view === "pulls" || view === "setup" || view === "rules") return { type: view };
-  if (view === "modules" || view === "architecture") return { type: "repo", view, block: hash.get("block") ?? undefined, showsHealth: hash.has("health") };
+  if (view === "pulls" || view === "setup" || view === "rules" || view === "speed") return { type: view };
+  if (view === "modules" || view === "architecture") return { type: "repo", view, block: hash.get("block") ?? undefined, showsHealth: hash.has("health"), isTour: hash.has("tour") };
   return { type: "home" };
 }
 
@@ -27,6 +27,6 @@ export function useRoute() {
 
 export function go(route: Route) {
   window.location.hash = new URLSearchParams(
-    route.type === "run" ? { run: route.id } : route.type === "design" && route.id ? { view: "design", feature: route.id } : route.type === "attempts" && route.id ? { view: "attempts", group: route.id } : route.type === "repo" && route.showsHealth ? { view: route.view, health: "" } : route.type === "repo" && route.block ? { view: route.view, block: route.block } : { view: route.type === "repo" ? route.view : route.type },
+    route.type === "run" ? { run: route.id } : route.type === "design" && route.id ? { view: "design", feature: route.id } : route.type === "attempts" && route.id ? { view: "attempts", group: route.id } : route.type === "repo" && route.showsHealth ? { view: route.view, health: "" } : route.type === "repo" && route.isTour ? { view: route.view, tour: "" } : route.type === "repo" && route.block ? { view: route.view, block: route.block } : { view: route.type === "repo" ? route.view : route.type },
   ).toString();
 }

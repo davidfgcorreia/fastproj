@@ -16,6 +16,7 @@ import { Setup } from "./Setup";
 import { RulesView } from "./RulesView";
 import { RunView } from "./RunView";
 import { Sidebar } from "./Sidebar";
+import { SpeedView } from "./SpeedView";
 import { TaskBar } from "./TaskBar";
 import { tasksOf } from "./tasks";
 
@@ -62,10 +63,11 @@ export function App() {
       <TaskBar tasks={tasks} news={news} selected={route.type === "design" || route.type === "attempts" ? route.id : tasks?.find(({ id }) => id === run?.attempt?.group)?.id ?? run?.id} error={runsError} />
       {route.type === "home" && <Home graph={graph} tasks={tasks} store={features} onStarted={started} />}
       {needsGraph && !graph && (error ? <main className="message"><h1>Could not read the code</h1><pre>{error}</pre></main> : <Reading />)}
-      {graph && route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={graph} block={route.block} onStarted={started} />}
+      {graph && route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={graph} block={route.block} isTour={route.isTour ?? false} onStarted={started} />}
       {route.type === "repo" && route.view === "modules" && <Files block={route.block} showsHealth={route.showsHealth ?? false} onStarted={started} />}
       {graph && route.type === "design" && <DesignView graph={graph} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}
+      {route.type === "speed" && <SpeedView onStarted={started} />}
       {route.type === "rules" && <RulesView onStarted={started} />}
       {route.type === "attempts" && runs && <AttemptsView runs={runs} id={route.id} onStarted={(started) => { started.forEach(replace); const group = started[0]?.attempt?.group; if (group) go({ type: "attempts", id: group }); }} onChange={replace} />}
       {route.type === "setup" && <Setup />}

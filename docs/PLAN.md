@@ -152,7 +152,7 @@ All seven are built, in this order.
 
 ## Chosen on 2026-12-23, second round
 
-Built in this order. Each one is tested and committed before the next. Speed is measured before and after on the template and on dub.
+All eight are built, in this order. Each one was tested and committed before the next. Speed is measured before and after on the template and on dub.
 
 1. **Speed.** Opening the app, the map, a review and moving around must feel instant.
 2. **Easier to use, and a better design.** Every page is understandable without explanation, and looks like the product of a large company.

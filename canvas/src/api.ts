@@ -100,7 +100,9 @@ export type Recording = {
   steps: (DemoStep & { is_start: boolean; at: [number, number] | null; problem: string | null })[];
   errors: string[];
 };
-export type Speed = { shown: number; range: [number, number]; requests: Record<string, number> };
+export type Speed = {
+  /** Bytes of scripts and styles. Zero when that was not measured. */
+  code?: number; shown: number; range: [number, number]; requests: Record<string, number> };
 export type Loaded =
   | ({ result: "shown" } & Speed)
   | { result: "failed"; problem: string }
@@ -259,6 +261,21 @@ export type Use = { from: string; to: string; location: Location };
 export type Circle = { folders: string[]; closing: Use[] };
 export type Health = { files: FileHealth[]; circles: Circle[] };
 export const fetchHealth = () => request<Health>("/api/health");
+export type Tour = { about: string; stops: { title: string; text: string; blocks: string[] }[]; /** How many commits came after it. */ behind: number };
+export type TourReply = { is_running: boolean; problem: string | null; tour: Tour | null };
+export const fetchTour = () => again<TourReply>("/api/tour");
+export const makeTour = () => send("/api/tour", { method: "POST" });
+
+/** One commit, measured on its own. */
+export type SpeedPoint = { pages: Record<string, Loaded>; problem: string | null };
+export type Compared = { from: string; to: string; pages: PageSpeed[]; problem: string | null };
+export type Commit = { id: string; subject: string; at: number };
+/** The oldest commit is first. `doing` says what the search does while there is one. */
+export type SpeedHistory = { can_run: boolean; doing: string | null; problem: string | null; pages: string[]; commits: Commit[]; points: Record<string, SpeedPoint>; compared: Compared[] };
+export const fetchSpeed = () => again<SpeedHistory>("/api/speed");
+export const measureSpeed = (pages: string[], commits: number) => send("/api/speed", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pages, commits }) });
+export const stopSpeed = () => send("/api/speed/stop", { method: "POST" });
+
 export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number; /** Files that the agent only writes tests for. */ tests_for?: string[] }; /** What the user pointed at. */ picture?: string };
 export const startTask = (task: Task) => post<Run>("/api/runs", task);
 export type Way = { text: string; model: string | null };

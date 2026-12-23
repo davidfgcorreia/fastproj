@@ -156,3 +156,15 @@ aside .notice .action { margin-top: 8px; }
 .quotes { list-style: none; margin: 8px 0 0; padding: 0; }
 .quotes li { display: block; padding: 8px 0; border-top: 1px solid var(--line); }
 .quotes p { margin: 2px 0 0; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.speeds .grid line { stroke: var(--line); }
+.speeds .range { stroke: var(--focus); stroke-width: 1.5; opacity: .45; }
+.speeds .tip { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+.search-speed fieldset { margin: 0 0 16px; padding: 0; border: 0; }
+.search-speed legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.choices label { display: flex; align-items: center; gap: 7px; }
+.changes li { display: block; }
+.changes dl { margin: 10px 0 0; }
+.changes dl > div { display: flex; gap: 14px; padding: 5px 0; }
+.changes dt { min-width: 110px; color: var(--ink); }
+.changes dd { margin: 0; }

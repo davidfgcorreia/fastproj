@@ -76,18 +76,24 @@ pub fn start(root: &Path, data: &Path, name: &str, demo: Option<&Demo>) -> Resul
     let config = config::parse(&text)?;
     ensure!(!config.services.is_empty(), "fastproj.toml has no services, so there is nothing to start");
     let preview = setup::start_app(root, data, name, &text)?;
-    let Ok(mut browser) = Browser::open() else { return Ok((preview, None)) };
+    let browser = enter(&preview, &config, demo).ok();
+    Ok((preview, browser))
+}
+
+/// Signs in, and does what the demo does, as far as this version of the app can.
+pub fn enter(preview: &Preview, config: &config::Config, demo: Option<&Demo>) -> Result<Browser> {
+    let mut browser = Browser::open()?;
     let way_in = if config.sign_in.is_empty() {
         demo.map(|demo| demo.start.clone()).unwrap_or_default()
     } else {
-        config.sign_in
+        config.sign_in.clone()
     };
     let steps = demo.map(|demo| demo.steps.clone()).unwrap_or_default();
     let demo = Demo { start: way_in, steps: Vec::new() };
     demo.rush(&mut browser, &preview.url);
     // These leave some data behind, so that the pages have something to show. They can be about code that is not here.
     Demo { steps, ..demo }.fill(&mut browser, &preview.url, PATIENCE, &[]);
-    Ok((preview, Some(browser)))
+    Ok(browser)
 }
 
 /// Takes the pictures. `folder` only gets an index when all went well.

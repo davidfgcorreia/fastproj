@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, OpenOptions},
     io::Write,
     net::{Ipv4Addr, SocketAddr},
@@ -34,6 +34,8 @@ use crate::{
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::{Certainty, Graph, LinkKey, Node, NodeId},
     health::{Health, examine},
+    history::{self, Commit, Compared, History, Point},
+    job::Job,
     learn::{self, Learned, Lesson},
     local::{self, MergePlan, Work},
     mistakes::Mistake,
@@ -46,6 +48,7 @@ use crate::{
     rules::{self, Break, Rule, Rules, Suggestion},
     run::{ActivityPage, Measure, Measured, Options, Results, Run, RunDir, Runs, State as RunState, Way},
     setup::{self, Trial},
+    tour,
 };
 
 /// How much of a long file is shown before and after a line.
@@ -67,6 +70,8 @@ pub struct Project {
     /// The last answer about the health of the code, and which code and history it is about.
     health: Mutex<Option<(String, Health)>>,
     gallery: Mutex<Tour>,
+    speed: Job,
+    tour: Job,
 }
 
 /// What became of the last try to take pictures.
@@ -89,6 +94,8 @@ impl Project {
             setup: Mutex::default(),
             health: Mutex::default(),
             gallery: Mutex::default(),
+            speed: Job::default(),
+            tour: Job::default(),
             root,
             data: data.to_owned(),
         })
@@ -188,7 +195,10 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/attempts/ways", post(find_ways))
         .route("/api/attempts/combine", post(combine))
         .route("/api/optimise", post(optimise))
+        .route("/api/tour", get(show_tour).post(make_tour))
         .route("/api/health", get(health))
+        .route("/api/speed", get(show_speed).post(measure_speed))
+        .route("/api/speed/stop", post(stop_speed))
         .route("/api/rules", get(show_rules).post(save_rules))
         .route("/api/rules/learn", post(learn_rules))
         .route("/api/rules/decline", post(decline_rule))
@@ -401,6 +411,91 @@ async fn make_gallery(State(project): State<Arc<Project>>) -> StatusCode {
         let done = work();
         set(&project, done.map_or_else(|error| Tour::Failed(format!("{error:#}")), |()| Tour::Idle));
     });
+    StatusCode::ACCEPTED
+}
+
+#[derive(Serialize)]
+struct TourReply {
+    is_running: bool,
+    problem: Option<String>,
+    tour: Option<tour::Tour>,
+}
+
+async fn show_tour(State(project): State<Arc<Project>>) -> Result<Json<TourReply>, Failure> {
+    let work = move || -> Result<_> {
+        let (doing, problem) = project.tour.state();
+        let tour = tour::read(&project.root, project.runs.folder(), &analyze(&project.root)?.architecture);
+        Ok(TourReply { is_running: doing.is_some(), problem, tour })
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
+async fn make_tour(State(project): State<Arc<Project>>) -> StatusCode {
+    if project.tour.begin() {
+        tokio::task::spawn_blocking(move || {
+            let work = || {
+                let known = analyze(&project.root)?;
+                tour::make(&project.root, project.runs.folder(), &known.architecture)
+            };
+            project.tour.run(work);
+        });
+    }
+    StatusCode::ACCEPTED
+}
+
+#[derive(Serialize)]
+struct SpeedReply {
+    /// Whether the repo says how its app runs.
+    can_run: bool,
+    /// What the search is doing, while there is one.
+    doing: Option<String>,
+    problem: Option<String>,
+    pages: Vec<String>,
+    /// The oldest first.
+    commits: Vec<Commit>,
+    points: BTreeMap<String, Point>,
+    compared: Vec<Compared>,
+}
+
+async fn show_speed(State(project): State<Arc<Project>>) -> Result<Json<SpeedReply>, Failure> {
+    let work = move || -> Result<SpeedReply> {
+        let (doing, problem) = project.speed.state();
+        let can_run = Config::read(&project.root)?.is_some_and(|config| !config.services.is_empty());
+        let commits = history::commits(&project.root, history::MOST_COMMITS).unwrap_or_default();
+        let known = |id: &str| commits.iter().any(|commit| commit.id == id);
+        let History { mut points, mut compared } = History::read(project.runs.folder());
+        points.retain(|id, _| known(id));
+        compared.retain(|it| known(&it.from) && known(&it.to));
+        let pages = history::pages(&analyze(&project.root)?.architecture);
+        Ok(SpeedReply { can_run, doing, problem, pages, commits, points, compared })
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
+#[derive(Deserialize)]
+struct SpeedSearch {
+    pages: Vec<String>,
+    commits: usize,
+}
+
+/// Measures in the background, because it takes minutes.
+async fn measure_speed(
+    State(project): State<Arc<Project>>,
+    Json(SpeedSearch { pages, commits }): Json<SpeedSearch>,
+) -> StatusCode {
+    if project.speed.begin() {
+        tokio::task::spawn_blocking(move || {
+            let demo = project.runs.demo();
+            let folder = project.runs.folder();
+            let work = || history::search(&project.root, folder, demo.as_ref(), &pages, commits, &project.speed);
+            project.speed.run(work);
+        });
+    }
+    StatusCode::ACCEPTED
+}
+
+async fn stop_speed(State(project): State<Arc<Project>>) -> StatusCode {
+    project.speed.stop();
     StatusCode::ACCEPTED
 }
 

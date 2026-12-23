@@ -55,3 +55,7 @@ aside .drawn { flex: none; height: auto; max-height: 340px; margin-bottom: 6px; 
 .mistakes code { display: block; padding: 3px 8px; border-radius: var(--round); background: var(--sunken); overflow-wrap: anywhere; }
 .panel-offer { margin: 12px 0; padding: 12px 14px; border-radius: var(--round-large); background: var(--sunken); }
 .panel-offer p { margin: 0 0 10px; }
+.steps { display: flex; gap: 4px; margin: 10px 0 18px; }
+.steps i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.steps i[data-done="true"] { background: var(--focus); }
+.about { padding-bottom: 16px; border-bottom: 1px solid var(--line); }

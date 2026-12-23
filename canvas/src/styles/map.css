@@ -26,7 +26,7 @@
 /* As many whole lines as there is room for. */
 .cell ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(calc(150 * var(--one)), 100%), 1fr)); grid-auto-rows: calc(19 * var(--one)); column-gap: calc(14 * var(--one)); height: round(down, max(0px, 100cqh - 43 * var(--one)), 19 * var(--one)); margin: calc(7 * var(--one)) 0 0; padding: 0; overflow: hidden; list-style: none; font-size: calc(12 * var(--one)); line-height: calc(19 * var(--one)); color: var(--muted); }
 .cell li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cell li[data-mark] { color: var(--mark); font-weight: 600; }
+.cell li[data-mark] { color: color-mix(in oklab, var(--mark) 85%, var(--ink)); font-weight: 600; }
 .map .react-flow__node-cell { cursor: zoom-in; }
 .map .react-flow__node-cell:hover .cell[data-far="true"] { background: color-mix(in oklab, var(--accent) 9%, var(--raised)); }
 .map .react-flow__node-cell:hover .cell[data-far="true"]::after { border-color: var(--accent); }
@@ -122,3 +122,4 @@
 .map .react-flow__edge.faint path.react-flow__edge-path { opacity: 0.06; }
 
 .told { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cell li[data-trail="true"] { color: var(--ink); font-weight: 650; }

@@ -15,6 +15,7 @@ const PAGES: Page[][] = [
     { name: "Attempts", icon: "attempts", to: { type: "attempts", id: undefined }, types: ["attempts"] },
   ],
   [
+    { name: "Speed", icon: "speed", to: { type: "speed" }, types: ["speed"] },
     { name: "Rules", icon: "rules", to: { type: "rules" }, types: ["rules"] },
     { name: "Setup", icon: "setup", to: { type: "setup" }, types: ["setup"] },
   ],

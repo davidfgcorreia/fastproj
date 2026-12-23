@@ -17,6 +17,7 @@ import { instruction } from "../src/notes";
 import { plan, presence } from "../src/presence";
 import { tasksOf } from "../src/tasks";
 import { visualOnly, without, withoutShared } from "../src/simplify";
+import { blamed, codeChange, dotsOf } from "../src/speeds";
 
 const NOTHING: Graph = { nodes: [], links: [], unresolved: [] };
 const inCode = (kind: NodeKind, label: string): GraphNode => ({ id: `${kind}:${label}`, kind, label, language: "ts", location: { file: "a.ts", line: 1 }, end: 2 });
@@ -305,4 +306,13 @@ test("rounds follow the best number so far", () => {
   const points = pointsOf([round(1, 80, "ready"), round(2, 95, "needs-you"), round(3, 60, "ready")]);
   expect(points.map(({ value, best, isBetter }) => [value, best, isBetter])).toEqual([[100, 100, true], [80, 80, true], [95, 80, false], [60, 60, true]]);
   expect(pointsOf([])).toEqual([]);
+});
+
+test("a speed history leaves out what could not be measured, and names every commit that can be to blame", () => {
+  const commits = ["a", "b", "c", "d"].map((id) => ({ id, subject: id.toUpperCase(), at: 0 }));
+  const shown = { result: "shown" as const, shown: 100, range: [90, 110] as [number, number], requests: {} };
+  const points = { a: { pages: { "/": shown }, problem: null }, b: { pages: {}, problem: "no" }, d: { pages: { "/": { result: "failed" as const, problem: "no" } }, problem: null }, c: { pages: { "/": shown }, problem: null } };
+  expect(dotsOf({ commits, points }, "/").map(({ place, subject }) => [place, subject])).toEqual([[0, "A"], [2, "C"]]);
+  expect(blamed({ commits }, { from: "a", to: "c" }).map(({ id }) => id)).toEqual(["b", "c"]);
+  expect([codeChange(100, 105), codeChange(100, 150), codeChange(0, 150)]).toEqual([undefined, 0.5, undefined]);
 });
