@@ -27,7 +27,7 @@ pub use self::activity::{Activity, ActivityPage, Effort};
 use self::claude::Process;
 use self::worktree::{Conflict, Unsettled};
 use crate::{
-    analyze::analyze,
+    analyze::{Analysis, analyze},
     browser::Browser,
     checks::{self, CheckResult, Outcome, Package, Place, Round},
     config::{BrowserTest, Config},
@@ -43,6 +43,7 @@ use crate::{
     progress::{Progress, Step},
     report::{self, App, Report, Shot, Side},
     review::{self, News, Review},
+    rules::{self, Break, BreakKey, Rule, Rules},
     sandbox::Purpose,
     surroundings::Surroundings,
 };
@@ -54,6 +55,8 @@ const FINDINGS: &str = "findings.json";
 const ASKED: &str = "asked.json";
 const BASE_GRAPH: &str = "base-graph.json";
 /// The version of fastproj that made the base graph.
+/// Where the code from before the run breaks the rules.
+const OLD_BREAKS: &str = "old-breaks.json";
 const ANALYZER: &str = "analyzer.json";
 /// What the review of an earlier turn said.
 const EARLIER_FINDINGS: &str = "earlier-findings.json";
@@ -383,7 +386,7 @@ impl RunDir {
     fn merge(&self, run: &Run, Incoming { commit, from, .. }: &Incoming) -> Result<bool> {
         let run = Run { base: commit.clone(), ..run.clone() };
         let before = worktree::base_code(&run, &self.bases()?)?;
-        let graph = analyze(&before)?.architecture;
+        let analysis = analyze(&before)?;
         let packages = checks::detect(&before)?;
         // What nobody decided the last time is still open.
         let earlier = self.conflicts()?.into_iter().filter(|conflict| conflict.is_undecided(&run)).collect::<Vec<_>>();
@@ -407,8 +410,7 @@ impl RunDir {
             return Ok(false);
         }
         self.write(CONFLICTS, &conflicts)?;
-        self.write(BASE_GRAPH, &graph)?;
-        self.write(ANALYZER, &basis(&run)?)?;
+        self.save_analysis(&run, &analysis)?;
         self.write("packages.json", &packages)?;
         hooks::forget_checked(self)?;
         self.forget_results()?;
@@ -434,8 +436,19 @@ impl RunDir {
     }
 
     fn save_base_graph(&self, run: &Run, code: &Path) -> Result<()> {
-        self.write(BASE_GRAPH, &analyze(code)?.architecture)?;
+        self.save_analysis(run, &analyze(code)?)
+    }
+
+    fn save_analysis(&self, run: &Run, before: &Analysis) -> Result<()> {
+        let breaks: BTreeSet<BreakKey> = self.rules()?.breaks(before)?.iter().map(Break::key).collect();
+        self.write(OLD_BREAKS, &breaks)?;
+        self.write(BASE_GRAPH, &before.architecture)?;
         self.write(ANALYZER, &basis(run)?)
+    }
+
+    /// The rules as they were in the folder of the user when the run began, so an agent has no say in them.
+    pub fn rules(&self) -> Result<Rules> {
+        Rules::read(&self.0)
     }
 
     /// Where the code from before the runs of this repo is.
@@ -466,7 +479,9 @@ impl RunDir {
             latest => seen = Seen { before: latest.or(seen.before), latest: Some(look) },
         }
         self.write(SEEN, &seen)?;
-        let Some(before) = seen.before.filter(|before| before.tree != tree && before.build == *build) else { return Ok(None) };
+        let Some(before) = seen.before.filter(|before| before.tree != tree && before.build == *build) else {
+            return Ok(None);
+        };
         let Ok(files) = review::diff(&run.workspace, &before.tree) else { return Ok(None) };
         let whole = review::compare(self.base_graph(&run)?, graph.clone(), review::diff(&run.workspace, &run.base)?);
         Ok(Some(review::compare(before.graph, graph, files).into_news(before.at, &whole)))
@@ -695,12 +710,14 @@ impl Runs {
 
     fn add(&self, design: Design, options: Options, origin: Origin) -> Result<RunDir> {
         ensure!(options.budget_usd > 0.0, "the spending limit must be above zero");
+        let rules = Rules::read(&self.repo)?;
         let created_at = now()?;
         let id = format!("{}-{created_at}", slug(&design.title));
         let dir = RunDir(self.dir.join(&id));
         fs::create_dir(&dir.0)?;
         let branch = format!("fastproj/{id}");
         fs::write(dir.file(IGNORED), format!("{}\n{}/\n", worktree::ignored_everywhere(&self.repo), demo::FOLDER))?;
+        rules.save(&dir.0)?;
         let worktree = worktree::create(&self.repo, &dir.file("worktree"), &branch, &origin.commit)?;
         dir.save(&Run {
             id,
@@ -998,7 +1015,13 @@ impl RunDir {
             let text = format!("Both sides changed these files, and git could not show both versions in one:\n{files}");
             result(NOTHING_LOST, false, text);
         }
-        let problems = run.design.problems(&self.base_graph(run)?, &analyze(&run.workspace)?.architecture);
+        let analysis = analyze(&run.workspace)?;
+        let problems = run.design.problems(&self.base_graph(run)?, &analysis.architecture);
+        let rules = self.rules()?;
+        if rules.rules.iter().any(Rule::is_checked) {
+            let before = self.read(OLD_BREAKS).unwrap_or_default();
+            result("the rules of the project are kept", true, rules::describe_new(&rules.breaks(&analysis)?, &before));
+        }
         edited.extend(worktree::check_setting_changes(run, &changed));
         result(NOT_WEAKENED, false, open(edited).join("\n"));
         self.write(ASKED, &asked)?;
@@ -1206,6 +1229,7 @@ impl RunDir {
                 files: &files,
                 checks: &checks,
                 earlier: &earlier.items,
+                rules: &self.rules()?.brief(),
                 model: run.options.model.as_deref(),
             };
             let is_cancelled = || self.run().is_ok_and(|run| run.state == State::Cancelled);

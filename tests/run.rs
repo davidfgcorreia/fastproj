@@ -526,7 +526,8 @@ async fn a_second_look_shows_what_changed_since_the_first() {
     assert!(run.look_at().unwrap().is_none());
     run.resume("sh:echo more > more.txt").unwrap();
     run.drive().await.unwrap();
-    let news = |run: &RunDir| run.look_at().unwrap().unwrap().files.into_iter().map(|diff| diff.file).collect::<Vec<_>>();
+    let news =
+        |run: &RunDir| run.look_at().unwrap().unwrap().files.into_iter().map(|diff| diff.file).collect::<Vec<_>>();
     // It stays until there is another version, also when the page is loaded again.
     assert_eq!(news(&run), ["more.txt"]);
     assert_eq!(news(&run), ["more.txt"]);
@@ -534,6 +535,27 @@ async fn a_second_look_shows_what_changed_since_the_first() {
     run.drive().await.unwrap();
     assert_eq!(news(&run), ["made.txt"]);
     assert_eq!(run.review().unwrap().files.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_must_keep_the_rules_of_the_project() {
+    let lab =
+        lab("sh:printf 'import { b } from \"../b/b\";\\nexport const d = b;\\n' > a/d.ts; rm fastproj-rules.toml");
+    let file = |name: &str, text: &str| {
+        fs::create_dir_all(lab.repo.join(name).parent().unwrap()).unwrap();
+        fs::write(lab.repo.join(name), text).unwrap();
+    };
+    file("b/b.ts", "export const b = () => 1;\n");
+    file("a/old.ts", "import { b } from \"../b/b\";\nexport const old = () => b();\n");
+    file("fastproj-rules.toml", "[[rules]]\nname = 'A stays away from B'\nfrom = 'a'\nnever = 'b'\n");
+    sh(&lab.repo, "git add -A; git commit -qm more");
+    let run = lab.create();
+    run.drive().await.unwrap();
+    let results = run.run().unwrap().checks;
+    let kept = results.iter().find(|check| check.name == "the rules of the project are kept").unwrap();
+    // The old break is not the work of the agent, and taking the rules away does not help.
+    assert_eq!(kept.output, "a/d.ts:1 breaks the rule \"A stays away from B\": `a/d.ts` uses `b/b.ts`.");
+    assert!(results.iter().any(|check| check.output.contains("fastproj-rules.toml was changed")));
 }
 
 /// A lead stops while its members still work, and half the feature must not be checked then.

@@ -222,6 +222,17 @@ export const resumeFeature = (id: string, ticket: number | null) => post<Feature
 export const tellTicket = (id: string, ticket: number, text: string) => post<Feature>(`${feature(id)}/tickets/${ticket}/message`, { text });
 
 export type Trial = { path: string; picture: string };
+export type FileHealth = { file: string; lines: number; changes: number; fixes: number; is_busy: boolean; is_untested: boolean; is_unused: boolean };
+export type Use = { from: string; to: string; location: Location };
+export type Circle = { folders: string[]; closing: Use[] };
+export type Health = { files: FileHealth[]; circles: Circle[] };
+export const fetchHealth = () => request<Health>("/api/health");
+export type Task = { title: string; goal: string; blocks?: Design["blocks"]; options: { model: string | null; budget_usd: number } };
+export const startTask = (task: Task) => post<Run>("/api/runs", task);
+export type Rule = { name: string; from?: string; never?: string; except?: string[] };
+export type RulesReply = { rules: Rule[]; breaks: { rule: string; from: string; to: string; location: Location }[]; suggestions: { rule: Rule; why: string }[] };
+export const fetchRules = () => request<RulesReply>("/api/rules");
+export const saveRules = (rules: Rule[]) => post<RulesReply>("/api/rules", { rules });
 export const fetchSetup = () => request<{ toml: string }>("/api/setup");
 export const saveSetup = (toml: string) => post<null>("/api/setup", { toml });
 export const draftSetup = (toml: string, problem: string) => post<{ toml: string; notes: string[]; cost_usd: number }>("/api/setup/draft", { toml, problem });

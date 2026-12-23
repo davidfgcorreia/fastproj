@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
-import type { Graph, GraphNode } from "./api";
+import { useEffect, useMemo, useState } from "react";
+import { fetchHealth, type Graph, type GraphNode, type Health, type Run } from "./api";
 import { Find } from "./Find";
 import { folderMap, folderOf } from "./folders";
 import type { Drawn } from "./gallery";
+import { HealthPanel, marksFrom, OwnHealth } from "./HealthPanel";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
 import type { Area, Selection } from "./selection";
@@ -26,10 +27,17 @@ function List({ title, rows, empty, isTop, onChoose }: { title: string; /** Only
 }
 
 /** The code as a map of folders. A box is a folder, and the arrows say which folders it uses. */
-export function FilesView({ graph }: { graph: Graph }) {
+export function FilesView({ graph, onStarted }: { graph: Graph; onStarted: (run: Run) => void }) {
   const [selection, setSelection] = useState<Selection>();
   const [target, setTarget] = useState<{ ids: string[]; count: number }>();
   const live = useLivePages(noApp, true);
+  const [showsHealth, setShowsHealth] = useState(false);
+  const [health, setHealth] = useState<Health>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (showsHealth && !health) fetchHealth().then(setHealth, (reason: Error) => setError(reason.message));
+  }, [showsHealth, health]);
+  const marked = useMemo(() => (showsHealth && health ? marksFrom(health) : undefined), [showsHealth, health]);
   const goTo = (id: string) => {
     setSelection({ type: "node", id });
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
@@ -66,17 +74,23 @@ export function FilesView({ graph }: { graph: Graph }) {
     <main>
       <section className="framed" aria-label="Map of the files">
         <div className="bar">
+          <span className="switch" role="group" aria-label="What the map shows">
+            <button aria-pressed={!showsHealth} onClick={() => setShowsHealth(false)}>Folders</button>
+            <button aria-pressed={showsHealth} onClick={() => { setShowsHealth(true); setSelection(undefined); }}>Health</button>
+          </span>
           <Find graph={graph} what="file" onChoose={goTo} />
           <button className="action" onClick={showAll}>Whole project</button>
         </div>
         {graph.nodes.length > 0
-          ? <MapCanvas graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
+          ? <MapCanvas graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} marked={marked} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
           : <p className="message">No source files found.</p>}
       </section>
       <aside key={selection && JSON.stringify([selection.type, file?.id, area?.id])}>
         {file ? <>
+          {showsHealth && <button className="action" onClick={showAll}>Back to the list</button>}
           <p className="kind">{folder(file)}</p>
           <h2>{nameOf(file.label)}</h2>
+          {showsHealth && health && <OwnHealth file={file.location.file} health={health} onStarted={onStarted} />}
           <Source isWhole title={`${file.end} lines`} location={file.location} />
           <List title="Used by" rows={rows(usedBy.get(file.id) ?? [], folder)} empty="No other file uses it." onChoose={goTo} />
           <List title="Uses" rows={rows(uses.get(file.id) ?? [], folder)} empty="It uses no other file." onChoose={goTo} />
@@ -86,6 +100,11 @@ export function FilesView({ graph }: { graph: Graph }) {
           <List title="Files, largest first" rows={rows(largest(area.blocks), (node) => `${node.end} lines`)} empty="" onChoose={goTo} />
           <List title="Files elsewhere that use it" rows={rows(outside(area, usedBy), folder)} empty="Nothing outside uses it." onChoose={goTo} />
           <List title="Files elsewhere that it uses" rows={rows(outside(area, uses), folder)} empty="It uses nothing outside." onChoose={goTo} />
+        </> : showsHealth ? <>
+          <h2>Where the code needs care</h2>
+          {error && <p role="alert">{error}</p>}
+          {!health && !error && <p role="status">Reading the code and its history…</p>}
+          {health && <HealthPanel health={health} onChoose={(file) => goTo(`module:${file}`)} onStarted={onStarted} />}
         </> : <>
           <h2>Your folders as a map</h2>
           <p>Each box is a folder. Point at one to see which folders it uses and which use it. Click it to see its files, and click a file to read it.</p>

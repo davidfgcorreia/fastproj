@@ -47,7 +47,8 @@ input, textarea, select { font: inherit; color: inherit; caret-color: var(--focu
 .marks > [data-mark="changed"] { background: var(--changed-badge); color: var(--on-changed-badge); }
 .marks > span .icon { width: 1.1em; height: 1.1em; }
 .marks > [data-mark="problem"] { background: var(--surface); color: var(--removed); box-shadow: inset 0 0 0 0.11em var(--removed); }
-.marks > [data-mark="reached"] { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 0.08em var(--muted); }
+.marks > [data-mark="busy"] { background: var(--changed-badge); color: var(--on-changed-badge); }
+.marks > :is([data-mark="reached"], [data-mark="untested"], [data-mark="unused"]) { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 0.08em var(--muted); }
 
 code.name { font-size: 0.88em; background: color-mix(in oklab, var(--ink) 7%, transparent); padding: 1.5px 5px; border-radius: 5px; overflow-wrap: anywhere; }
 :is(.reason, .format, .log), .checks pre { max-height: 240px; overflow: auto; margin: 8px 0; padding: 10px 12px; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--round); font: var(--code); white-space: pre-wrap; overflow-wrap: anywhere; }

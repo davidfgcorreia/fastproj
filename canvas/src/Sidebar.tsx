@@ -5,6 +5,7 @@ const PAGES: { name: string; icon: IconName; to: Route; types: Route["type"][] }
   { name: "Architecture", icon: "map", to: { type: "repo", view: "architecture" }, types: ["design"] },
   { name: "Files", icon: "folder", to: { type: "repo", view: "modules" }, types: [] },
   { name: "Review", icon: "review", to: { type: "pulls" }, types: ["pulls", "run"] },
+  { name: "Rules", icon: "rules", to: { type: "rules" }, types: ["rules"] },
   { name: "Setup", icon: "setup", to: { type: "setup" }, types: ["setup"] },
 ];
 

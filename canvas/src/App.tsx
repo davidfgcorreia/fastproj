@@ -9,6 +9,7 @@ import { ReviewStart } from "./ReviewStart";
 import { useNews } from "./news";
 import { useRuns } from "./runs";
 import { Setup } from "./Setup";
+import { RulesView } from "./RulesView";
 import { RunView } from "./RunView";
 import { Sidebar } from "./Sidebar";
 import { TaskBar } from "./TaskBar";
@@ -37,9 +38,10 @@ export function App() {
       <Sidebar repo={analysis.repo} route={route} />
       <TaskBar tasks={tasks} news={news} selected={route.type === "design" ? route.id : run?.id} error={runsError} />
       {route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={analysis.architecture} />}
-      {route.type === "repo" && route.view === "modules" && <FilesView graph={analysis.modules} />}
+      {route.type === "repo" && route.view === "modules" && <FilesView graph={analysis.modules} onStarted={started} />}
       {route.type === "design" && <DesignView graph={analysis.architecture} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart onStarted={started} />}
+      {route.type === "rules" && <RulesView onStarted={started} />}
       {route.type === "setup" && <Setup />}
       {run && <RunView key={run.id} run={run} repoGraph={analysis.architecture} onChange={replace} onDeleted={(id) => { remove(id); go({ type: "pulls" }); }} />}
       {route.type === "run" && !run && (

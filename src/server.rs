@@ -25,18 +25,20 @@ use crate::{
     analyze::{Analysis, analyze},
     assistant::Answer,
     config::Config,
-    design::Design,
+    design::{Block, Design},
     feature::{Features, Ticket, View, drive_run as drive},
     findings::Status,
     gallery::{self, Pictures},
     github::{self, OpenRequest, Order, Plan, PullRequest},
     graph::{Graph, NodeId},
+    health::{Health, examine},
     local::{self, MergePlan, Work},
     preview::Preview,
     progress::Step,
     reach::{Reached, reached},
     report::{Shot, Side},
     review::{News, Review},
+    rules::{self, Break, Rule, Rules, Suggestion},
     run::{ActivityPage, Options, Results, Run, RunDir, Runs},
     setup::{self, Trial},
 };
@@ -135,7 +137,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/gallery", get(show_gallery).post(make_gallery))
         .route("/api/gallery/{file}", get(gallery_picture))
         .route("/api/preview", post(repo_preview))
-        .route("/api/runs", get(list_runs))
+        .route("/api/runs", get(list_runs).post(start_task))
         .route("/api/runs/{id}", get(show_run))
         .route("/api/runs/{id}/activity", get(activity))
         .route("/api/runs/{id}/review", get(review))
@@ -148,6 +150,8 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/resume", post(resume_run))
         .route("/api/runs/{id}/pull-request", get(pull_request_plan).post(publish))
+        .route("/api/health", get(health))
+        .route("/api/rules", get(show_rules).post(save_rules))
         .route("/api/setup", get(read_setup).post(save_setup))
         .route("/api/setup/draft", post(draft_setup))
         .route("/api/setup/trial", post(try_setup))
@@ -560,6 +564,65 @@ async fn continue_run(
     start(&run)?;
     drive(run.clone());
     Ok(Json(RunView::of(&run)?))
+}
+
+async fn health(State(project): State<Arc<Project>>) -> Result<Json<Health>, Failure> {
+    let work = move || examine(&project.root, &analyze(&project.root)?);
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
+}
+
+/// Something small for one agent, without a design on the map.
+#[derive(Deserialize)]
+struct Task {
+    title: String,
+    goal: String,
+    /// What it is about, when that is known.
+    #[serde(default)]
+    blocks: Vec<Block>,
+    #[serde(default)]
+    options: Options,
+}
+
+async fn start_task(State(project): State<Arc<Project>>, Json(task): Json<Task>) -> Result<Json<RunView>, Failure> {
+    let Task { title, goal, blocks, options } = task;
+    let design = Design { title: title.trim().to_owned(), goal, blocks, links: Vec::new() };
+    if design.title.is_empty() {
+        return Err(anyhow::anyhow!("the task needs a title").into());
+    }
+    let run = tokio::task::spawn_blocking(move || project.runs.create(design, options)).await??;
+    drive(run.clone());
+    Ok(Json(RunView::of(&run)?))
+}
+
+#[derive(Serialize)]
+struct RulesReply {
+    rules: Vec<Rule>,
+    breaks: Vec<Break>,
+    suggestions: Vec<Suggestion>,
+}
+
+impl RulesReply {
+    fn of(root: &Path) -> anyhow::Result<Self> {
+        let rules = Rules::read(root)?;
+        let analysis = analyze(root)?;
+        let (breaks, suggestions) = (rules.breaks(&analysis)?, rules::suggest(&analysis, &rules));
+        Ok(Self { rules: rules.rules, breaks, suggestions })
+    }
+}
+
+async fn show_rules(State(project): State<Arc<Project>>) -> Result<Json<RulesReply>, Failure> {
+    Ok(Json(tokio::task::spawn_blocking(move || RulesReply::of(&project.root)).await??))
+}
+
+async fn save_rules(
+    State(project): State<Arc<Project>>,
+    Json(rules): Json<Rules>,
+) -> Result<Json<RulesReply>, Failure> {
+    let work = move || {
+        rules.save(&project.root)?;
+        RulesReply::of(&project.root)
+    };
+    Ok(Json(tokio::task::spawn_blocking(work).await??))
 }
 
 /// The text of `fastproj.toml`, which may not be saved yet.

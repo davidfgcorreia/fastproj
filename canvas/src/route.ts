@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type Route = { type: "repo"; view: "architecture" | "modules" } | { type: "design"; id: string | undefined } | { type: "pulls" } | { type: "setup" } | { type: "run"; id: string };
+export type Route = { type: "repo"; view: "architecture" | "modules" } | { type: "design"; id: string | undefined } | { type: "pulls" } | { type: "setup" } | { type: "rules" } | { type: "run"; id: string };
 
 function read(): Route {
   const hash = new URLSearchParams(window.location.hash.slice(1));
@@ -8,7 +8,7 @@ function read(): Route {
   if (id) return { type: "run", id };
   const view = hash.get("view");
   if (view === "design") return { type: "design", id: hash.get("feature") ?? undefined };
-  if (view === "pulls" || view === "setup") return { type: view };
+  if (view === "pulls" || view === "setup" || view === "rules") return { type: view };
   return { type: "repo", view: view === "modules" ? "modules" : "architecture" };
 }
 

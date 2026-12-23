@@ -63,6 +63,11 @@ impl NodeId {
     pub fn kind(&self) -> &str {
         self.0.split_once(':').map_or("", |(kind, _)| kind)
     }
+
+    /// The part after the colon.
+    pub fn label(&self) -> &str {
+        self.0.split_once(':').map_or("", |(_, label)| label)
+    }
 }
 
 impl fmt::Display for NodeId {

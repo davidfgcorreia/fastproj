@@ -66,7 +66,7 @@ pub fn start(dir: &RunDir, run: &Run, start: Start) -> Result<Process> {
         .args(["--permission-mode", "acceptEdits", "--permission-prompts", "none"])
         .args(["--settings", &hooks::settings(dir)?.to_string()])
         .args(["--max-budget-usd", &left.to_string()]);
-    let team = team(run);
+    let team = team(run, &dir.rules()?.brief());
     let (tools, rules) = match &team {
         Some(_) => (format!("{TOOLS},Agent"), format!("{RULES}\n\n{LEAD}")),
         None => (TOOLS.to_owned(), RULES.to_owned()),
@@ -99,7 +99,7 @@ pub fn start(dir: &RunDir, run: &Run, start: Start) -> Result<Process> {
 }
 
 /// The members of a team in the form Claude Code takes. `None` when one agent does everything.
-fn team(run: &Run) -> Option<Value> {
+fn team(run: &Run, project_rules: &str) -> Option<Value> {
     let parts = run.design.parts();
     if !run.options.team || parts.len() < 2 {
         return None;
@@ -107,7 +107,7 @@ fn team(run: &Run) -> Option<Value> {
     let member = |part: &Part| {
         let blocks: String = part.blocks.iter().map(|block| block.brief()).collect();
         let prompt = format!(
-            "{RULES}\n\n{MEMBER}\n\n# {}\n\n{}\n\n## Your part: {}\n{blocks}",
+            "{RULES}\n\n{MEMBER}\n\n# {}\n\n{}\n\n## Your part: {}\n{blocks}\n{project_rules}",
             run.design.title, run.design.goal, part.name
         );
         let labels: Vec<_> = part.blocks.iter().map(|block| block.label.as_str()).collect();

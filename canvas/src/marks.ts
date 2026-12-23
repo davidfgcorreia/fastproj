@@ -2,7 +2,7 @@ import type { Change, Finding, GraphNode } from "./api";
 import type { IconName } from "./Icons";
 import type { ShownGraph } from "./simplify";
 
-export type Mark = "added" | "changed" | "removed" | "problem" | "reached";
+export type Mark = "added" | "changed" | "removed" | "problem" | "reached" | "busy" | "untested" | "unused";
 export type Marks = Partial<Record<Mark, number>>;
 
 /** What each mark says about a number of blocks. `isPlan` when agents still have to do it. */
@@ -13,9 +13,12 @@ export function describeMark(mark: Mark, count: number, isPlan: boolean): string
     case "removed": return `${count} removed`;
     case "problem": return `${count} ${count === 1 ? "problem" : "problems"} found`;
     case "reached": return `${count} not changed, but can notice it`;
+    case "busy": return `${count} ${count === 1 ? "file changes" : "files change"} often`;
+    case "untested": return `${count} ${count === 1 ? "file that no test reaches" : "files that no test reaches"}`;
+    case "unused": return `${count} ${count === 1 ? "file that nothing uses" : "files that nothing uses"}`;
   }
 }
-export const MARKS = ["added", "changed", "removed", "problem", "reached"] as const satisfies (Mark & IconName)[];
+export const MARKS = ["added", "changed", "removed", "problem", "reached", "busy", "untested", "unused"] as const satisfies (Mark & IconName)[];
 
 const MARK_OF: Partial<Record<Change, Mark>> = { added: "added", "to-add": "added", changed: "changed", "to-change": "changed", removed: "removed" };
 
@@ -38,6 +41,19 @@ export function marksOf(nodes: ShownGraph["nodes"], areaOf: ReadonlyMap<string, 
     const found = findingsIn(node, findings).length;
     if (found > 0) add("problem", found);
     if (Object.keys(marks).length > 0) all.set(area, marks);
+  }
+  return all;
+}
+
+/** The marks of single blocks, added up for each box. */
+export function marksIn(marked: ReadonlyMap<string, Mark[]>, areaOf: ReadonlyMap<string, string>): Map<string, Marks> {
+  const all = new Map<string, Marks>();
+  for (const [id, own] of marked) {
+    const area = areaOf.get(id);
+    if (!area) continue;
+    const marks = all.get(area) ?? {};
+    for (const mark of own) marks[mark] = (marks[mark] ?? 0) + 1;
+    all.set(area, marks);
   }
   return all;
 }

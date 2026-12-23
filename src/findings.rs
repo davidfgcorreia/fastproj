@@ -87,6 +87,8 @@ pub struct Subject<'a> {
     /// What the last review said, and what became of it.
     pub earlier: &'a [Finding],
     pub model: Option<&'a str>,
+    /// The rules of the project, or nothing.
+    pub rules: &'a str,
 }
 
 pub fn review(subject: &Subject, is_cancelled: &dyn Fn() -> bool) -> Result<Findings> {
@@ -149,6 +151,10 @@ fn prompt(subject: &Subject) -> String {
         text += "# What the owner asked for after that\n\nOldest first. Where they differ from what is above, or from \
                  each other, the latest one counts. Doing what it says is never a finding.\n\n";
         text.extend(subject.messages.iter().map(|message| format!("<message>\n{message}\n</message>\n\n")));
+    }
+    if !subject.rules.is_empty() {
+        text += subject.rules;
+        text += "\nA change that breaks one of them is a finding, also when it is about style.\n\n";
     }
     text += "# Checks that passed\n\n";
     text.extend(subject.checks.iter().map(|name| format!("- {name}\n")));

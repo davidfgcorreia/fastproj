@@ -61,11 +61,15 @@ impl Review {
     /// Reads this as what changed since an earlier look. `whole` is everything the run changed, and what is not in there
     /// is not its work, such as what came in with the branch of the user.
     pub fn into_news(self, since: u64, whole: &Review) -> News {
-        let own_nodes: BTreeSet<_> = whole.nodes.iter().filter(|node| node.change != Change::Same).map(|node| &node.item.id).collect();
-        let own_links: BTreeSet<_> = whole.links.iter().filter(|link| link.change != Change::Same).map(|link| &link.item.key).collect();
+        let own_nodes: BTreeSet<_> =
+            whole.nodes.iter().filter(|node| node.change != Change::Same).map(|node| &node.item.id).collect();
+        let own_links: BTreeSet<_> =
+            whole.links.iter().filter(|link| link.change != Change::Same).map(|link| &link.item.key).collect();
         let own_files: BTreeSet<_> = whole.files.iter().map(|diff| &diff.file).collect();
-        let nodes = self.nodes.into_iter().filter(|node| node.change != Change::Same && own_nodes.contains(&node.item.id));
-        let links = self.links.into_iter().filter(|link| link.change != Change::Same && own_links.contains(&link.item.key));
+        let nodes =
+            self.nodes.into_iter().filter(|node| node.change != Change::Same && own_nodes.contains(&node.item.id));
+        let links =
+            self.links.into_iter().filter(|link| link.change != Change::Same && own_links.contains(&link.item.key));
         News {
             since,
             nodes: nodes.map(|node| (node.item.id, node.change)).collect(),

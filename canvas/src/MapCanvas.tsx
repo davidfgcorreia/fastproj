@@ -10,7 +10,7 @@ import type { ShownGraph } from "./simplify";
 import { type Box, NODE, type Size } from "./layout";
 import { liveSize, type useLivePages } from "./live";
 import { Icon } from "./Icons";
-import { describeMark, findingsIn, type Marks, MARKS, marksOf } from "./marks";
+import { describeMark, findingsIn, type Mark, type Marks, MARKS, marksIn, marksOf } from "./marks";
 import { bundle, type Cell as Area, type Matrix, matrix, type Row } from "./matrix";
 import type { Presence } from "./presence";
 import { type Area as Chosen, linkId, type Selection } from "./selection";
@@ -80,6 +80,8 @@ type Props = {
   trail?: string[];
   /** What the map shows about the work of an agent. */
   review?: { findings: Finding[]; reached: ReadonlySet<string>; presence: ReadonlyMap<string, Presence> | undefined };
+  /** What to say about single blocks, by id. */
+  marked?: ReadonlyMap<string, Mark[]>;
   /** Where everything goes. The rows and columns of an app when it is left out. */
   arrange?: typeof matrix;
   /** Called when the user goes into a box. */
@@ -104,7 +106,7 @@ function sizeWith(picture: Drawn | undefined, next: Size | undefined): Size {
   return { width: after.width + (before ? before.width + gap : 0), height: Math.max(after.height, before?.height ?? 0) + (before ? 20 : 0) };
 }
 
-function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target, trail, review, arrange = matrix, onArea, design }: Props) {
+function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target, trail, review, marked, arrange = matrix, onArea, design }: Props) {
   const [placed, setPlaced] = useState<{ graph: ShownGraph; map: Matrix }>();
   const [error, setError] = useState<string>();
   const { fitView, fitBounds, setCenter } = useReactFlow();
@@ -146,7 +148,7 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
   const nodes = useMemo<Node[]>(() => {
     if (!map) return [];
     const at = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) => ({ position: { x, y }, width, height });
-    const marks = review && marksOf(graph.nodes, map.cellOf, review.findings, review.reached);
+    const marks = marked ? marksIn(marked, map.cellOf) : review && marksOf(graph.nodes, map.cellOf, review.findings, review.reached);
     const onTrail = trail && new Set(trail.map((id) => map.cellOf.get(id)));
     const isAside = (cell: string) => (onTrail ? !onTrail.has(cell) : marks !== undefined && !marks.has(cell));
     const planned = new Map<string, number>();
@@ -164,12 +166,12 @@ function Canvas({ graph: wanted, drawn, after, live, selection, onSelect, target
         className: near && !near.has(block.id) ? "aside" : undefined, hidden: false, selected: block.id === chosen, style: isFar ? { visibility: "hidden" } : undefined,
         data: {
           block, change: block.change, picture: drawn.get(block.id)?.url, after: after?.get(block.id)?.url, sketch: sketches?.get(block.id), isBeingDrawn: drawing?.has(block.id), ticket: tickets?.get(block.id), isDrawing: design?.onConnect !== undefined,
-          remarks: review && findingsIn(block, review.findings).length, isReached: review?.reached.has(block.id), presence: review?.presence?.get(block.id),
+          marks: marked?.get(block.id), remarks: review && findingsIn(block, review.findings).length, isReached: review?.reached.has(block.id), presence: review?.presence?.get(block.id),
           controls: block.kind === "page" && block.change !== "to-add" && block.change !== "removed" ? live.controls(block) : undefined,
         },
       })),
     ];
-  }, [map, graph, isFar, drawn, after, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, selection, trail]);
+  }, [map, graph, isFar, drawn, after, pages, chosen, near, sketches, drawing, tickets, place, isDesigning, review, marked, selection, trail]);
 
   const steps = useMemo(() => new Set(trail?.slice(1).map((id, index) => `${trail[index]} ${id}`)), [trail]);
   const edges = useMemo<Edge[]>(() => {

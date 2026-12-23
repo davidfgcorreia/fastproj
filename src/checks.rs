@@ -614,7 +614,7 @@ pub fn is_check_setting(file: &str) -> bool {
         Regex::new(
             r"(?x)(^|/)(\.npmrc|\.yarnrc.*|\.pnpmfile\.c?js|bunfig\.toml|pytest\.ini|tox\.ini|setup\.cfg|conftest\.py
               |\.?ruff\.toml|\.?clippy\.toml|\.?rustfmt\.toml|rust-toolchain.*|build\.rs|\.cargo/config.*
-              |biome\.jsonc?|\.flake8|\.?mypy\.ini|\.prettierrc.*|\.oxlintrc.*|deno\.jsonc?|nx\.json|turbo\.json|fastproj\.toml
+              |biome\.jsonc?|\.flake8|\.?mypy\.ini|\.prettierrc.*|\.oxlintrc.*|deno\.jsonc?|nx\.json|turbo\.json|fastproj(-rules)?\.toml
               |tsconfig.*\.json|\.eslintrc.*|\.mocharc.*|(vite|vitest|jest|eslint|playwright|babel|prettier|cypress)\.config\..*|vitest\.workspace\..*)$",
         )
         .expect("valid pattern")

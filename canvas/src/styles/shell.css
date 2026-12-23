@@ -73,3 +73,9 @@ section { min-width: 0; position: relative; }
 
 @media (max-width: 1100px) { .sidebar { width: auto; } .sidebar :is(strong, span) { display: none; } .sidebar .repo { padding: 0 7px; } }
 @media (max-width: 900px) { main { grid-template: 1fr 45% / 1fr; } main > aside { border-left: 0; border-top: 1px solid var(--line); } }
+.rules li > details { margin: 8px 0 0; }
+.places { list-style: none; margin: 6px 0; padding: 0; }
+.places button { padding: 4px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.places button:hover { text-decoration: underline; }
+.places em { color: var(--muted); font-style: normal; }
+form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
