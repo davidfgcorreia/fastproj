@@ -133,7 +133,13 @@ Say what you decided for them, if anything.";
 const TALK_LIMIT_USD: f64 = 3.0;
 
 /// Answers the last message of the conversation.
-pub fn talk(workspace: &Path, graph: &Graph, design: &Design, chat: &[Message]) -> Result<Idea> {
+pub fn talk(
+    workspace: &Path,
+    graph: &Graph,
+    design: &Design,
+    chat: &[Message],
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<Idea> {
     let mut prompt = describe_graph(graph);
     if !design.blocks.is_empty() || !design.links.is_empty() {
         prompt += &format!("\n# The design so far\n\n{}\n", serde_json::to_string_pretty(design)?);
@@ -142,7 +148,7 @@ pub fn talk(workspace: &Path, graph: &Graph, design: &Design, chat: &[Message]) 
     let schema = talk_schema();
     let question =
         Question { workspace, rules: TALK_RULES, prompt, schema, model: None, limit_usd: TALK_LIMIT_USD, also: None };
-    let Answer { mut value, cost_usd } = ask(&question, &|| false)?;
+    let Answer { mut value, cost_usd } = ask(&question, is_cancelled)?;
     let questions: Vec<feature::Question> =
         serde_json::from_value(value["questions"].take()).context("read the questions")?;
     let design: Option<Design> = serde_json::from_value(value["design"].take()).context("read the drawing")?;
@@ -285,7 +291,12 @@ such as permissions, money and changes to existing data.";
 const SPLIT_LIMIT_USD: f64 = 3.0;
 
 /// Turns a design into tickets and what they agree on.
-pub fn split(workspace: &Path, design: &Design, chat: &[Message]) -> Result<(Vec<Ticket>, Vec<Agreement>, f64)> {
+pub fn split(
+    workspace: &Path,
+    design: &Design,
+    chat: &[Message],
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<Ticket>, Vec<Agreement>, f64)> {
     let prompt = format!("{}{}", design.brief(), describe_chat(chat));
     let text = json!({ "type": "string" });
     let list = json!({ "type": "array", "items": text });
@@ -313,7 +324,7 @@ pub fn split(workspace: &Path, design: &Design, chat: &[Message]) -> Result<(Vec
     });
     let question =
         Question { workspace, rules: SPLIT_RULES, prompt, schema, model: None, limit_usd: SPLIT_LIMIT_USD, also: None };
-    let Answer { mut value, cost_usd } = ask(&question, &|| false)?;
+    let Answer { mut value, cost_usd } = ask(&question, is_cancelled)?;
     let tickets = serde_json::from_value(value["tickets"].take()).context("read the tickets")?;
     let agreements = serde_json::from_value(value["agreements"].take()).context("read the agreements")?;
     Ok((tickets, agreements, cost_usd))

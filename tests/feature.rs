@@ -1260,3 +1260,34 @@ async fn mockups_are_not_written_through_a_link() {
     let _ = lab.features.pause(&id, None);
     assert!(found.is_empty(), "written outside");
 }
+
+#[tokio::test]
+async fn an_answer_that_takes_too_long_can_be_stopped() {
+    let lab = lab();
+    let id = lab.features.create().unwrap().id;
+    let talk = lab.dir.path().join("talk.json");
+    // Reading this waits until somebody writes to it.
+    sh(lab.dir.path(), "rm -f talk.json; mkfifo talk.json");
+    lab.features.say(&id, "Count the things", None).unwrap();
+    let thinking = tokio::task::spawn_blocking({
+        let (features, id) = (lab.features.clone(), id.clone());
+        move || features.think(&id)
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(lab.view(&id)["busy"], "thinking");
+    lab.features.stop(&id).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), thinking).await.unwrap().unwrap().unwrap();
+    let view = lab.view(&id);
+    assert_eq!((&view["busy"], &view["problem"]), (&Value::Null, &json!("You stopped it.")));
+    assert!(lab.features.stop(&id).is_err());
+
+    // What was said is still there, and the next try is not stopped.
+    fs::remove_file(&talk).unwrap();
+    let answer = json!({ "structured_output": { "reply": "Which ones?", "questions": [], "design": null, "redraw": [] }, "total_cost_usd": 0.1 });
+    fs::write(&talk, answer.to_string()).unwrap();
+    lab.features.retry(&id).unwrap();
+    let features = lab.features.clone();
+    let again = id.clone();
+    tokio::task::spawn_blocking(move || features.think(&again)).await.unwrap().unwrap();
+    assert_eq!(lab.view(&id)["chat"][1]["text"], "Which ones?");
+}

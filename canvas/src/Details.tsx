@@ -57,7 +57,7 @@ export function Details({ selection, graph, code, picture, onSelect, onFollow }:
         {node.parts?.slice(0, SHOWN_PARTS).map((part) => <Proof key={`${part.file}:${part.line}`} code={code} title="Includes" location={part} end={part.end} />)}
         {node.parts && node.parts.length > SHOWN_PARTS && <p className="quiet">And {node.parts.length - SHOWN_PARTS} more places.</p>}
         {code.type === "repo" && <BlockPromises key={`promises ${node.id}`} places={[{ ...node.location, end: node.end }, ...(node.parts ?? [])]} />}
-        <h3>{links.length === 0 ? "Nothing links to this block" : "Links"}</h3>
+        <h3>{links.length === 0 ? "Nothing is connected to this block" : "Connections"}</h3>
         <ul>{links.map((link) => (
           <li key={linkId(link)}>
             <button onClick={() => onSelect({ type: "link", id: linkId(link) })}>
@@ -80,6 +80,9 @@ export function Details({ selection, graph, code, picture, onSelect, onFollow }:
         {link.certainty === "proven" ? "Link" : "Guessed link"}{link.change && ` · ${CHANGE_WORDS[link.change]}`}
       </p>
       <h2>{name(link.from)} <em>{VERB[link.kind]}</em> {name(link.to)}</h2>
+      <p className="row left">{[link.from, link.to].map((end) => (
+        <button key={end} className="action" onClick={() => onSelect({ type: "node", id: end })}><i className="glyph" data-kind={end.slice(0, end.indexOf(":"))} />Go to {name(end)}</button>
+      ))}</p>
       {link.certainty === "guessed" && <p>The target fits, but part of the request or query is only known at runtime.</p>}
       {link.evidence.map((hop, index) => <Proof key={index} code={code} title={hop.symbol} location={hop} />)}
       <Diffs code={code} locations={link.evidence} />

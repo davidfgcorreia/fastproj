@@ -94,6 +94,35 @@ function groups(items: Item[], links: { from: string; to: string }[]): { items: 
   return [...found.values()];
 }
 
+/** More new blocks than this are a new drawing, not a change of the old one. */
+const FEW = 3;
+/** Leaves blocks where they are. New ones come below them, and one that grew pushes the others away. Undefined when there is too little to keep. */
+export function keepPlaces(items: Item[], before: ReadonlyMap<string, Box>): Map<string, Box> | undefined {
+  const fresh = items.filter(({ id }) => !before.has(id));
+  if (fresh.length > FEW || fresh.length === items.length) return undefined;
+  const old = items.flatMap((item) => { const box = before.get(item.id); return box ? [{ item, box }] : []; });
+  const boxes = new Map<string, Box>();
+  for (const { item, box } of old) {
+    const wider = new Map<number, number>();
+    let down = 0;
+    for (const { item: other, box: from } of old) {
+      if (from.x + from.width <= box.x) wider.set(from.x, Math.max(wider.get(from.x) ?? 0, other.width - from.width));
+      const isAbove = from.y + from.height <= box.y && from.x < box.x + box.width && box.x < from.x + from.width;
+      if (isAbove) down += Math.max(0, other.height - from.height);
+    }
+    boxes.set(item.id, { x: box.x + [...wider.values()].reduce((sum, value) => sum + value, 0), y: box.y + down, width: item.width, height: item.height });
+  }
+  const wide = Math.max(...[...boxes.values()].map(({ x, width }) => x + width));
+  let [x, y, tallest] = [0, Math.max(...[...boxes.values()].map(({ y, height }) => y + height)) + DOWN, 0];
+  for (const { id, width, height } of fresh) {
+    if (x > 0 && x + width > wide) { x = 0; y += tallest + DOWN; tallest = 0; }
+    boxes.set(id, { x, y, width, height });
+    x += width + DOWN;
+    tallest = Math.max(tallest, height);
+  }
+  return boxes;
+}
+
 /** Places blocks from left to right, in the direction data is requested, and packs what is not connected to about `shape` times as wide as high. */
 export function layout(items: Item[], links: { from: string; to: string }[], shape = 1.6): Map<string, Box> {
   const ids = new Set(items.map(({ id }) => id));

@@ -305,6 +305,9 @@ impl Facts {
         let options = arguments.get(1).filter(|options| options.kind() == "object");
         let function = code.field(node, "function");
         let mut helper = None;
+        if function == "fetch" && !is_string(*url) {
+            return self.read_chosen_fetch(code, node, *url, arguments.get(1).copied());
+        }
         let method = match function {
             "fetch" => match arguments.get(1) {
                 None => Some("GET".to_owned()),
@@ -336,6 +339,38 @@ impl Facts {
                     has_base: false,
                     helper: helper.clone(),
                     location: code.at(node),
+                });
+            }
+        }
+    }
+
+    /// Reads a `fetch` whose address was put together before, such as `fetch(endpoint.url, { method: endpoint.method })`.
+    fn read_chosen_fetch(&mut self, code: &Code, call: Node, url: Node, options: Option<Node>) {
+        let method_of = |chosen: &Conditions| -> Option<String> {
+            let Some(options) = options else { return Some("GET".to_owned()) };
+            if options.kind() != "object" {
+                return None;
+            }
+            code.method_option(options).or_else(|| {
+                let entry = children(options).into_iter().find(|it| code.field(*it, "key") == "method")?;
+                let value = entry.child_by_field_name("value")?;
+                let mut found: Vec<_> = outcomes(code, value, 0)
+                    .into_iter()
+                    .filter(|(conditions, method)| is_string(*method) && can_both_be(conditions, chosen))
+                    .map(|(_, method)| code.literal(method).to_uppercase())
+                    .collect();
+                found.dedup();
+                found.pop().filter(|method| found.is_empty() && http_method(&method.to_lowercase()).is_some())
+            })
+        };
+        for (conditions, url) in outcomes(code, url, 0) {
+            if is_string(url) {
+                self.requests.push(Request {
+                    method: method_of(&conditions),
+                    url: code.url(url),
+                    has_base: false,
+                    helper: None,
+                    location: code.at(call),
                 });
             }
         }
@@ -620,6 +655,94 @@ fn possible_strings(node: Node) -> Vec<Node> {
     parts.iter().filter_map(|part| node.child_by_field_name(part)).flat_map(possible_strings).collect()
 }
 
+/// What each `condition ? a : b` on the way was, by the text of the condition.
+type Conditions<'a> = Vec<(&'a str, bool)>;
+
+/// Whether one run of the code can take both ways.
+fn can_both_be(one: &Conditions, other: &Conditions) -> bool {
+    one.iter().all(|(condition, was)| other.iter().all(|(known, is)| condition != known || was == is))
+}
+
+/// A name can stand for a name that stands for a name.
+const MOST_NAMES: usize = 4;
+
+/// The strings and objects an expression can turn out to be. Follows constants and entries of objects in the same file.
+fn outcomes<'t, 'a>(code: &Code<'a>, node: Node<'t>, depth: usize) -> Vec<(Conditions<'a>, Node<'t>)> {
+    if is_string(node) || node.kind() == "object" {
+        return vec![(Vec::new(), node)];
+    }
+    let part = |name: &str| node.child_by_field_name(name);
+    let of = |part: Option<Node<'t>>| part.map(|part| outcomes(code, part, depth)).unwrap_or_default();
+    match node.kind() {
+        "parenthesized_expression" | "as_expression" | "satisfies_expression" | "non_null_expression" => {
+            of(node.named_child(0))
+        }
+        "binary_expression" => [of(part("left")), of(part("right"))].concat(),
+        "ternary_expression" => {
+            let condition = code.field(node, "condition");
+            let when = |name: &str, is: bool| {
+                of(part(name)).into_iter().map(move |(mut conditions, node)| {
+                    conditions.push((condition, is));
+                    (conditions, node)
+                })
+            };
+            when("consequence", true).chain(when("alternative", false)).collect()
+        }
+        "identifier" if depth < MOST_NAMES => {
+            constant(code, node).map(|value| outcomes(code, value, depth + 1)).unwrap_or_default()
+        }
+        "member_expression" if depth < MOST_NAMES => {
+            let name = code.field(node, "property");
+            let mut found = Vec::new();
+            for (conditions, object) in of(part("object")).into_iter().filter(|(_, it)| it.kind() == "object") {
+                let entry = children(object).into_iter().find(|entry| code.field(*entry, "key") == name);
+                let Some(value) = entry.and_then(|entry| entry.child_by_field_name("value")) else { continue };
+                for (more, value) in outcomes(code, value, depth + 1) {
+                    found.push(([conditions.clone(), more].concat(), value));
+                }
+            }
+            found
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a pattern, such as `{ url, ...rest }`, gives a value to this name.
+fn names(code: &Code, pattern: Node, name: &str) -> bool {
+    let is_name = matches!(pattern.kind(), "identifier" | "shorthand_property_identifier_pattern");
+    (is_name && code.text(pattern) == name) || children(pattern).into_iter().any(|part| names(code, part, name))
+}
+
+/// The value of the `const` that a name stands for. `None` for what can change or comes from outside.
+fn constant<'t>(code: &Code, name: Node<'t>) -> Option<Node<'t>> {
+    let text = code.text(name);
+    let mut scope = name.parent();
+    while let Some(node) = scope {
+        // A parameter or a loop variable of this name hides a constant further out.
+        let hiding = ["parameters", "parameter", "left"].iter().filter_map(|field| node.child_by_field_name(field));
+        if hiding.into_iter().any(|part| node.kind() != "assignment_expression" && names(code, part, text)) {
+            return None;
+        }
+        for statement in children(node) {
+            let statement = if statement.kind() == "export_statement" {
+                statement.child_by_field_name("declaration").unwrap_or(statement)
+            } else {
+                statement
+            };
+            if !matches!(statement.kind(), "lexical_declaration" | "variable_declaration") {
+                continue;
+            }
+            let declares = |it: &Node| it.child_by_field_name("name").is_some_and(|name| names(code, name, text));
+            let Some(found) = children(statement).into_iter().find(declares) else { continue };
+            // What is taken out of an object is not known here.
+            let is_constant = code.field(statement, "kind") == "const" && code.field(found, "name") == text;
+            return found.child_by_field_name("value").filter(|_| is_constant);
+        }
+        scope = node.parent();
+    }
+    None
+}
+
 pub fn is_string(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -675,6 +798,32 @@ mod tests {
             let found = requests(&format!(r#"fetch("/orders", {options})"#));
             assert_eq!(found, [(None, Some("/orders".into()), false)], "{options}");
         }
+    }
+
+    #[test]
+    fn an_address_that_was_chosen_before_keeps_its_own_method() {
+        let known = |source: &str| -> Vec<_> {
+            requests(source).into_iter().map(|(method, path, _)| (method.unwrap_or_default(), path.unwrap())).collect()
+        };
+        let both = [("PATCH".to_owned(), "/links/\0".to_owned()), ("POST".to_owned(), "/links".to_owned())];
+        let objects = r#"function save(id) {
+            const to = id ? { method: "PATCH", url: `/links/${id}` } : { method: "POST", url: "/links" };
+            return () => fetch(to.url, { method: to.method });
+        }"#;
+        assert_eq!(known(objects), both);
+        let names = r#"function save(id) {
+            const url = id ? `/links/${id}` : "/links";
+            const method = id ? "PATCH" : "POST";
+            fetch(url, { method: method });
+        }"#;
+        assert_eq!(known(names), both);
+        let unlike =
+            r#"const url = a ? "/x" : "/y"; const method = b ? "PUT" : "POST"; fetch(url, { method: method });"#;
+        assert_eq!(known(unlike), [("".to_owned(), "/x".to_owned()), ("".to_owned(), "/y".to_owned())]);
+        assert!(known(r#"let url = "/x"; url = other(); fetch(url);"#).is_empty());
+        assert!(known(r#"const url = "/x"; const send = (url) => fetch(url);"#).is_empty());
+        assert!(known(r#"const url = "/x"; function f(to) { const { url } = to; fetch(url); }"#).is_empty());
+        assert!(known(r#"const url = "/x"; function f(all) { for (const url of all) fetch(url); }"#).is_empty());
     }
 
     #[test]

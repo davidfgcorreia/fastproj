@@ -52,3 +52,10 @@ aside.design .switch { margin: 4px 0 10px; }
 .board.order .card { background: var(--raised); }
 li.card { box-shadow: none; background: none !important; border-style: dashed; }
 aside.design > .scroll > .scene { width: 78%; margin: 0 auto 14px; }
+
+/* What Claude has just added or changed. */
+.block[data-fresh="true"] { box-shadow: 0 0 0 4px var(--action-soft), 0 0 0 6px var(--action); }
+.cell li[data-fresh="true"] { border-radius: 3px; background: var(--action-soft); color: var(--ink); font-weight: 640; }
+.bar .hint { flex-basis: 100%; margin: 0; padding: 8px 12px; border-radius: var(--round); background: var(--action-soft); color: var(--ink); }
+.chat .earlier { margin-bottom: 12px; }
+.panel-offer li .glyph { margin-right: 8px; }

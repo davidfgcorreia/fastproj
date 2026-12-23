@@ -1,7 +1,7 @@
 import { about, inOrder, standingOf } from "../src/promises";
 import { differences } from "../src/differences";
 import { obstaclesOf, requestFor } from "../src/hindering";
-import { fit } from "../src/fit";
+import { fit, wordsOf } from "../src/fit";
 import { layout } from "../src/layout";
 import { compare, groupsOf, pointsOf } from "../src/attempts";
 import { componentsOf, describePick, titleOf } from "../src/point";
@@ -11,7 +11,8 @@ import { newsIn } from "../src/news";
 import type { Task } from "../src/tasks";
 import { describe, expect, test } from "bun:test";
 import type { Activity, Change, Design, Graph, GraphLink, GraphNode, Known, NodeKind, Proof, Results, Run, State } from "../src/api";
-import { addBlock, changeBlock, connect, editBlock, nameProblem, planned, removeBlock } from "../src/design/model";
+import { addBlock, changeBlock, connect, differs, editBlock, nameProblem, planned, refusal, removeBlock } from "../src/design/model";
+import { estimate } from "../src/design/estimate";
 import { flows } from "../src/flows";
 import { folderMap, foldersOf } from "../src/folders";
 import { marksOf } from "../src/marks";
@@ -384,7 +385,7 @@ test("what needs somebody comes first among the promises", () => {
 });
 
 test("a verdict names the worst problem, whatever the checks say", () => {
-  const digest = { is_unread: false, summary: "", bugs: 0, risks: 0, suggestions: 0, worst: null, cover: null, has_before: false };
+  const digest = { is_unread: false, summary: "", bugs: 0, risks: 0, suggestions: 0, worst: null, cover: null, has_before: false, unseen: [] as string[], is_locked: false };
   const check = (name: string, more = {}) => ({ name, passed: false, failed_before: false, is_for_agent: true, output: "", ...more });
   const run = (more: object) => ({ state: { name: "ready" }, progress: [], checks: [check("npm run test", { passed: true })], digest, ...more }) as unknown as Run;
   const said = (more: object) => { const { title, why, next } = verdictOf(run(more)); return [title, why, next]; };
@@ -393,8 +394,14 @@ test("a verdict names the worst problem, whatever the checks say", () => {
   const leak = { digest: { ...digest, bugs: 2, worst: "Everybody sees all items" } };
   expect(said({ ...leak, state: { name: "needs-you", reason: "Look at these checks: ruff" }, checks: [check("uv run ruff check (backend)")] })).toEqual(["Do not accept it yet", "Everybody sees all items, and 1 more bug", "ask"]);
   expect(said({ checks: [check("bun run test (frontend)")] })[1]).toBe("Tests fail in frontend");
+  // A page that nobody could open is no reason to accept anything.
+  expect(said({ digest: { ...digest, unseen: ["/items"], is_locked: true } })).toEqual(["Nobody has seen it yet", "fastproj could not open /items, because your app asks to sign in. Try it live before you accept it.", "read"]);
+  expect(said({ digest: { ...digest, unseen: ["/items"], cover: 1 } })[2]).toBe("accept");
+  // A check that failed before too can hide that nothing was tested.
+  expect(said({ checks: [check("bun run test", { failed_before: true, output: "  1 failed\n  63 did not run\n" })] })).toEqual(["Hardly tested", "63 tests never ran, because something before them failed, also without this change. Try it live before you decide.", "read"]);
+  expect(said({ checks: [check("bun run test", { failed_before: true, output: "  2 failed\n  62 passed" })] })[2]).toBe("accept");
   expect(said({ digest: { ...digest, is_unread: true } })[0]).toBe("Nobody has reviewed it");
-  expect(said({ state: { name: "needs-you", reason: "No such file" }, checks: [] })).toEqual(["It did not run", "No such file", "retry"]);
+  expect(said({ state: { name: "needs-you", reason: "No such file or directory (os error 2)" }, checks: [] })).toEqual(["It did not run", "A file or a program that it needs is missing.", "retry"]);
   expect(said({ checks: [check("something was built", { is_for_agent: false })] })).toEqual(["You have to decide", "It changed no code", "read"]);
 });
 
@@ -414,4 +421,42 @@ test("a folder is as urgent as its most urgent file", () => {
 
 test("a time is told in the largest unit that fits", () => {
   expect([0, 61_000, 3 * 3_600_000, 26 * 3_600_000, 15 * 86_400_000].map((past) => ago(1e12 - past, 1e12))).toEqual(["just now", "1 minute ago", "3 hours ago", "1 day ago", "2 weeks ago"]);
+});
+
+test("a block that is added leaves the others where they are", () => {
+  const node = (label: string, flow = "Items"): GraphNode => ({ id: `component:${label}`, kind: "component", label, flow, language: "tsx", location: { file: "a.tsx", line: 1 }, end: 2 });
+  const nodes = ["A", "B", "C", "D"].map((label) => node(label));
+  const link = (from: string, to: string) => ({ from: `component:${from}`, to: `component:${to}`, kind: "renders" as const, certainty: "proven" as const, evidence: [] });
+  const size = () => ({ width: 100, height: 50 });
+  const before = matrix({ nodes, links: [link("A", "B"), link("A", "C")] }, size, true);
+  const inside = (map: typeof before) => Object.fromEntries(map.inside?.get("cell:Items:component") ?? []);
+  // A new link and a new block would arrange everything anew.
+  const after = matrix({ nodes: [...nodes, node("New")], links: [link("A", "B"), link("A", "C"), link("C", "D"), link("D", "New")] }, size, true, before);
+  const { "component:New": fresh, ...others } = inside(after);
+  expect(others).toEqual(inside(before));
+  expect(fresh!.y).toBeGreaterThanOrEqual(Math.max(...Object.values(others).map(({ y, height }) => y + height)));
+  // One that grows pushes what is below it, and nothing comes to lie on something else.
+  const grown = Object.values(inside(matrix({ nodes, links: [] }, ({ label }) => (label === "B" ? { width: 180, height: 120 } : size()), true, before)));
+  for (const [index, a] of grown.entries()) for (const b of grown.slice(index + 1)) {
+    expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+  }
+});
+
+test("a design says why something cannot be connected, and what changed in it", () => {
+  expect(refusal("table:item", "component:ItemList")).toBe("A screen reaches a table through an endpoint. Connect ItemList to an endpoint, and the endpoint to item.");
+  expect(refusal("page:/a", "component:B")).toBe("These two are connected already.");
+  const block = (label: string, purpose = "") => ({ kind: "component" as const, label, flow: "", purpose, inputs: "", outputs: "", rules: [], acceptance: [], promises: [] });
+  const design = (...blocks: ReturnType<typeof block>[]) => ({ title: "", goal: "", blocks, links: [] });
+  expect(differs(design(block("A"), block("B")), design(block("A"), block("B", "counts"), block("C")))).toEqual(["component:B", "component:C"]);
+});
+
+test("the price of tickets comes from what earlier tasks have cost", () => {
+  const run = (cost_usd: number, more: object = {}) => ({ state: { name: "ready" }, source: null, review_usd: 0.5, effort: { cost_usd, is_partial: false }, ...more }) as unknown as Run;
+  expect(estimate([run(1), run(2)], 4)).toBeUndefined();
+  expect(estimate([run(0.5), run(1), run(1.5), run(2), run(9), run(50, { source: { type: "local" } })], 4)).toBe("$6 to $10");
+});
+
+test("small words do not keep a search from finding something", () => {
+  expect(wordsOf("Delete an item")).toEqual(["delete", "item"]);
+  expect(wordsOf("a")).toEqual(["a"]);
 });

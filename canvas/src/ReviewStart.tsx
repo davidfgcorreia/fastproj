@@ -1,4 +1,7 @@
 import { Intro } from "./Intro";
+import { ago } from "./ago";
+import { go } from "./route";
+import { verdictOf } from "./verdict";
 import { type ReactNode, useEffect, useState } from "react";
 import { fetchPullRequests, fetchWork, type OpenRequest, type Run, takeIn, takeInWork, type Work } from "./api";
 
@@ -20,22 +23,28 @@ function useLoaded<T>(load: () => Promise<T>): Loaded<T> {
 const count = (number: number, word: string) => `${number} ${word}${number === 1 ? "" : "s"}`;
 
 /** Finished code that can be checked and reviewed like the work of an agent. */
-export function ReviewStart({ onStarted }: { onStarted: (run: Run) => void }) {
+export function ReviewStart({ runs, onStarted }: { runs: Run[]; onStarted: (run: Run) => void }) {
   const work = useLoaded<Work>(fetchWork);
   const requests = useLoaded<OpenRequest[]>(fetchPullRequests);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
 
-  const row = (key: string, title: string, details: ReactNode, start: () => Promise<Run>) => (
+  const row = (key: string, title: string, details: ReactNode, start: () => Promise<Run>, isSame: (source: NonNullable<Run["source"]>) => boolean) => {
+    const known = runs.filter(({ source }) => source && isSame(source)).sort((a, b) => b.created_at - a.created_at)[0];
+    return (
     <li key={key} className="row">
-      <span><b>{title}</b><small>{details}</small></span>
-      <button className="action" aria-label={`Review ${title}`} disabled={busy !== undefined} onClick={() => {
+      <span><b>{title}</b><small>{details}</small>{known && <small>Tried {ago(known.created_at)}: {verdictOf(known).title}</small>}</span>
+      <span className="row">
+      {known && <button className="action" aria-label={`See the review of ${title}`} onClick={() => go({ type: "run", id: known.id })}>See the review</button>}
+      <button className="action" title="Runs the checks and lets Claude read the change. Usually less than a dollar." aria-label={`Review ${title}`} disabled={busy !== undefined} onClick={() => {
         setBusy(key);
         setError(undefined);
         start().then(onStarted, (reason: Error) => { setError(reason.message); setBusy(undefined); });
-      }}>{busy === key ? "Copying…" : "Review"}</button>
+      }}>{busy === key ? "Copying…" : known ? "Review again" : "Review"}</button>
+      </span>
     </li>
-  );
+    );
+  };
   const own = work.value;
   return (
     <main className="page">
@@ -47,8 +56,8 @@ export function ReviewStart({ onStarted }: { onStarted: (run: Run) => void }) {
       {work.error && <pre role="alert">{work.error}</pre>}
       {own && own.uncommitted + own.branches.length === 0 && <p className="quiet">Everything is committed, and no branch is ahead of the main branch.</p>}
       <ul className="requests">
-        {own && own.uncommitted > 0 && row("uncommitted", "Uncommitted changes", count(own.uncommitted, "file"), () => takeInWork(null))}
-        {own?.branches.map(({ name, commits, subject }) => row(`branch ${name}`, name, `${count(commits, "commit")}, the last is “${subject}”`, () => takeInWork(name)))}
+        {own && own.uncommitted > 0 && row("uncommitted", "Uncommitted changes", count(own.uncommitted, "file"), () => takeInWork(null), (source) => source.type === "local" && source.branch === null)}
+        {own?.branches.map(({ name, commits, subject }) => row(`branch ${name}`, name, `${count(commits, "commit")}, the last is “${subject}”`, () => takeInWork(name), (source) => source.type === "local" && source.branch === name))}
       </ul>
       <h2>Open pull requests</h2>
       {requests.error && <p className="quiet">{requests.error}</p>}
@@ -56,7 +65,7 @@ export function ReviewStart({ onStarted }: { onStarted: (run: Run) => void }) {
       {requests.value && requests.value.length > 0 && <p className="quiet">Nothing is sent to GitHub until you say so.</p>}
       {requests.value?.length === 0 && <p className="quiet">There are none.</p>}
       <ul className="requests">{requests.value?.map(({ number, title, author, isDraft }) => (
-        row(`request ${number}`, title, `#${number} by ${author.login}${isDraft ? ", draft" : ""}`, () => takeIn(number))
+        row(`request ${number}`, title, `#${number} by ${author.login}${isDraft ? ", draft" : ""}`, () => takeIn(number), (source) => source.type === "pull-request" && source.number === number)
       ))}</ul>
     </main>
   );

@@ -294,6 +294,10 @@ pub struct Digest {
     /// The place in the report of the page that shows the change best.
     pub cover: Option<usize>,
     pub has_before: bool,
+    /// Pages with the change that could not be opened, so nobody knows how they look.
+    pub unseen: Vec<String>,
+    /// Those pages lead to where people sign in.
+    pub is_locked: bool,
 }
 
 impl Digest {
@@ -309,8 +313,19 @@ impl Digest {
         let cover = find(&|it| it.look == PageLook::Different)
             .or_else(|| find(&|it| it.before == Loaded::Absent))
             .or_else(|| find(&|it| it.filled_look == PageLook::Different || it.phone_look == PageLook::Different));
+        // A page to sign in sends away who is signed in already. That is how it should be.
+        let is_way_in = |page: &PageSpeed| {
+            matches!(&page.after, Loaded::Failed { problem } if problem.starts_with("It leads to ") && !asks_to_sign_in(problem))
+                && is_for_strangers(&page.path)
+        };
+        let is_unseen =
+            |page: &&PageSpeed| matches!(page.after, Loaded::Failed { .. } | Loaded::Unknown) && !is_way_in(page);
+        let is_sign_in =
+            |page: &PageSpeed| matches!(&page.after, Loaded::Failed { problem } if asks_to_sign_in(problem));
         Self {
             is_unread,
+            is_locked: pages.iter().any(is_sign_in),
+            unseen: pages.iter().filter(is_unseen).map(|page| page.path.clone()).collect(),
             summary: findings.summary,
             bugs: count(Severity::Bug),
             risks: count(Severity::Risk),
@@ -320,6 +335,19 @@ impl Digest {
             cover,
         }
     }
+}
+
+/// The app sent the browser to another page instead, whose address says what it is for.
+fn asks_to_sign_in(problem: &str) -> bool {
+    problem.strip_prefix("It leads to ").is_some_and(is_for_strangers)
+}
+
+/// The address of a page for people who are not signed in.
+fn is_for_strangers(path: &str) -> bool {
+    let path = path.to_lowercase();
+    ["login", "signin", "sign-in", "signup", "sign-up", "register", "password", "auth"]
+        .iter()
+        .any(|word| path.contains(word))
 }
 
 const NOT_WEAKENED: &str = "nothing weakened the checks";
@@ -1880,5 +1908,27 @@ impl RunDir {
 
     fn agent_errors(&self) -> String {
         fs::read_to_string(self.file("agent-errors.txt")).unwrap_or_default().trim().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_digest_names_the_pages_that_nobody_has_seen() {
+        let page = |path: &str, problem: &str| {
+            serde_json::from_value::<PageSpeed>(serde_json::json!({
+                "path": path, "before": { "result": "absent" }, "after": { "result": "failed", "problem": problem },
+            }))
+            .unwrap()
+        };
+        let of =
+            |problem| Digest::new(None, Some(Report { pages: vec![page("/items", problem)], ..Report::default() }));
+        let locked = of("It leads to /login instead.");
+        assert_eq!((locked.unseen, locked.is_locked), (vec!["/items".to_owned()], true));
+        assert!(!of("It leads to /start instead.").is_locked);
+        let way_in = Report { pages: vec![page("/login", "It leads to / instead.")], ..Report::default() };
+        assert!(Digest::new(None, Some(way_in)).unseen.is_empty());
     }
 }

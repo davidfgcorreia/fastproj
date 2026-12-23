@@ -82,7 +82,8 @@ function MissingTests({ files, onStarted }: { files: FileHealth[]; onStarted: (r
   return (
     <div className="panel-offer">
       <p>{chosen.length === 1 ? "The most urgent file without a test is" : `The ${chosen.length} most urgent files without a test are`} {chosen.map(nameOf).join(", ")}.</p>
-      <button className="action primary" onClick={() => setIsAsking(true)}><Icon name="sparkle" />Let an agent write the tests</button>
+      <button className="action primary" onClick={() => setIsAsking(true)}><Icon name="sparkle" />Let an agent write the tests…</button>
+      <p><small className="quiet">You set the limit before it starts.</small></p>
     </div>
   );
 }
@@ -105,6 +106,7 @@ export function HealthPanel({ health: { files, circles }, usersOf, onChoose, onS
         <ol className="first-files">{first.map((file) => (
           <li key={file.file}><button title={file.file} onClick={() => onChoose(file.file)}><b>{nameOf(file.file)}</b><small>{reasons(file, usersOf(file.file)).join(", ")}</small></button></li>
         ))}</ol>
+        <p className="quiet">“No test” means that no test loads the file. A test that only talks to the running app is not seen here.</p>
         <MissingTests files={first} onStarted={onStarted} />
       </>}
       <h3>Everything that was found</h3>
@@ -112,7 +114,7 @@ export function HealthPanel({ health: { files, circles }, usersOf, onChoose, onS
       <Files title="Changes often" about="Among the tenth of your files that change the most." files={files.filter((file) => file.is_busy && !file.is_untested)} note={history} onChoose={onChoose} />
       <Circles circles={circles} onChoose={onChoose} onStarted={onStarted} />
       <Files title="Nothing uses it" about="No other file uses it or names it. Check before you delete it." files={files.filter((file) => file.is_unused)} note={lines} onChoose={onChoose} />
-      <Files title="No test reaches it" about="No test loads it, not even through another file. Tests that open the app in a browser are not counted." files={files.filter((file) => file.is_untested && !file.is_busy).sort((a, b) => b.lines - a.lines)} note={lines} onChoose={onChoose} />
+      <Files title="No test reaches it" about="No test loads it, not even through another file. Tests that open the app in a browser, or send it requests, are not counted." files={files.filter((file) => file.is_untested && !file.is_busy).sort((a, b) => b.lines - a.lines)} note={lines} onChoose={onChoose} />
     </>
   );
 }

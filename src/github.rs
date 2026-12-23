@@ -214,6 +214,7 @@ pub struct Author {
 const FIELDS: &str = "number,title,body,url,isDraft,baseRefName,author";
 
 pub fn list(repo: &Path) -> Result<Vec<OpenRequest>> {
+    remote(repo)?;
     Ok(serde_json::from_str(&gh(repo, &["pr", "list", "--limit", "50", "--json", FIELDS], None)?)?)
 }
 

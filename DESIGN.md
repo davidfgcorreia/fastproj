@@ -47,6 +47,8 @@ Someone who opens a page for the first time has to know what it is for without a
 - A `Scene` is a small drawing made of the blocks of the map, in their colours. Each page has its own, so pages can be told apart at a glance. Scenes are only decoration for what the words already say.
 - *First steps* on *Home* are ticked off by what the user does, not by reading.
 - `Verdict` says what to think of a task: a few words, the worst reason in plain words, and what to do next. It is the same on *Home*, in the bar on top and in the review, and it decides which button is filled. Never show the name of a command where a verdict fits.
+- A verdict is only green for what was looked at. What nobody has seen or tested is said in the verdict, not further down.
+- The map of a design is the user's drawing. Nothing on it moves unless they or Claude change it, and what Claude changed is marked with `data-fresh`.
 - A button that costs money says how much, or stands next to a line that does.
 - Name things by what the user wants (*Compare ways*), not by how they are built.
 

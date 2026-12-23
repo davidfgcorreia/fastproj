@@ -66,8 +66,8 @@ export function App() {
       {needsGraph && !graph && (error ? <main className="message"><h1>Could not read the code</h1><pre>{error}</pre></main> : <Reading />)}
       {graph && route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={graph} block={route.block} isTour={route.isTour ?? false} isExample={route.isExample ?? false} ask={route.ask} onStarted={started} />}
       {route.type === "repo" && route.view === "modules" && <Files block={route.block} showsHealth={route.showsHealth ?? false} onStarted={started} />}
-      {graph && route.type === "design" && <DesignView graph={graph} store={features} id={route.id} />}
-      {route.type === "pulls" && <ReviewStart onStarted={started} />}
+      {graph && route.type === "design" && <DesignView graph={graph} runs={runs ?? []} store={features} id={route.id} />}
+      {route.type === "pulls" && <ReviewStart runs={runs ?? []} onStarted={started} />}
       {route.type === "speed" && <SpeedView onStarted={started} />}
       {route.type === "promises" && <PromisesView onStarted={started} />}
       {route.type === "rules" && <RulesView onStarted={started} />}

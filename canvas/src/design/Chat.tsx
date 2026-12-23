@@ -73,9 +73,12 @@ export function Transcript({ feature, onChange }: { feature: Feature; onChange: 
   const act = (work: Promise<Feature>) => { setError(undefined); work.then(onChange, (reason: Error) => setError(reason.message)); };
   const last = chat.at(-1);
   const isOpen = feature.stage.name === "designing";
+  // What was said last is what counts. The rest is there for who wants it.
+  const from = Math.max(0, chat.findLastIndex((message) => message.is_user));
   return (
     <div className="chat">
-      <ul>{chat.map((message, index) => <Said key={index} message={message} />)}</ul>
+      {from > 0 && <details className="earlier"><summary>{from === 1 ? "One earlier message" : `${from} earlier messages`}</summary><ul>{chat.slice(0, from).map((message, index) => <Said key={index} message={message} />)}</ul></details>}
+      <ul>{chat.slice(from).map((message, index) => <Said key={from + index} message={message} />)}</ul>
       {isOpen && last && last.questions.length > 0 && (
         <Questions key={chat.length} questions={last.questions} isBusy={busy !== null} onSend={(text) => act(say(feature.id, text, null))} />
       )}
@@ -90,8 +93,8 @@ export function Transcript({ feature, onChange }: { feature: Feature; onChange: 
 }
 
 /** The message box under everything. It says what the message is about. */
-export function Composer({ placeholder, label, about, isBusy, onClear, onSend }: {
-  placeholder: string; label: string; about?: Place; isBusy: boolean; onClear?: () => void; onSend: (text: string) => Promise<unknown>;
+export function Composer({ placeholder, label, price, about, isBusy, onClear, onSend }: {
+  placeholder: string; label: string; /** What sending it can cost. */ price?: string; about?: Place; isBusy: boolean; onClear?: () => void; onSend: (text: string) => Promise<unknown>;
 }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
@@ -110,7 +113,7 @@ export function Composer({ placeholder, label, about, isBusy, onClear, onSend }:
         rows={3} aria-label={label} placeholder={placeholder} value={text} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }}
       />
-      <div className="row"><small className="quiet">Enter sends, Shift+Enter starts a new line</small><button className="action primary" disabled={isBusy || isSending || !text.trim()}>Send</button></div>
+      <div className="row"><small className="quiet" title="Enter sends, Shift+Enter starts a new line">{price ?? "Enter sends, Shift+Enter starts a new line"}</small><button className="action primary" disabled={isBusy || isSending || !text.trim()}>Send</button></div>
       {error && <p role="alert">{error}</p>}
     </form>
   );

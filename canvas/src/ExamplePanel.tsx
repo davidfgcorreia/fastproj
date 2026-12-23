@@ -43,7 +43,7 @@ export function ExamplePanel({ graph, drawn, onStep, onEnd }: { graph: Graph; dr
   return (
     <>
       <p className="row"><small className="quiet">{isOver ? "Done" : `Step ${place + 1} of ${blocks.length}`}</small><button className="link" onClick={onEnd}>Close</button></p>
-      <div className="steps" aria-hidden="true">{[...blocks, "end"].map((_, index) => <i key={index} data-done={index <= place} />)}</div>
+      <div className="steps" aria-hidden="true">{blocks.map((_, index) => <i key={index} data-done={index <= place} />)}</div>
       {isOver ? <>
         <h2>That was the whole way</h2>
         <p>Every box on the map can be read like this. Click one, then choose Follow the data.</p>

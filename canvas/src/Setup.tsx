@@ -30,22 +30,30 @@ export function Setup() {
 
   const failed = problem?.of === "trying" ? problem.text : "";
   const isIdle = work === undefined;
+  const draft = (problem: string) => {
+    setTrial(undefined);
+    run("drafting", draftSetup(toml, problem), (draft) => { setToml(draft.toml); setNotes(draft.notes); setMessage(`Written for $${draft.cost_usd.toFixed(2)}. Read it, then try it.`); });
+  };
+  const hasNoWayIn = toml.includes("[[services]]") && !toml.includes("[[sign_in]]");
   return (
     <main className="page">
       <Intro scene="setup" title="Bring your app to life" steps={[["Claude reads your code", "And writes down how the app starts. It stops at $2, and usually costs far less."], ["You try it", "It starts in a closed sandbox. A picture shows whether it works."], ["You save it", "As fastproj.toml in your project."]]}>
         With this, fastproj can start your app. Then you see real screens on the map, live pages, demos of what agents build, and how fast pages are.
       </Intro>
       <p className="row">
-        <button className="action" disabled={!isIdle} onClick={() => {
-          setTrial(undefined);
-          run("drafting", draftSetup(toml, failed), (draft) => { setToml(draft.toml); setNotes(draft.notes); setMessage(`Written for $${draft.cost_usd.toFixed(2)}. Read it, then try it.`); });
-        }}>{failed ? "Let Claude fix it" : toml.trim() ? "Let Claude improve it" : "Let Claude write it"}</button>
+        <button className="action" disabled={!isIdle} onClick={() => draft(failed)}>{failed ? "Let Claude fix it, up to $2" : toml.trim() ? "Let Claude improve it, up to $2" : "Let Claude write it, up to $2"}</button>
         <button className="action" disabled={!isIdle || !toml.trim()} onClick={() => { setTrial(undefined); run("trying", trySetup(toml), setTrial); }}>Try it</button>
         <button className="action primary" disabled={!isIdle || !toml.trim() || toml === saved} onClick={() => run("saving", saveSetup(toml), () => {
           setSaved(toml);
           setMessage("Saved in your repo. Commit it, because runs start from your last commit.");
         })}>Save to the repo</button>
       </p>
+      {hasNoWayIn && isIdle && (
+        <div className="panel-offer">
+          <p><b>Does your app ask to sign in?</b> This file does not say how. Without it, fastproj only sees the page where people sign in, and reviews have no pictures of the rest.</p>
+          <button className="action" onClick={() => draft("The app starts, but its pages ask to sign in and the file has no [[sign_in]] steps. Add them, with a user that exists in the first data. Change nothing else.")}>Let Claude add it, up to $2</button>
+        </div>
+      )}
       <p className="quiet">Trying it runs these commands in the sandbox, and downloads and starts the container images it names.</p>
       {work && <p role="status">{WORDS[work]}</p>}
       {message && <p role="status">{message}</p>}

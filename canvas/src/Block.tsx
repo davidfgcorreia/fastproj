@@ -8,7 +8,7 @@ import type { LiveControls } from "./live";
 import type { Mark } from "./marks";
 import type { Presence } from "./presence";
 
-export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; remarks?: number; marks?: Mark[]; isReached?: boolean; presence?: Presence; picture?: string; after?: string; sketch?: Sketch; isBeingDrawn?: boolean; ticket?: { number: number; status: TicketStatus } }, "block">;
+export type BlockNode = Node<{ block: GraphNode; change?: Change; controls?: LiveControls; isDrawing?: boolean; isFresh?: boolean; remarks?: number; marks?: Mark[]; isReached?: boolean; presence?: Presence; picture?: string; after?: string; sketch?: Sketch; isBeingDrawn?: boolean; ticket?: { number: number; status: TicketStatus } }, "block">;
 
 const MARK_WORDS: Partial<Record<Mark, string>> = { busy: "Changes often", untested: "No test", unused: "Not used" };
 
@@ -16,10 +16,10 @@ const describe = ({ agent, verb, isNow, edits }: Presence) => (
   isNow ? `${agent} ${agent === "agent" ? `is ${verb}` : verb}` : `${edits} ${edits === 1 ? "edit" : "edits"}`
 );
 
-export function Block({ data: { block, change, controls, isDrawing, remarks = 0, marks, isReached, presence, picture, after, sketch, isBeingDrawn, ticket } }: NodeProps<BlockNode>) {
+export function Block({ data: { block, change, controls, isDrawing, isFresh, remarks = 0, marks, isReached, presence, picture, after, sketch, isBeingDrawn, ticket } }: NodeProps<BlockNode>) {
   const isFile = block.kind === "module";
   return (
-    <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing} data-status={ticket?.status} data-present={presence?.isNow ? "now" : undefined}>
+    <div className="block" data-kind={block.kind} data-change={change} data-drawing={isDrawing} data-fresh={isFresh} data-status={ticket?.status} data-present={presence?.isNow ? "now" : undefined}>
       <Handle type="target" position={Position.Left} />
       <div className="title">
         <small>{isFile ? `${block.label.split("/").at(-2) ?? "Top folder"} · ${block.end} ${block.end === 1 ? "line" : "lines"}` : `${block.kind}${block.language === "new" ? "" : ` · ${block.language}`}`}</small>

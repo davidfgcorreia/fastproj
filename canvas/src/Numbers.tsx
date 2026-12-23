@@ -21,7 +21,7 @@ export function verdict(before: Loaded, after: Loaded) {
     case "shown":
       if (after.range[0] >= before.range[1] + NOTICEABLE_MS) return { tone: "failed", text: "slower" };
       if (after.range[1] <= before.range[0] - NOTICEABLE_MS) return { tone: "passed", text: "faster" };
-      return isFarApart(before, after) ? { tone: "quiet", text: "maybe, the times differ too much to say" } : { tone: "quiet", text: "no clear change" };
+      return isFarApart(before, after) ? { tone: after.shown > before.shown ? "maybe" : "quiet", text: "maybe, the times differ too much to say" } : { tone: "quiet", text: "no clear change" };
   }
 }
 

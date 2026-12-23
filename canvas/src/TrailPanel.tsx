@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { type Code, Proof } from "./Details";
 import type { ShownGraph } from "./simplify";
-import { blocksOn, type Deed, type End, trailsOf } from "./trail";
+import { blocksOn, type Deed, type End, fitsName, trailsOf } from "./trail";
 
 const name = (id: string) => id.slice(id.indexOf(":") + 1);
 const kind = (id: string) => id.slice(0, id.indexOf(":"));
@@ -10,8 +10,8 @@ const DEEDS: Record<Deed, string> = { see: "See something", create: "Create some
 const described = ({ id, does, via }: End) => (does === "requests" || via === "" ? name(id) : `${name(via)}, which ${does === "reads" ? "reads" : "writes to"} ${name(id)}`);
 
 /** The way from a page to the data through one block, with the code of each step. */
-export function TrailPanel({ id, graph, code, onTrail, onOpen, onClose }: {
-  id: string; graph: ShownGraph; code: Code; onTrail: (blocks: string[]) => void; onOpen: (id: string) => void; onClose: () => void;
+export function TrailPanel({ id, graph, code, onTrail, onOpen, onClose, onAsk }: {
+  id: string; graph: ShownGraph; code: Code; onTrail: (blocks: string[]) => void; onOpen: (id: string) => void; onClose: () => void; /** Without it, the way out to Claude is not offered. */ onAsk?: (question: string) => void;
 }) {
   const { starts, ends } = useMemo(() => trailsOf(graph, id), [graph, id]);
   const [start, setStart] = useState<string>();
@@ -38,9 +38,15 @@ export function TrailPanel({ id, graph, code, onTrail, onOpen, onClose }: {
             const own = ends.filter((end) => end.deed === deed);
             return own.length > 0 && <optgroup key={deed} label={DEEDS[deed]}>{own.map((end) => <option key={end.key} value={end.key}>{described(end)}</option>)}</optgroup>;
           })}</select>
-          <small>Is a request missing here? Its address may be put together while the app runs, which the map cannot see.</small>
         </label>
       )}
+      {to && !end && !fitsName(id, to) && (
+        <div className="panel-offer">
+          <p>Nothing here fits the name of this block, so this may not be what it is for. It may only open something else, or send a request that the map cannot see.</p>
+          {onAsk && <button className="action" onClick={() => onAsk(`What happens when somebody uses ${name(id)}, from the screen to the database?`)}>Ask Claude, up to $0.50</button>}
+        </div>
+      )}
+      {to && !end && fitsName(id, to) && ends.length > 1 && <p className="quiet">{ends.length} ways lead from here to data. This one fits the name best.</p>}
       {trail.length === 0 && <p className="quiet">Nothing was found that connects this block to a page or to data.</p>}
       <ol className="trail">{blocks.map((block, index) => {
         const next = trail[index];

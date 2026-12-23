@@ -29,7 +29,7 @@ export function Decide({ run, results, isEmpty, onChange, onResults }: { run: Ru
   const hasRequest = results !== undefined && (source?.type === "pull-request" || canMerge);
   const verdict = verdictOf(run);
   // The filled button is what the verdict suggests.
-  const suggested: Choice | undefined = run.is_merged ? undefined : canMerge && verdict.next !== "ask" && verdict.next !== "retry" ? "accept" : "ask";
+  const suggested: Choice | undefined = run.is_merged ? undefined : verdict.next === "ask" || verdict.next === "retry" || !canMerge ? "ask" : verdict.tone === "good" ? "accept" : undefined;
   const button = (name: Choice, text: string) => (
     <button className={`action${name === suggested && !choice ? " primary" : ""}`} aria-expanded={choice === name} onClick={() => setChoice(choice === name ? undefined : name)}>{text}</button>
   );
@@ -45,7 +45,7 @@ export function Decide({ run, results, isEmpty, onChange, onResults }: { run: Ru
         </div>
       )}
       <div className="buttons">
-        {canMerge && button("accept", run.is_merged ? "Accepted" : verdict.tone === "bad" ? "Accept anyway" : "Accept")}
+        {canMerge && button("accept", run.is_merged ? "Accepted" : verdict.tone === "bad" ? "Accept anyway…" : "Accept…")}
         {button("ask", "Ask for changes")}
         {hasRequest && button("request", source?.type === "pull-request" ? "GitHub" : "Pull request")}
       </div>

@@ -34,16 +34,19 @@ function walk(start: string, next: (id: string) => GraphLink[], end: "from" | "t
 
 const kindOf = (id: string) => id.slice(0, id.indexOf(":"));
 const DEEDS: Record<string, Deed> = { GET: "see", POST: "create", PUT: "change", PATCH: "change", DELETE: "remove" };
-const WORDS: Record<Exclude<Deed, "other">, RegExp> = { see: /list|view|show|table|detail/i, create: /add|create|new|sign ?up|register/i, change: /edit|update|change|rename|settings/i, remove: /delete|remove|trash/i };
+const WORDS: Record<Exclude<Deed, "other">, RegExp> = { see: /list|view|show|table|detail/i, create: /build|add|create|new|sign ?up|register/i, change: /edit|update|change|rename|settings/i, remove: /delete|remove|trash/i };
 /** The parts of a name, without what every name has: `ItemsTable` is about items. */
 const partsOf = (id: string) => new Set((id.slice(id.indexOf(":") + 1).match(/[A-Z]?[a-z]+|[A-Z]+/g) ?? []).map((part) => part.toLowerCase().replace(/s$/, "")).filter((part) => part.length > 2 && part !== "api"));
 
 /** How well an end fits the name of the block the trail is about. */
-function fit(id: string, { id: table, via, deed }: End): number {
+function fit(id: string, { id: table, via, deed }: Pick<End, "id" | "via" | "deed">): number {
   const own = partsOf(id);
   const shared = [...partsOf(via), ...partsOf(table)].filter((part) => own.has(part)).length;
-  return shared * 2 + (deed !== "other" && WORDS[deed].test(id) ? 3 : 0);
+  // "Create" alone fits everything that can be created.
+  return shared === 0 ? 0 : shared * 2 + (deed !== "other" && WORDS[deed].test(id) ? 3 : 0);
 }
+/** Whether a block that is named after something, such as `CreateLinkButton`, is about what is at this end. */
+export const fitsName = (id: string, end: End) => kindOf(id) !== "component" || end.via === "" || fit(id, end) > 0;
 
 export function trailsOf({ links }: ShownGraph, id: string): Trails {
   // What a login check reads is not what a page is about.

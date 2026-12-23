@@ -17,7 +17,7 @@ export function useSimplified<G extends ShownGraph>(whole: G, kept: string[] = [
   }, [whole, visual, showsVisual, showsShared]);
   const hidden = (showsVisual ? 0 : visual.size) + (showsShared ? 0 : shared.length);
   const notice = visual.size + shared.length > 0 && (
-    <Menu className="action plain" title="What the map leaves out" label={<><Icon name="options" />Display{hidden > 0 && <small>{hidden} hidden</small>}</>}>
+    <Menu className="action plain" title="What the map leaves out" label={<><Icon name="options" />Display{hidden > 0 && <small>{hidden} small things hidden</small>}</>}>
       <div className="options">
         {visual.size > 0 && (
           <label><input type="checkbox" checked={showsVisual} onChange={(event) => setShowsVisual(event.target.checked)} /><span>Purely visual components<small>{visual.size} that load no data, such as buttons and icons</small></span></label>

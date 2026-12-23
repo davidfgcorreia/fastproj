@@ -64,7 +64,7 @@ export function ArchitectureView({ graph, block, isTour, isExample, ask, onStart
         {live.pointed ? (
           <PointPanel key={live.pointed.count} pointed={live.pointed} graph={graph} onSent={onStarted} onClose={live.clearPointed} />
         ) : following ? (
-          <TrailPanel key={following} id={following} graph={graph} code={{ type: "repo" }} onTrail={follow} onOpen={goTo} onClose={() => goTo(following)} />
+          <TrailPanel key={following} id={following} graph={graph} code={{ type: "repo" }} onTrail={follow} onOpen={goTo} onClose={() => goTo(following)} onAsk={(ask) => { select(undefined); go({ type: "repo", view: "architecture", ask }); }} />
         ) : isExample && !selection ? (
           <ExamplePanel graph={graph} drawn={drawn} onStep={(blocks, now) => { setTrail(blocks); setTarget((old) => ({ ids: now, count: (old?.count ?? 0) + 1 })); }} onEnd={showAll} />
         ) : isTour && !selection ? (

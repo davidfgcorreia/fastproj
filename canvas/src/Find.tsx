@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { wordsOf } from "./fit";
 import { Icon } from "./Icons";
 import type { ShownGraph } from "./simplify";
 
@@ -7,7 +8,7 @@ const RESULTS = 12;
 /** A search box for blocks. */
 export function Find({ graph, what = "page, endpoint, table", onChoose }: { graph: ShownGraph; what?: string; onChoose: (id: string) => void }) {
   const [text, setText] = useState("");
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(text);
   const found = useMemo(() => {
     if (words.length === 0) return [];
     const matches = graph.nodes.filter((node) => words.every((word) => node.id.toLowerCase().includes(word)));

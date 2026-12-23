@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Graph } from "./api";
-import { fit } from "./fit";
+import { fit, wordsOf } from "./fit";
 import { Icon, type IconName } from "./Icons";
 import { go, type Route } from "./route";
 import type { Task } from "./tasks";
@@ -37,7 +37,7 @@ export function Palette({ graph, files, tasks, onClose }: { graph: Graph | undef
     ...(graph?.nodes ?? []).map((node) => ({ key: node.id, name: node.label, note: node.location.file, kind: node.kind, run: () => go({ type: "repo", view: "architecture", block: node.id }) })),
     ...(files?.nodes ?? []).map((node) => ({ key: node.id, name: node.label.split("/").at(-1) ?? node.label, note: node.label, icon: "folder" as const, run: () => go({ type: "repo", view: "modules", block: node.id }) })),
   ], [graph, files, tasks]);
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = wordsOf(text);
   const found = useMemo(() => {
     if (words.length === 0) return everything.filter(({ key }) => key.startsWith("task ") || key.startsWith("place ")).slice(0, 14);
     const scored = everything.flatMap((entry) => {
@@ -47,7 +47,7 @@ export function Palette({ graph, files, tasks, onClose }: { graph: Graph | undef
     });
     const best = scored.sort((a, b) => a.own - b.own).slice(0, RESULTS).map(({ entry }) => entry);
     // Several words can be a question as well.
-    return words.length > 1 ? [...best, { key: "ask", name: `Ask: ${text.trim()}`, note: "Claude reads the code and answers", icon: "map" as const, run: () => go({ type: "repo", view: "architecture", ask: text.trim() }) }] : best;
+    return words.length > 1 ? [...best, { key: "ask", name: `Ask: ${text.trim()}`, note: "Claude reads the code and answers, for up to $0.50", icon: "map" as const, run: () => go({ type: "repo", view: "architecture", ask: text.trim() }) }] : best;
   }, [everything, text]);
   const index = Math.min(at, found.length - 1);
   const move = (by: number) => {

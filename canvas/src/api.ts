@@ -53,7 +53,7 @@ export type Proven = { promise: Promised; proof: Proof; is_new: boolean; was_bro
 export type Known = Promised & { proof: Proof | null; /** Whether the proof is about the code as it is now. */ is_current: boolean; limits: string };
 export type PromiseIdea = { says: string; harm: string; file: string; function: string; needs_work: boolean };
 export type PromisesReply = { doing: string | null; problem: string | null; promises: Known[]; provers: { prover: Prover; name: string; language: string; is_ready: boolean; megabytes: number | null }[]; ideas: PromiseIdea[]; ideas_usd: number };
-export type Digest = { is_unread: boolean; summary: string; bugs: number; risks: number; suggestions: number; worst: string | null; cover: number | null; has_before: boolean };
+export type Digest = { is_unread: boolean; summary: string; bugs: number; risks: number; suggestions: number; worst: string | null; cover: number | null; has_before: boolean; /** Pages that could not be opened. */ unseen: string[]; /** They ask to sign in. */ is_locked: boolean };
 export type CheckResult = { name: string; passed: boolean; failed_before: boolean; is_for_agent: boolean; output: string };
 
 export type Run = {
@@ -258,6 +258,7 @@ export const deleteFeature = (id: string) => change<null>("DELETE", feature(id))
 export const say = (id: string, text: string, about: string | null) => post<Feature>(`${feature(id)}/chat`, { text, about });
 export const acceptTicket = (id: string, ticket: number) => post<Feature>(`${feature(id)}/tickets/${ticket}/accept`);
 export const raiseLimit = (run: string, budget_usd: number) => post<Run>(`/api/runs/${run}/limit`, { budget_usd });
+export const stopThinking = (id: string) => post<Feature>(`${feature(id)}/stop`);
 export const retryChat = (id: string) => post<Feature>(`${feature(id)}/retry`);
 export const drawMockup = (id: string, block: string, wish: string) =>
   send(`${feature(id)}/mockups`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ block, wish }) });

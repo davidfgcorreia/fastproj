@@ -1,6 +1,6 @@
 import type { Change, GraphLink, GraphNode, NodeKind } from "./api";
 import { type Column, COLUMN_NAMES, COLUMNS, flows, OTHER, SHARED } from "./flows";
-import { type Box, layout, type Size } from "./layout";
+import { type Box, keepPlaces, layout, type Size } from "./layout";
 import { hasChanged } from "./simplify";
 
 /** A box with blocks in it. `place` says where it is, or what kind of blocks it has. */
@@ -13,6 +13,8 @@ export type Matrix = {
   cells: Cell[];
   blocks: Map<string, Box>;
   cellOf: Map<string, string>;
+  /** Where the blocks are in their cell, to find them there again after a change. */
+  inside?: Map<string, Map<string, Box>>;
 };
 /** Links between two cells, seen from far away. */
 export type Bundle = { from: string; to: string; count: number; hasChanged: boolean };
@@ -35,8 +37,8 @@ const cellId = (flow: string, column: Column) => `cell:${flow}:${column}`;
 const WINDOW = 1.3;
 const SHAPES = [1.4, 2, 3, 4.5, 7, 12];
 
-/** One row for each flow, one column for each kind of block, and the links of a cell inside of it. Empty cells are places to design in. */
-export function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, sizeOf: (node: GraphNode) => Size, hasEmptyCells = false): Matrix {
+/** One row for each flow, one column for each kind of block, and the links of a cell inside of it. Empty cells are places to design in. With `before`, what was there stays where it was. */
+export function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, sizeOf: (node: GraphNode) => Size, hasEmptyCells = false, before?: Matrix): Matrix {
   const flowOf = flows(graph);
   const members = new Map<string, GraphNode[]>();
   const linksOf = new Map<string, GraphLink[]>();
@@ -59,23 +61,27 @@ export function matrix(graph: { nodes: GraphNode[]; links: GraphLink[] }, sizeOf
     if (own) own.push(link); else linksOf.set(id, [link]);
   }
   const last = (flow: string) => [SHARED, OTHER].indexOf(flow);
-  const names = [...counts.keys()].sort((a, b) => last(a) - last(b) || (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b));
+  const usual = [...counts.keys()].sort((a, b) => last(a) - last(b) || (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b));
+  const known = new Set(before?.rows.map(({ name }) => name).filter((name) => counts.has(name)));
+  const names = before ? [...[...known].filter((name) => last(name) < 0), ...usual.filter((name) => !known.has(name) && last(name) < 0), ...usual.filter((name) => last(name) >= 0)] : usual;
   // Many rows make a map tall, so their boxes get wider until it fills a window.
   let best: Matrix | undefined;
   for (const shape of SHAPES) {
-    best = arranged(sizeOf, hasEmptyCells, { shape, names, members, linksOf, cellOf, counts });
+    best = arranged(sizeOf, hasEmptyCells, { shape, names, members, linksOf, cellOf, counts, before });
     const [width, height] = [Math.max(...best.rows.map((row) => row.width), 1), Math.max(...best.rows.map((row) => row.y + row.height), 1)];
     if (width / height >= WINDOW) break;
   }
   return best ?? { rows: [], columns: [], cells: [], blocks: new Map(), cellOf };
 }
 
-type Parts = { shape: number; names: string[]; members: Map<string, GraphNode[]>; linksOf: Map<string, GraphLink[]>; cellOf: Map<string, string>; counts: Map<string, number> };
+type Parts = { shape: number; names: string[]; members: Map<string, GraphNode[]>; linksOf: Map<string, GraphLink[]>; cellOf: Map<string, string>; counts: Map<string, number>; before: Matrix | undefined };
 
-function arranged(sizeOf: (node: GraphNode) => Size, hasEmptyCells: boolean, { shape, names, members, linksOf, cellOf, counts }: Parts): Matrix {
-  const inside = new Map([...members].map(([id, nodes]) => (
-    [id, layout(nodes.map((node) => ({ id: node.id, ...sizeOf(node) })), linksOf.get(id) ?? [], shape)] as const
-  )));
+function arranged(sizeOf: (node: GraphNode) => Size, hasEmptyCells: boolean, { shape, names, members, linksOf, cellOf, counts, before }: Parts): Matrix {
+  const inside = new Map([...members].map(([id, nodes]) => {
+    const items = nodes.map((node) => ({ id: node.id, ...sizeOf(node) }));
+    const old = before?.inside?.get(id);
+    return [id, (old && keepPlaces(items, old)) ?? layout(items, linksOf.get(id) ?? [], shape)] as const;
+  }));
   const sizes = new Map([...inside].map(([id, boxes]) => {
     const all = [...boxes.values()];
     return [id, {
@@ -120,7 +126,7 @@ function arranged(sizeOf: (node: GraphNode) => Size, hasEmptyCells: boolean, { s
     }
     y += height + GAP;
   }
-  return { rows, columns, cells, blocks, cellOf };
+  return { rows, columns, cells, blocks, cellOf, inside };
 }
 
 /** The links between cells, with how many there are. */

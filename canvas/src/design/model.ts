@@ -1,5 +1,5 @@
 import type { Change, Design, DesignBlock, Graph, GraphNode, LinkKind, NodeKind } from "../api";
-import { flows } from "../flows";
+import { flows, OTHER, SHARED } from "../flows";
 import type { ShownGraph } from "../simplify";
 
 export type DrawnKind = Exclude<NodeKind, "module">;
@@ -38,6 +38,30 @@ export function connect(design: Design, graph: Graph, a: string, b: string): Des
   const link = isForward ? { from: a, to: b, kind } : { from: b, to: a, kind };
   const exists = [...design.links, ...graph.links].some((other) => sameLink(other, link));
   return exists ? design : { ...design, links: [...design.links, link] };
+}
+
+/** Why two blocks cannot be connected, in words that say what to do instead. */
+export function refusal(a: string, b: string): string {
+  const name = (id: string) => id.slice(id.indexOf(":") + 1);
+  const kinds = [kindOf(a), kindOf(b)];
+  if (linkKinds(kinds[0]!, kinds[1]!).length + linkKinds(kinds[1]!, kinds[0]!).length > 0) return "These two are connected already.";
+  if (kinds.every((kind) => kind === "table")) return "Tables have no links on this map. Say in one of them what it keeps about the other.";
+  if (kinds.every((kind) => kind === "page")) return "A page does not hold another page. Connect both to a component that they share.";
+  const [screen, table] = kinds[0] === "table" ? [b, a] : [a, b];
+  return `A screen reaches a table through an endpoint. Connect ${name(screen)} to an endpoint, and the endpoint to ${name(table)}.`;
+}
+
+/** The blocks that are new or different in another version of the design. */
+export function differs(old: Design, now: Design): string[] {
+  const known = new Map(old.blocks.map((block) => [idOf(block), JSON.stringify(block)]));
+  return now.blocks.filter((block) => known.get(idOf(block)) !== JSON.stringify(block)).map(idOf);
+}
+
+/** The row that most of these blocks are in. */
+export function usualRow(rows: ReadonlyMap<string, string>, blocks: string[]): string {
+  const counts = new Map<string, number>();
+  for (const id of blocks) { const row = rows.get(id); if (row && row !== SHARED && row !== OTHER) counts.set(row, (counts.get(row) ?? 0) + 1); }
+  return [...counts].sort(([, a], [, b]) => b - a)[0]?.[0] ?? "";
 }
 
 const EMPTY = { purpose: "", inputs: "", outputs: "", rules: [], acceptance: [], promises: [] };

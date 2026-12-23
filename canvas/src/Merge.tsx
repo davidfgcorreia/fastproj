@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { learn } from "./learned";
 import { fetchMergePlan, type MergePlan, mergeRun, resolveRun, type Run } from "./api";
 
@@ -8,6 +8,8 @@ export function Merge({ run, onChange }: { run: Run; onChange: (run: Run) => voi
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   const { id } = run;
+  const top = useRef<HTMLHeadingElement>(null);
+  useEffect(() => top.current?.scrollIntoView({ block: "nearest" }), [plan]);
   useEffect(() => {
     let isCurrent = true;
     const read = () => fetchMergePlan(id).then(
@@ -27,7 +29,7 @@ export function Merge({ run, onChange }: { run: Run; onChange: (run: Run) => voi
 
   return (
     <>
-      <h3>Your branch</h3>
+      <h3 ref={top}>{plan?.outcome.name === "clean" ? "One more step" : "Your branch"}</h3>
       {plan?.outcome.name === "empty" && <p>No file was changed, so there is nothing to merge.</p>}
       {plan?.outcome.name === "merged" && <><p><b>It is part of <code>{plan.into}</code> now.</b> Your files have the change.</p><p className="quiet">While it is the last commit, you can take it back in a terminal with <code className="name">git revert -m 1 HEAD</code>.</p></>}
       {plan?.outcome.name === "clean" && <>

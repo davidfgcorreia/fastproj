@@ -42,9 +42,9 @@ export function FilesView({ graph, block, showsHealth, onStarted }: { graph: Gra
     setSelection({ type: "node", id });
     setTarget((old) => ({ ids: [id], count: (old?.count ?? 0) + 1 }));
   };
-  useEffect(() => { if (block) goTo(block); }, [block]);
   // The two are pages of their own in the sidebar.
   useEffect(() => { setSelection(undefined); }, [showsHealth]);
+  useEffect(() => { if (block) goTo(block); }, [block, showsHealth]);
   const showAll = () => {
     setSelection(undefined);
     setTarget((old) => ({ ids: graph.nodes.map(({ id }) => id), count: (old?.count ?? 0) + 1 }));
@@ -88,7 +88,7 @@ export function FilesView({ graph, block, showsHealth, onStarted }: { graph: Gra
           <button className="action" onClick={showAll}>Whole project</button>
         </div>
         {graph.nodes.length > 0
-          ? <MapCanvas name="files" graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} marked={marked} heat={heat} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
+          ? <MapCanvas key={String(showsHealth)} name={showsHealth ? "health" : "files"} graph={graph} drawn={NO_PICTURES} live={live} selection={selection} onSelect={setSelection} target={target} marked={marked} heat={heat} arrange={folderMap} onArea={(area) => setSelection({ type: "area", ...area })} />
           : <p className="message">No source files found.</p>}
       </section>
       <aside key={selection && JSON.stringify([selection.type, file?.id, area?.id])}>

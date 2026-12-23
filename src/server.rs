@@ -221,6 +221,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/features/{id}", get(show_feature).put(redesign).delete(delete_feature))
         .route("/api/features/{id}/chat", post(say))
         .route("/api/features/{id}/retry", post(retry))
+        .route("/api/features/{id}/stop", post(stop_thinking))
         .route("/api/features/{id}/mockups", post(draw_mockup))
         .route("/api/features/{id}/mockups/{file}", get(mockup))
         .route("/api/features/{id}/tickets", post(create_tickets).put(write_ticket).delete(unplan))
@@ -1159,6 +1160,14 @@ async fn say(
     let view = project.features.view(&id)?;
     in_background(&project, move |features| features.think(&id));
     Ok(Json(view))
+}
+
+async fn stop_thinking(
+    State(project): State<Arc<Project>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<View>, Failure> {
+    project.features.stop(&id)?;
+    Ok(Json(project.features.view(&id)?))
 }
 
 async fn retry(State(project): State<Arc<Project>>, UrlPath(id): UrlPath<String>) -> Result<Json<View>, Failure> {

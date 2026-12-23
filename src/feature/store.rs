@@ -32,6 +32,8 @@ pub struct Features {
     pub(super) runs: Arc<Runs>,
     /// What Claude is doing for a feature right now.
     busy: Mutex<BTreeMap<String, Task>>,
+    /// Features for which the user does not want to wait for Claude any more.
+    stopped: Mutex<BTreeSet<String>>,
     /// Features whose tickets are being given out.
     pub(super) driven: Mutex<BTreeSet<String>>,
     writer: Mutex<()>,
@@ -80,6 +82,7 @@ impl Features {
             dir,
             runs,
             busy: Mutex::default(),
+            stopped: Mutex::default(),
             driven: Mutex::default(),
             writer: Mutex::default(),
             turns: Mutex::default(),
@@ -216,7 +219,19 @@ impl Features {
 
     fn start(&self, id: &str, task: Task) -> Result<()> {
         ensure!(lock(&self.busy).insert(id.to_owned(), task).is_none(), "wait until Claude has answered");
+        lock(&self.stopped).remove(id);
         Ok(())
+    }
+
+    /// Ends what Claude does for the feature right now. What the user said stays, and can be sent again.
+    pub fn stop(&self, id: &str) -> Result<()> {
+        ensure!(lock(&self.busy).contains_key(id), "Claude is not working on this right now");
+        lock(&self.stopped).insert(id.to_owned());
+        Ok(())
+    }
+
+    fn is_stopped(&self, id: &str) -> bool {
+        lock(&self.stopped).contains(id)
     }
 
     /// Adds what the user says. `think` has to follow.
@@ -248,7 +263,9 @@ impl Features {
             let feature = self.get(id)?;
             let analysis = analyze(&self.root)?;
             let Idea { reply, questions, design, redraw, cost_usd } =
-                assistant::talk(&self.root, &analysis.architecture, &feature.design, &feature.chat)?;
+                assistant::talk(&self.root, &analysis.architecture, &feature.design, &feature.chat, &|| {
+                    self.is_stopped(id)
+                })?;
             self.update(id, |feature| {
                 feature.cost_usd += cost_usd;
                 feature.chat.push(Message { is_user: false, text: reply, about: None, questions });
@@ -273,7 +290,8 @@ impl Features {
         match result {
             Ok(value) => Ok(Some(value)),
             Err(error) => self.update(id, |feature| {
-                feature.problem = Some(format!("{error:#}"));
+                feature.problem =
+                    Some(if self.is_stopped(id) { "You stopped it.".to_owned() } else { format!("{error:#}") });
                 Ok(None)
             }),
         }
@@ -369,7 +387,8 @@ impl Features {
         let _busy = Busy(self, id);
         let work = || -> Result<()> {
             let feature = self.get(id)?;
-            let (tickets, agreements, cost) = assistant::split(&self.root, &feature.design, &feature.chat)?;
+            let (tickets, agreements, cost) =
+                assistant::split(&self.root, &feature.design, &feature.chat, &|| self.is_stopped(id))?;
             check_plan(&feature.design, &tickets).context("the tickets do not fit the design, try again")?;
             self.update(id, |feature| {
                 feature.cost_usd += cost;

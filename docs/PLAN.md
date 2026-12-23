@@ -199,4 +199,11 @@ What changed because of it:
 - A feature has a bar with its four stages, the next step and its cost. The map shows only its own blocks, Ctrl+Z takes back a change, and tickets are shown in the order in which they are built.
 - An agent that finds that everything is there already is no longer sent back to change something. The user decides.
 
-Known gaps: blocks cannot be moved by hand, and a request whose address is put together while the app runs is missing on the map.
+Four new agents then used the changed version in the same way. Most pages did better, and they found what was still wrong:
+
+- *Ready to accept* was green although nobody had seen the changed page, or most tests had never run. A verdict now says *Nobody has seen it yet* with the pages, or *Hardly tested* with the number of tests, and offers to set up signing in.
+- *Follow the data* told the wrong story when a request was missing on the map. Addresses that are chosen before the request, such as `fetch(to.url, { method: to.method })`, are found now. When nothing at the end of a way fits the name of the block, the panel says so and offers to ask Claude.
+- The design page moved blocks by itself. Blocks now stay where they are, a new one goes to the row the user looks at, and its row can be chosen. What Claude changed is marked. A link that cannot be says why, Claude can be stopped, there is a redo, and tickets have a likely price from what earlier tasks have cost.
+- *Review code* did not say that a branch had been reviewed already.
+
+Known gaps: a block can be put in another row, but not dragged to a place of its own. A request whose address comes from another file or function is missing on the map. *No test* does not know tests that only talk to the running app.

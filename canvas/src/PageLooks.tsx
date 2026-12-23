@@ -171,7 +171,7 @@ export function CoverLook({ runId, page, index, onTry }: { runId: string; page: 
           <input type="range" min={0} max={100} value={at} aria-label="How much of the version from before shows" onChange={(event) => setAt(Number(event.target.value))} />
         </>}
       </div>
-      <figcaption><span>{page.path}{!hasBefore && ", a new page"}{before.url && ". Drag to compare."}</span>{onTry && <button className="action" onClick={onTry}>Try it live</button>}</figcaption>
+      <figcaption><span>{page.path}{page.before.result === "absent" && ", a new page"}{before.url && ". Drag to compare."}</span>{onTry && <button className="action" onClick={onTry}>Try it live</button>}</figcaption>
     </figure>
   );
 }
