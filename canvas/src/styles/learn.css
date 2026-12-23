@@ -160,3 +160,50 @@
 .first-files small { color: var(--muted); }
 .group { border-top: 1px solid var(--line); padding: 8px 0; }
 .group summary b { font-weight: 560; }
+
+/* While an agent works */
+.how-far { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 12px; padding: 0; list-style: none; }
+.how-far li { padding-top: 9px; border-top: 4px solid var(--line); color: var(--muted); font-size: 13px; font-weight: 560; }
+.how-far li[data-at="done"] { border-color: var(--added); }
+.how-far li[data-at="now"] { border-color: var(--focus); color: var(--ink); }
+.now-doing { display: flex; align-items: baseline; gap: 9px; margin: 14px 0 8px; font-weight: 600; overflow-wrap: anywhere; }
+.now-doing::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--focus); animation: pulse 1.6s ease-in-out infinite; }
+.working blockquote { margin: 8px 0 14px; padding: 10px 14px; border-radius: var(--round-large); background: var(--sunken); overflow-wrap: anywhere; }
+
+/* The safety net */
+.stops summary { display: flex; align-items: center; gap: 12px; }
+.stops summary > .icon { width: 20px; height: 20px; color: var(--removed); }
+.stops details > :is(p, pre) { margin-left: 44px; }
+.net small { display: block; color: var(--muted); font-weight: 420; }
+.comparison.net thead th { padding-left: 16px; color: var(--muted); font-size: 13px; font-weight: 560; }
+.comparison.net tr > :first-child { width: 38%; }
+.comparison.net tbody th { color: var(--ink); font-weight: 560; }
+.comparison.net tr > :last-child { width: 170px; }
+.net .caught { color: var(--added); font-weight: 600; }
+
+/* Pages from the slowest to the fastest */
+.now { margin: 12px 0; padding: 0; list-style: none; }
+.now li { display: grid; grid-template-columns: minmax(110px, 190px) minmax(0, 1fr) 74px auto; align-items: center; gap: 2px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.now b { overflow-wrap: anywhere; }
+.now strong { text-align: right; }
+.page .row > h2 { margin-bottom: 0; }
+.page .row:has(> h2) { align-items: end; margin-bottom: 10px; }
+.now small { grid-column: 2 / -1; color: var(--muted); }
+.now form { grid-column: 1 / -1; }
+.bar-of { position: relative; height: 14px; }
+.bar-of i { position: absolute; inset: 0 auto 0 0; min-width: 3px; border-radius: 3px; background: color-mix(in oklab, var(--focus) 55%, var(--surface)); }
+.bar-of u { position: absolute; top: 50%; height: 2px; margin-top: -1px; background: var(--ink); opacity: 0.55; }
+.now [data-feel="noticeable"] .bar-of i { background: var(--changed-badge); }
+.now [data-feel="slow"] .bar-of i { background: var(--removed); }
+.now [data-feel="noticeable"] strong { color: var(--changed); }
+.now [data-feel="slow"] strong { color: var(--removed); }
+.elsewhere { margin-top: 32px; }
+.elsewhere .link { color: var(--focus); }
+
+/* Only the task that comes first has a picture */
+.task-card[data-small="true"] button { grid-template-columns: minmax(0, 1fr) auto; padding: 11px 18px 11px 16px; }
+.task-card[data-small="true"] .says { grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; }
+.task-card[data-small="true"] .says > .why { grid-column: 1 / -1; -webkit-line-clamp: 1; }
+.task-card[data-small="true"] .says > small { grid-area: 1 / 2; }
+.task-card[data-small="true"] .verdict-line { grid-column: 1 / -1; }
+.task-card em { color: var(--muted); font-style: normal; font-weight: 460; }

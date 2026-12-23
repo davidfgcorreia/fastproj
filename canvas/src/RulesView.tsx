@@ -1,4 +1,5 @@
 import { Intro } from "./Intro";
+import { NetTabs } from "./NetTabs";
 import { type FormEvent, useEffect, useState } from "react";
 import { declineRule, fetchRules, learnRules, type Rule, type Run, type RulesReply, saveRules } from "./api";
 import { Source } from "./Source";
@@ -84,6 +85,7 @@ export function RulesView({ onStarted }: { onStarted: (run: Run) => void }) {
   );
   return (
     <main className="page">
+      <NetTabs at="rules" />
       <Intro scene="rules" title="What agents must never do" steps={[["Add a rule", "fastproj suggests those that your code already keeps."], ["Every agent is told", "From the next task on."], ["Broken means back", "Work that breaks a rule goes back to the agent before you see it. Old code does not count."]]}>
         Such as: pages never use the database directly. You say it once, and nobody has to remember it.
       </Intro>
@@ -109,7 +111,7 @@ export function RulesView({ onStarted }: { onStarted: (run: Run) => void }) {
       })}</ul>
       {reply && reply.suggestions.length > 0 && <>
         <h2>Your code already keeps to these</h2>
-        <p className="quiet">Add the ones that should stay that way.</p>
+        <div className="row"><p className="quiet">Add the ones that should stay that way.</p>{reply.suggestions.length > 1 && <button className="action" disabled={isBusy} onClick={() => take(saveRules([...rules, ...reply.suggestions.map(({ rule }) => rule)]))}>Add all {reply.suggestions.length}</button>}</div>
         <ul className="requests">{reply.suggestions.map(({ rule, why }) => (
           <li key={rule.name} className="row">
             <span><b>{rule.name}</b><small>{why}</small></span>

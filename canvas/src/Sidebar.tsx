@@ -4,24 +4,20 @@ import { go, type Route } from "./route";
 
 type Page = { name: string; icon: IconName; to: Route; /** What it is for, for who points at it. */ about: string; isHere: (route: Route) => boolean };
 const on = (...types: Route["type"][]) => ({ type }: Route) => types.includes(type);
-const inFiles = (isHealth: boolean) => (route: Route) => route.type === "repo" && route.view === "modules" && (route.showsHealth ?? false) === isHealth;
 /** In the order in which work goes: find out, make, check. */
 const PAGES: { name?: string; pages: Page[] }[] = [
-  { pages: [{ name: "Home", icon: "home", to: { type: "home" }, about: "Start something, and see what waits for you", isHere: on("home") }] },
+  { pages: [{ name: "Home", icon: "home", to: { type: "home" }, about: "Start something, and see what waits for you", isHere: on("home", "attempts") }] },
   { name: "Understand", pages: [
     { name: "Architecture", icon: "map", to: { type: "repo", view: "architecture" }, about: "Your app as a map, from its pages to its data", isHere: (route) => route.type === "repo" && route.view === "architecture" },
-    { name: "Files", icon: "folder", to: { type: "repo", view: "modules" }, about: "Your folders, and which use which", isHere: inFiles(false) },
-    { name: "Code health", icon: "health", to: { type: "repo", view: "modules", showsHealth: true }, about: "Where a mistake is most likely, and what to do about it", isHere: inFiles(true) },
+    { name: "Files", icon: "folder", to: { type: "repo", view: "modules" }, about: "Your folders, and where a mistake is most likely", isHere: (route) => route.type === "repo" && route.view === "modules" },
   ] },
   { name: "Build", pages: [
     { name: "Design a feature", icon: "design", to: { type: "design", id: undefined }, about: "Draw it on the map with Claude, then agents build it", isHere: on("design") },
-    { name: "Compare ways", icon: "attempts", to: { type: "attempts", id: undefined }, about: "Several agents try the same, and you keep the best", isHere: on("attempts") },
   ] },
   { name: "Check", pages: [
     { name: "Review", icon: "review", to: { type: "pulls" }, about: "See what a change does before you keep it", isHere: on("pulls", "run") },
-    { name: "Speed", icon: "speed", to: { type: "speed" }, about: "Which commit made a page slower", isHere: on("speed") },
-    { name: "Proofs", icon: "proven", to: { type: "promises" }, about: "What is true for every possible input", isHere: on("promises") },
-    { name: "Rules", icon: "rules", to: { type: "rules" }, about: "What agents must never do in your code", isHere: on("rules") },
+    { name: "Speed", icon: "speed", to: { type: "speed" }, about: "How fast your pages are, and what made them slower", isHere: on("speed") },
+    { name: "Safety net", icon: "proven", to: { type: "net" }, about: "What is checked on every change, and what it has stopped", isHere: on("net", "rules", "promises") },
   ] },
   { pages: [{ name: "Setup", icon: "setup", to: { type: "setup" }, about: "How your app is started, for live pages and demos", isHere: on("setup") }] },
 ];

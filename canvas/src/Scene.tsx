@@ -50,6 +50,11 @@ const SCENES = {
     <g className="grid">{Array.from({ length: 65 }, (_, index) => <circle key={index} cx={26 + (index % 13) * 12} cy={36 + Math.floor(index / 13) * 12} r="3" style={{ animationDelay: `${(index % 13) * 45}ms` }} />)}</g>
     <path className="shield" d="M222 28 200 37v17c0 14 9 24 22 30 13-6 22-16 22-30V37z" /><path className="shield-tick" d="m212 55 7 7 13-14" />
   </>,
+  net: <>
+    <path className="flow" d="M62 60h38M166 60h38" /><path className="flow wrong" d="M118 86c0 22-78 26-78-6" />
+    <Box x={16} y={45} kind="component" /><path className="shield" d="M133 24 106 35v21c0 17 11 29 27 36 16-7 27-19 27-36V35z" /><path className="shield-tick" d="m121 57 9 9 16-17" />
+    <Box x={204} y={45} kind="page" /><Tick x={250} y={45} /><Cross x={80} y={103} />
+  </>,
   rules: <>
     <path className="flow" d="M72 40h40M158 40h40" /><path className="flow wrong" d="M50 58c0 46 170 46 170 4" />
     <Box x={26} y={25} kind="page" /><Box x={112} y={25} kind="endpoint" /><Box x={198} y={25} kind="table" /><Cross x={135} y={91} />

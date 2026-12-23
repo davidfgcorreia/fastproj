@@ -89,7 +89,7 @@ function Comparison({ group: { title, runs, kept }, onStarted, onChange }: { gro
   };
   return (
     <main className="page wide">
-      <p><button className="action" onClick={() => go({ type: "attempts", id: undefined })}>All attempts</button></p>
+      <p><button className="action" onClick={() => go({ type: "attempts", id: undefined })}>All comparisons</button></p>
       <h1>{title}</h1>
       {rounds ? <>
         <p>{stateOf()} {best ? `Round ${best.attempt?.number} is the best so far, and has everything that helped before it.` : "Nothing better was found yet."}</p>
@@ -135,10 +135,10 @@ function Comparison({ group: { title, runs, kept }, onStarted, onChange }: { gro
   );
 }
 
-export function AttemptsView({ runs, id, onStarted, onChange }: { runs: Run[]; id: string | undefined; onStarted: (runs: Run[]) => void; onChange: (run: Run) => void }) {
+export function AttemptsView({ runs, id, isNumber, onStarted, onChange }: { runs: Run[]; id: string | undefined; isNumber: boolean; onStarted: (runs: Run[]) => void; onChange: (run: Run) => void }) {
   const groups = useMemo(() => groupsOf(runs), [runs]);
   const group = groups.find((group) => group.id === id);
-  const [isOptimising, setIsOptimising] = useState(false);
+  const [isOptimising, setIsOptimising] = useState(isNumber);
   if (group) return <Comparison key={group.id} group={group} onStarted={onStarted} onChange={onChange} />;
   return (
     <main className="page">

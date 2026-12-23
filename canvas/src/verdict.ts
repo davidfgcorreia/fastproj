@@ -27,7 +27,7 @@ export function plainCheck({ name }: Pick<CheckResult, "name">): string {
   const where = /\(([^)]+)\)$/.exec(name)?.[1];
   const place = where ? ` in ${where}` : "";
   if (/\b(eslint|biome|ruff|clippy|lint|prettier|fmt|format)\b/.test(name)) return `The code style check fails${place}`;
-  if (/\b(tsc|mypy|pyright|typecheck|type-check|ty)\b/.test(name)) return `The types do not fit${place}`;
+  if (/\b(tsc|mypy|pyright|typecheck|type-check|check-types|ty)\b/.test(name)) return `The types do not fit${place}`;
   if (/\b(pytest|test|tests|vitest|jest|playwright)\b/.test(name)) return `Tests fail${place}`;
   if (/\bbuild\b/.test(name)) return `It does not build${place}`;
   return `This check fails: ${name}`;
@@ -37,6 +37,16 @@ export function plainCheck({ name }: Pick<CheckResult, "name">): string {
 export function testsIn({ output }: Pick<CheckResult, "output">): { passed: number; failed: number; lost: number } {
   const last = (pattern: RegExp) => Number([...output.matchAll(pattern)].at(-1)?.[1] ?? 0);
   return { passed: last(/(\d+) passed/g), failed: last(/(\d+) failed/g), lost: last(/(\d+) did not run/g) };
+}
+
+/** The first test that a change broke, and how many more, when the output names them. */
+export function brokenTest({ name, output }: Pick<CheckResult, "name" | "output">): string | undefined {
+  const list = /These tests passed before:\n((?:.+\n?)+)/.exec(output)?.[1]?.trim().split("\n") ?? [];
+  // The place comes first and the words of the test last: `[chromium] › tests/items.spec.ts › Tags › Shows them`.
+  const first = list[0]?.split(/ › |::| > /).at(-1)?.trim();
+  if (!first) return undefined;
+  const where = /\(([^)]+)\)$/.exec(name)?.[1];
+  return `The test “${first}” fails now${where ? ` in ${where}` : ""}${list.length > 1 ? `, and ${plural(list.length - 1, "more test")}` : ""}`;
 }
 
 /** The words of a computer, for a person. */
@@ -66,7 +76,7 @@ export function verdictOf(run: Run): Verdict {
   if (lost > 0 && broken.every(({ name }) => plainCheck({ name }).startsWith("Tests fail"))) {
     return { tone: broken.length > 0 ? "bad" : "look", title: "Hardly tested", why: `${plural(lost, "test")} never ran, because something before them failed${broken.length > 0 ? "" : ", also without this change"}. Try it live before you decide.`, next: broken.length > 0 ? "ask" : "read", rank: 2 };
   }
-  if (broken[0]) return { tone: "bad", title: "Do not accept it yet", why: `${plainCheck(broken[0])}${broken.length > 1 ? `, and ${plural(broken.length - 1, "more check")}` : ""}`, next: "ask", rank: 1 };
+  if (broken[0]) return { tone: "bad", title: "Do not accept it yet", why: `${brokenTest(broken[0]) ?? plainCheck(broken[0])}${broken.length > 1 ? `, and ${plural(broken.length - 1, "more check")}` : ""}`, next: "ask", rank: 1 };
   if (failed[0]) return { tone: "look", title: "You have to decide", why: plainCheck(failed[0]), next: "read", rank: 2 };
   if (digest?.is_unread) return { tone: "look", title: "Nobody has reviewed it", why: "The checks pass, but the review did not work. Read the change yourself, or check it again.", next: "read", rank: 3 };
   const risks = digest?.risks ?? 0;

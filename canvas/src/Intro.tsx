@@ -5,13 +5,14 @@ const KEY = "fastproj-known-pages";
 const known = () => new Set((localStorage.getItem(KEY) ?? "").split(" "));
 
 /** What a page is for and how it goes, until the user knows it. */
-export function Intro({ scene, title, children, steps, note }: { scene: SceneName; title: string; children: ReactNode; /** What happens, in order. */ steps: [string, string][]; note?: ReactNode }) {
-  const [isOpen, setIsOpen] = useState(() => !known().has(scene));
+export function Intro({ scene, title, children, steps, note, isShort = false }: { /** The page has something to show, which matters more. */ isShort?: boolean; scene: SceneName; title: string; children: ReactNode; /** What happens, in order. */ steps: [string, string][]; note?: ReactNode }) {
+  const [choice, setChoice] = useState<boolean | undefined>(() => (known().has(scene) ? false : undefined));
+  const isOpen = choice ?? !isShort;
   const toggle = () => {
     const pages = known();
     if (isOpen) pages.add(scene); else pages.delete(scene);
     localStorage.setItem(KEY, [...pages].join(" ").trim());
-    setIsOpen(!isOpen);
+    setChoice(!isOpen);
   };
   return (
     <div className="intro" data-open={isOpen}>

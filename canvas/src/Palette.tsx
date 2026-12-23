@@ -13,11 +13,12 @@ const PLACES: { name: string; note: string; icon: IconName; to: Route }[] = [
   { name: "Architecture", note: "The map of your app", icon: "map", to: { type: "repo", view: "architecture" } },
   { name: "Design a feature", note: "Draw it on the map with Claude", icon: "changed", to: { type: "design", id: undefined } },
   { name: "Ask a question", note: "About how the project works", icon: "map", to: { type: "repo", view: "architecture", ask: "" } },
-  { name: "Code health", note: "Risky files, missing tests, what to fix first", icon: "health", to: { type: "repo", view: "modules", showsHealth: true } },
-  { name: "Files", note: "Your folders, and which use which", icon: "folder", to: { type: "repo", view: "modules" } },
+  { name: "Files", note: "Your folders, risky files and missing tests", icon: "folder", to: { type: "repo", view: "modules" } },
   { name: "Review code", note: "A branch, open changes or a pull request", icon: "review", to: { type: "pulls" } },
   { name: "Compare ways", note: "Several agents try the same task", icon: "attempts", to: { type: "attempts", id: undefined } },
-  { name: "Speed", note: "How fast your pages were, and what changed it", icon: "speed", to: { type: "speed" } },
+  { name: "Speed", note: "How fast your pages are, and what changed it", icon: "speed", to: { type: "speed" } },
+  { name: "Improve a number", note: "An agent tries round after round", icon: "attempts", to: { type: "attempts", id: undefined, isNumber: true } },
+  { name: "Safety net", note: "What is checked on every change, and what it stopped", icon: "proven", to: { type: "net" } },
   { name: "Proofs", note: "What is true for every possible input", icon: "proven", to: { type: "promises" } },
   { name: "Rules", note: "What must stay true in your code", icon: "rules", to: { type: "rules" } },
   { name: "Setup", note: "How your app is started", icon: "setup", to: { type: "setup" } },
@@ -32,7 +33,7 @@ export function Palette({ graph, files, tasks, onClose }: { graph: Graph | undef
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   const everything = useMemo<Entry[]>(() => [
-    ...(tasks ?? []).map((task) => ({ key: `task ${task.id}`, name: task.title, note: task.note, icon: "review" as const, run: () => go(task.route) })),
+    ...(tasks ?? []).map((task) => ({ key: `task ${task.id}`, name: task.title, note: task.moment ? `${task.moment}. ${task.note}` : task.note, icon: "review" as const, run: () => go(task.route) })),
     ...PLACES.map(({ to, ...place }) => ({ key: `place ${place.name}`, ...place, run: () => go(to) })),
     ...(graph?.nodes ?? []).map((node) => ({ key: node.id, name: node.label, note: node.location.file, kind: node.kind, run: () => go({ type: "repo", view: "architecture", block: node.id }) })),
     ...(files?.nodes ?? []).map((node) => ({ key: node.id, name: node.label.split("/").at(-1) ?? node.label, note: node.label, icon: "folder" as const, run: () => go({ type: "repo", view: "modules", block: node.id }) })),

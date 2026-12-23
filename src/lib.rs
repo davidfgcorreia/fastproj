@@ -20,6 +20,7 @@ pub mod job;
 pub mod learn;
 pub mod local;
 pub mod mistakes;
+pub mod net;
 pub mod point;
 pub mod preview;
 pub mod progress;

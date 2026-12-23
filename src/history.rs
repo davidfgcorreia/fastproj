@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -28,6 +28,8 @@ const SPREAD: usize = 6;
 /// Commits that one search measures at most. Each one installs what it needs and starts the app.
 const MOST: usize = 14;
 pub const MOST_PAGES: usize = 4;
+/// Pages to measure in one commit.
+const MOST_AT_ONCE: usize = 12;
 pub const MOST_COMMITS: usize = 200;
 /// Nobody notices less, and a busy computer easily causes it.
 const NOTICEABLE_MS: f64 = 20.0;
@@ -102,6 +104,15 @@ impl History {
         Ok(fs::write(data.join(FILE), serde_json::to_vec(self)?)?)
     }
 
+    /// Adds what was measured to what is known about a commit.
+    fn keep(data: &Path, commit: &str, point: Point) -> Result<()> {
+        let mut history = Self::read(data);
+        let old = history.points.remove(commit).unwrap_or_default();
+        let pages = old.pages.into_iter().chain(point.pages).collect();
+        history.points.insert(commit.to_owned(), Point { pages, ..point });
+        history.save(data)
+    }
+
     /// What to do next to find out where the speed of `pages` changed.
     fn next(&self, commits: &[Commit], pages: &[String], left: usize) -> Option<Next> {
         let is_known = |commit: &Commit| {
@@ -156,10 +167,28 @@ fn is_apart(before: &Speed, after: &Speed) -> bool {
     is_slower(before, after) || is_slower(after, before) || code
 }
 
+/// Measures pages in one commit, whatever is known already. One start of the app is enough for many of them.
+fn look(root: &Path, data: &Path, demo: Option<&Demo>, pages: &[String], commit: &Commit, job: &Job) -> Result<()> {
+    ensure!((1..=MOST_AT_ONCE).contains(&pages.len()), "choose one to {MOST_AT_ONCE} pages");
+    let toml = fs::read_to_string(root.join(config::FILE)).context("there is no fastproj.toml yet")?;
+    let folder = data.join("speed");
+    job.say(format!("Opening {} pages, several times each", pages.len()));
+    let point = Lab { root, folder: &folder, toml: &toml, demo, pages }.measure(&commit.id);
+    worktree::clear_checkouts(root, &folder, &|_| false);
+    if let Some(problem) = point.problem {
+        bail!(problem);
+    }
+    History::keep(data, &commit.id, point)
+}
+
 /// Measures commits until it is clear which ones changed the speed. Everything is kept as soon as it is known.
 pub fn search(root: &Path, data: &Path, demo: Option<&Demo>, pages: &[String], most: usize, job: &Job) -> Result<()> {
-    ensure!((1..=MOST_PAGES).contains(&pages.len()), "choose one to {MOST_PAGES} pages");
     let commits = commits(root, most)?;
+    if most == 1 {
+        let last = commits.last().context("there is no commit yet")?;
+        return look(root, data, demo, pages, last, job);
+    }
+    ensure!((1..=MOST_PAGES).contains(&pages.len()), "choose one to {MOST_PAGES} pages");
     ensure!(commits.len() > 1, "there is only one commit, so there is nothing to compare");
     let toml = fs::read_to_string(root.join(config::FILE)).context("there is no fastproj.toml yet")?;
     let folder = data.join("speed");
@@ -171,11 +200,7 @@ pub fn search(root: &Path, data: &Path, demo: Option<&Demo>, pages: &[String], m
                 looks += 1;
                 job.say(format!("Measuring “{}”", commits[place].subject));
                 let point = lab.measure(&commits[place].id);
-                let mut history = History::read(data);
-                let old = history.points.remove(&commits[place].id).unwrap_or_default();
-                let pages = old.pages.into_iter().chain(point.pages).collect();
-                history.points.insert(commits[place].id.clone(), Point { pages, ..point });
-                history.save(data)?;
+                History::keep(data, &commits[place].id, point)?;
             }
             Next::Compare(from, to) => {
                 job.say(format!("Making sure that it was “{}”", commits[to].subject));

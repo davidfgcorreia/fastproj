@@ -207,3 +207,24 @@ Four new agents then used the changed version in the same way. Most pages did be
 - *Review code* did not say that a branch had been reviewed already.
 
 Known gaps: a block can be put in another row, but not dragged to a place of its own. A request whose address comes from another file or function is missing on the map. *No test* does not know tests that only talk to the running app.
+
+## Every page needs a reason (asked for on 2026-12-23)
+
+Each page was held against three questions: which question of the developer does it answer, does it answer it without being asked, and would anybody miss it?
+
+| Page | The question it answers | What was done |
+|---|---|---|
+| Home | What do I want, and what waits for me? | Kept. Only the first task has a picture. What was typed, the model and the limit stay. |
+| Architecture | How does it hang together? | Kept. |
+| Files | Where is a mistake most likely? | *Code health* was the same map, so the two are one page. The plain map answered nothing. |
+| Design a feature | What will be built? | Kept. |
+| Compare ways | None of its own. It is a way to begin. | Left the sidebar. *Home* offers it, and *Speed* leads to *Improve a number*. |
+| Review | May I keep this? | Kept. A test that broke is called by its name. While an agent works it says what it is doing, how far it is and what this usually costs, and the map shows what it changes. |
+| Speed | Which page is slow today? | Began with an empty form, although every check of a task had measured pages. It now begins with those numbers, the slowest first, and measures all pages of the last commit in one go. |
+| Rules, Proofs | What can no longer go wrong? | Two rare pages about one thing. They are part of *Safety net*. |
+| Safety net (new) | Can I trust what comes back? | Shows what the checks and the reviewer stopped, what runs on every change, and which parts of the project nothing checks. |
+| Setup | How does my app start? | Kept, as the last one. |
+
+The sidebar went from eleven pages to eight. All old addresses still work.
+
+*Safety net* counts a check once for each task, however often it sent the agent back. It reads this from the record of each task, so it knows what happened before the page existed. A problem in the environment of a test counts as well, because nothing can tell it from a real one.

@@ -13,6 +13,7 @@ import { ReviewStart } from "./ReviewStart";
 import { useNews } from "./news";
 import { useRuns } from "./runs";
 import { Setup } from "./Setup";
+import { NetView } from "./NetView";
 import { PromisesView } from "./PromisesView";
 import { RulesView } from "./RulesView";
 import { RunView } from "./RunView";
@@ -29,9 +30,9 @@ function Search(props: Omit<ComponentProps<typeof Palette>, "files">) {
   return <Palette {...props} files={useCode("modules").graph} />;
 }
 
-function Files({ block, showsHealth, onStarted }: { block: string | undefined; showsHealth: boolean; onStarted: (run: Run) => void }) {
+function Files({ block, onStarted }: { block: string | undefined; onStarted: (run: Run) => void }) {
   const { graph, error } = useCode("modules");
-  if (graph) return <FilesView graph={graph} block={block} showsHealth={showsHealth} onStarted={onStarted} />;
+  if (graph) return <FilesView graph={graph} block={block} onStarted={onStarted} />;
   return error ? <main className="message"><h1>Could not read the code</h1><pre>{error}</pre></main> : <Reading />;
 }
 
@@ -65,15 +66,16 @@ export function App() {
       {route.type === "home" && <Home graph={graph} tasks={tasks} store={features} onStarted={started} />}
       {needsGraph && !graph && (error ? <main className="message"><h1>Could not read the code</h1><pre>{error}</pre></main> : <Reading />)}
       {graph && route.type === "repo" && route.view === "architecture" && <ArchitectureView graph={graph} block={route.block} isTour={route.isTour ?? false} isExample={route.isExample ?? false} ask={route.ask} onStarted={started} />}
-      {route.type === "repo" && route.view === "modules" && <Files block={route.block} showsHealth={route.showsHealth ?? false} onStarted={started} />}
+      {route.type === "repo" && route.view === "modules" && <Files block={route.block} onStarted={started} />}
       {graph && route.type === "design" && <DesignView graph={graph} runs={runs ?? []} store={features} id={route.id} />}
       {route.type === "pulls" && <ReviewStart runs={runs ?? []} onStarted={started} />}
       {route.type === "speed" && <SpeedView onStarted={started} />}
+      {route.type === "net" && <NetView onStarted={started} />}
       {route.type === "promises" && <PromisesView onStarted={started} />}
       {route.type === "rules" && <RulesView onStarted={started} />}
-      {route.type === "attempts" && runs && <AttemptsView runs={runs} id={route.id} onStarted={(started) => { started.forEach(replace); const group = started[0]?.attempt?.group; if (group) go({ type: "attempts", id: group }); }} onChange={replace} />}
+      {route.type === "attempts" && runs && <AttemptsView key={String(route.isNumber)} runs={runs} id={route.id} isNumber={route.isNumber ?? false} onStarted={(started) => { started.forEach(replace); const group = started[0]?.attempt?.group; if (group) go({ type: "attempts", id: group }); }} onChange={replace} />}
       {route.type === "setup" && <Setup />}
-      {graph && run && <RunView key={run.id} run={run} repoGraph={graph} onChange={replace} onDeleted={(id) => { remove(id); go({ type: "pulls" }); }} />}
+      {graph && run && <RunView key={run.id} run={run} runs={runs ?? []} repoGraph={graph} onChange={replace} onDeleted={(id) => { remove(id); go({ type: "pulls" }); }} />}
       {route.type === "run" && !run && (
         <main className="message"><p>{runs ? "There is no run at this address." : "Reading the runs…"}</p></main>
       )}

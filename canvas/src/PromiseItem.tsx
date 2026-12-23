@@ -89,7 +89,7 @@ export function BlockPromises({ places }: { places: { file: string; line: number
     <>
       <h3>Promises</h3>
       <ul className="promises">{own.map((known) => <li key={known.id}><p>{known.says}</p><Verdict proof={known.proof} isCurrent={known.is_current} /></li>)}</ul>
-      <p><button className="action" onClick={() => go({ type: "promises" })}>Open Promises</button></p>
+      <p><button className="action" onClick={() => go({ type: "promises" })}>See all proofs</button></p>
     </>
   );
 }

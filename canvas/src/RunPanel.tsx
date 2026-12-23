@@ -12,7 +12,7 @@ import { Obstacles } from "./Obstacles";
 import { PageLooks } from "./PageLooks";
 import { relative } from "./paths";
 import { ReachList } from "./Reach";
-import { Progress } from "./Progress";
+import { Working } from "./Working";
 import { Prose } from "./Prose";
 import { Team } from "./Team";
 import { isInProgress } from "./states";
@@ -86,11 +86,13 @@ function DeleteRun({ run, onDeleted }: { run: Run; onDeleted: (id: string) => vo
   );
 }
 
-export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock, tables }: {
+export function RunPanel({ onTry, isOnlyNew, run, usual, notes, files, reached, activity, results, onResults, onChange, onDeleted, onOpenFile, onOpenBlock, tables }: {
   onTry: ((path: string) => void) | undefined;
   /** `files` only has what is new. */
   isOnlyNew: boolean;
   run: Run;
+  /** What a task usually costs here. */
+  usual: string | undefined;
   notes: Notes | undefined;
   files: FileDiff[] | undefined;
   reached: Reached[];
@@ -108,11 +110,21 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
   const open = run.checks.filter(({ passed }) => !passed);
   const passed = run.checks.filter((check) => check.passed);
   const list = (checks: CheckResult[]) => <ul className="checks">{checks.map((check) => <Check key={check.name} check={check} workspace={workspace} />)}</ul>;
+  if (isInProgress(run)) return (
+    <>
+      <h2>{run.design.title}</h2>
+      <Working run={run} items={activity.items} usual={usual} />
+      <Team items={activity.items} workspace={workspace} isRunning />
+      {run.design.goal && <details><summary>What was asked for</summary><p className="goal text"><Prose text={run.design.goal.replace(/^## /gm, "")} /></p></details>}
+      {activity.error && <p role="alert">{activity.error}</p>}
+      <h3>Everything it did, newest first</h3>
+      <ActivityFeed items={activity.items} workspace={workspace} />
+    </>
+  );
   return (
     <>
       <h2>{run.design.title}</h2>
       <Answer run={run} results={results} tables={tables} files={files?.length} onTry={onTry} />
-      {isInProgress(run) && run.progress.length > 0 && <Progress steps={run.progress} />}
       {state.name === "needs-you" && state.reason.trim() !== verdictOf(run).why && <details><summary>What stopped it</summary><pre className="reason">{relative(state.reason, workspace)}</pre></details>}
       {run.is_over_limit && !run.part?.ticket && <RaiseLimit run={run} onChange={onChange} />}
       {state.name === "needs-you" && run.source && run.checks.length === 0 && <TryAgain run={run} onChange={onChange} />}
@@ -124,13 +136,13 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
         </details>
       )}
       {notes && <NoteList run={run} notes={notes} onChange={onChange} onOpenFile={onOpenFile} />}
-      <Team items={activity.items} workspace={workspace} isRunning={isInProgress(run)} />
+      <Team items={activity.items} workspace={workspace} isRunning={false} />
       {results?.recording && <DemoPlayer runId={run.id} recording={results.recording} onTry={onTry} />}
       {results?.findings && (
         <FindingList run={run} findings={results.findings} onResults={onResults} onChange={onChange} onOpenFile={onOpenFile} />
       )}
       <h3>Checks</h3>
-      {run.checks.length === 0 && <p className="quiet">{isInProgress(run) ? "The checks of your project run when the agent is done. What it checks while it works is under Activity." : "No checks have run."}</p>}
+      {run.checks.length === 0 && <p className="quiet">No checks have run.</p>}
       {list(open)}
       {passed.length > 0 && <details><summary><b className="passed">{passed.length} passed</b></summary>{list(passed)}</details>}
       {run.mistakes && run.mistakes.length > 0 && <Mistakes mistakes={run.mistakes} onOpenFile={onOpenFile} />}
@@ -148,11 +160,11 @@ export function RunPanel({ onTry, isOnlyNew, run, notes, files, reached, activit
       <ul>{files?.map(({ file }) => (
         <li key={file}><button onClick={() => onOpenFile(file)}>{file}</button></li>
       ))}</ul>
-      {!isInProgress(run) && <Effort run={run} reviewCost={results?.findings?.cost_usd} />}
+      <Effort run={run} reviewCost={results?.findings?.cost_usd} />
       <h3>Activity, newest first</h3>
       {activity.error && <p role="alert">{activity.error}</p>}
       <ActivityFeed items={activity.items} workspace={workspace} />
-      {!isInProgress(run) && !run.part && <DeleteRun run={run} onDeleted={onDeleted} />}
+      {!run.part && <DeleteRun run={run} onDeleted={onDeleted} />}
     </>
   );
 }

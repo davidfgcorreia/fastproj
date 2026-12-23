@@ -19,6 +19,18 @@ export function plan(graph: Graph, design: Design): ShownGraph {
   };
 }
 
+/** A file with more blocks than this says too little about which of them an agent changes. */
+const FEW = 3;
+/** The code with the blocks marked whose file an agent has changed, for work that nobody drew. */
+export function touched(graph: ShownGraph, items: Activity[], workspace: string): ShownGraph {
+  const root = `${workspace.replace(/\/$/, "")}/`;
+  const files = new Set(items.flatMap((item) => (item.type === "used" && (item.tool === "Edit" || item.tool === "Write") && item.target.startsWith(root) ? [item.target.slice(root.length)] : [])));
+  if (files.size === 0) return graph;
+  const inFile = (file: string) => graph.nodes.filter(({ location }) => location.file === file).length;
+  const clear = new Set([...files].filter((file) => inFile(file) <= FEW));
+  return { ...graph, nodes: graph.nodes.map((node) => (!node.change && clear.has(node.location.file) ? { ...node, change: "to-change" as const } : node)) };
+}
+
 export type Presence = { agent: string; verb: "reading" | "editing"; isNow: boolean; edits: number };
 
 const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2 && word !== "api");

@@ -52,3 +52,19 @@ fn one_repo_is_open_once() {
     drop(first);
     assert!(Project::open(&shop, data.path()).is_ok());
 }
+
+#[tokio::test]
+async fn the_safety_net_knows_the_checks_of_each_part() {
+    let shop = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shop");
+    let data = tempfile::tempdir().unwrap();
+    let router = router(Project::open(&shop, data.path()).unwrap(), "secret".into());
+    let request = Request::get("/api/net").header(LOCAL.0, LOCAL.1).header(KEY.0, KEY.1).body(Body::empty()).unwrap();
+    let body = axum::body::to_bytes(router.oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
+    let net: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let parts = net["parts"].as_array().unwrap();
+    assert!(
+        parts.iter().any(|part| part["checks"][0]["name"].is_string() && part["files"].as_u64() > Some(0)),
+        "{net}"
+    );
+    assert_eq!(net["stops"], serde_json::json!([]));
+}

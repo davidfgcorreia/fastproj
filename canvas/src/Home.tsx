@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFeature, type Graph, type Run, say, startTask } from "./api";
 import { handOver } from "./attempts";
 import type { FeatureStore } from "./design/features";
@@ -13,7 +13,8 @@ import type { Group, Task } from "./tasks";
 
 const MODELS = [["haiku", "Haiku, fast and cheap"], ["sonnet", "Sonnet, for most work"], ["opus", "Opus, for hard work"]] as const;
 const HEADS: Record<Exclude<Group, "finished">, string> = { "needs-you": "Waiting for you", ready: "Ready to accept", working: "Agents at work" };
-const FEW = 3;
+const FEW = 5;
+const [WISH, MODEL, LIMIT] = ["fastproj-wish", "fastproj-model", "fastproj-limit"];
 
 const WAYS: { key: "build" | "design" | "try"; scene: SceneName; name: string; note: string; button: string }[] = [
   { key: "build", scene: "build", name: "Build it now", note: "One agent starts right away. For something small and clear.", button: "Start an agent" },
@@ -28,7 +29,7 @@ function Tasks({ group, tasks }: { group: Exclude<Group, "finished">; tasks: Tas
   return (
     <section data-group={group}>
       <h2>{HEADS[group]} <b>{tasks.length}</b></h2>
-      <ul className="task-cards">{shown.map((task) => <TaskCard key={task.id} task={task} />)}</ul>
+      <ul className="task-cards">{shown.map((task, index) => <TaskCard key={task.id} task={task} isSmall={index > 0} />)}</ul>
       {tasks.length > shown.length && <p><button className="action" onClick={() => setShowsAll(true)}>Show {tasks.length - shown.length} more</button></p>}
     </section>
   );
@@ -53,7 +54,7 @@ function YourApp({ graph }: { graph: Graph }) {
       ) : pages.length > 0 && gallery && !gallery.can_run && (
         <div className="invite"><Scene name="setup" /><div><b>See your real screens here and on the map</b><p>fastproj has to know how your app starts. Claude can find that out from your code.</p><button className="action primary" onClick={() => go({ type: "setup" })}>Set it up</button></div></div>
       )}
-      <p className="row left"><button className="action" onClick={() => go({ type: "repo", view: "architecture" })}><Icon name="map" />Open the map</button><button className="action" onClick={() => go({ type: "repo", view: "modules", showsHealth: true })}><Icon name="health" />Find risky code</button></p>
+      <p className="row left"><button className="action" onClick={() => go({ type: "repo", view: "architecture" })}><Icon name="map" />Open the map</button><button className="action" onClick={() => go({ type: "repo", view: "modules" })}><Icon name="health" />Find risky code</button></p>
     </section>
   );
 }
@@ -96,18 +97,22 @@ function ideasFor(graph: Graph | undefined): string[] {
 
 /** Where every visit starts: say what you want, and see what is waiting. */
 export function Home({ graph, tasks, store, onStarted }: { graph: Graph | undefined; tasks: Task[] | undefined; store: FeatureStore; onStarted: (run: Run) => void }) {
-  const [wish, setWish] = useState("");
+  // What was typed is still there after a look at another page.
+  const [wish, setWish] = useState(() => sessionStorage.getItem(WISH) ?? "");
+  useEffect(() => sessionStorage.setItem(WISH, wish), [wish]);
   const [way, setWay] = useState<(typeof WAYS)[number]["key"]>("build");
-  const [{ model, limit }, setOptions] = useState({ model: "sonnet", limit: 10 });
+  const [{ model, limit }, setOptions] = useState(() => ({ model: localStorage.getItem(MODEL) ?? "sonnet", limit: Number(localStorage.getItem(LIMIT)) || 10 }));
+  useEffect(() => { localStorage.setItem(MODEL, model); if (limit > 0) localStorage.setItem(LIMIT, String(limit)); }, [model, limit]);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string>();
   const ideas = useMemo(() => ideasFor(graph), [graph]);
   const start = async () => {
     const text = wish.trim();
     if (way === "try") { handOver({ title: titleOf(text), goal: text, blocks: [], picture: undefined }); go({ type: "attempts", id: undefined }); return; }
-    if (way === "build") { onStarted(await startTask({ title: titleOf(text), goal: text, options: { model: model || null, budget_usd: limit } })); return; }
+    if (way === "build") { const run = await startTask({ title: titleOf(text), goal: text, options: { model: model || null, budget_usd: limit } }); sessionStorage.removeItem(WISH); onStarted(run); return; }
     const feature = await createFeature();
     store.replace(await say(feature.id, text, null));
+    sessionStorage.removeItem(WISH);
     go({ type: "design", id: feature.id });
   };
   const of = (group: Group) => tasks?.filter((task) => task.group === group) ?? [];

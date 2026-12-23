@@ -1,11 +1,12 @@
 import type { Activity } from "./api";
 import { relative } from "./paths";
+import { Prose } from "./Prose";
 
 function Entry({ item, workspace }: { item: Activity; workspace: string }) {
   const who = item.agent && <b className="who">{item.agent}</b>;
   switch (item.type) {
     case "said":
-      return <li>{who} {relative(item.text, workspace)}</li>;
+      return <li>{who} <Prose text={relative(item.text, workspace)} /></li>;
     case "used":
       return <li className="used">{who} <b>{item.tool}</b> {relative(item.target, workspace)}</li>;
     case "joined":

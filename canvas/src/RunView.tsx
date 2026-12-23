@@ -10,7 +10,8 @@ import { type Drawn, useGallery, useLooks } from "./gallery";
 import { useLivePages } from "./live";
 import { MapCanvas } from "./MapCanvas";
 import { useNotes } from "./notes";
-import { plan, presence } from "./presence";
+import { estimate } from "./design/estimate";
+import { plan, presence, touched } from "./presence";
 import { PointPanel } from "./PointPanel";
 import { go } from "./route";
 import { RunPanel } from "./RunPanel";
@@ -35,8 +36,10 @@ function Looks({ label, before, after }: { label: string; before: Drawn | undefi
   );
 }
 
-export function RunView({ run, repoGraph, onChange, onDeleted }: {
+export function RunView({ run, runs, repoGraph, onChange, onDeleted }: {
   run: Run;
+  /** All of them, for what one usually costs. */
+  runs: Run[];
   repoGraph: Graph;
   onChange: (run: Run) => void;
   onDeleted: (id: string) => void;
@@ -59,7 +62,8 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
     if (load.status !== "loaded") return undefined;
     return news && !showsAll ? onlyNew(load.review, news) : load.review;
   }, [load, news, showsAll]);
-  const planned = useMemo(() => plan(repoGraph, run.design), [repoGraph, run.design]);
+  const drawnUp = useMemo(() => plan(repoGraph, run.design), [repoGraph, run.design]);
+  const planned = useMemo(() => touched(drawnUp, activity.items, run.workspace), [drawnUp, activity.items, run.workspace]);
   const present = useMemo(() => presence(activity.items, planned, run.workspace), [activity.items, planned, run.workspace]);
   // What was built stays in the row it was designed in.
   const whole = useMemo<ShownGraph | undefined>(() => {
@@ -142,7 +146,7 @@ export function RunView({ run, repoGraph, onChange, onDeleted }: {
         <div className="scroll"><RunPanel
           onTry={review && review.nodes.some(({ kind }) => kind === "page") ? tryPage : undefined}
           isOnlyNew={news !== undefined && !showsAll}
-          run={run} notes={notes} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
+          run={run} usual={isInProgress(run) ? estimate(runs, 1) : undefined} notes={notes} files={files} reached={review?.reached ?? []} activity={activity} results={results} onResults={setResults} onChange={onChange} onDeleted={onDeleted}
           onOpenFile={(file) => setSelection({ type: "file", file })}
           onOpenBlock={goTo}
           tables={review?.nodes.filter(({ kind, change }) => kind === "table" && hasChanged({ change })).map(({ label }) => label) ?? []}

@@ -99,7 +99,7 @@ export function HealthPanel({ health: { files, circles }, usersOf, onChoose, onS
   const first = mostUrgent(files, usersOf);
   return (
     <>
-      <p>The redder a folder is, the more likely the next mistake is there.</p>
+      <p>Each box is a folder. The redder it is, the more often its code changes, breaks, or is used without a test. Click one to see its files.</p>
       <div className="scale" aria-hidden="true"><span>Fine</span>{[0, 1, 2, 3].map((heat) => <i key={heat} data-heat={heat} />)}<span>Look here first</span></div>
       {first.length > 0 && <>
         <h3>Look at these first</h3>

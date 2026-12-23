@@ -292,7 +292,7 @@ export type SpeedPoint = { pages: Record<string, Loaded>; problem: string | null
 export type Compared = { from: string; to: string; pages: PageSpeed[]; problem: string | null };
 export type Commit = { id: string; subject: string; at: number };
 /** The oldest commit is first. `doing` says what the search does while there is one. */
-export type SpeedHistory = { can_run: boolean; doing: string | null; problem: string | null; pages: string[]; commits: Commit[]; points: Record<string, SpeedPoint>; compared: Compared[] };
+export type SpeedHistory = { can_run: boolean; doing: string | null; problem: string | null; pages: string[]; commits: Commit[]; points: Record<string, SpeedPoint>; compared: Compared[]; /** Pages of the user's own code, measured when a task was checked. */ seen: Record<string, { speed: Speed; at: number; title: string }> };
 export const fetchSpeed = () => again<SpeedHistory>("/api/speed");
 export const measureSpeed = (pages: string[], commits: number) => send("/api/speed", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pages, commits }) });
 export const stopSpeed = () => send("/api/speed/stop", { method: "POST" });
@@ -317,6 +317,11 @@ export type Rule = { name: string; from?: string; never?: string; except?: strin
 export type RulesReply = { rules: Rule[]; breaks: { rule: string; from: string; to: string; location: Location }[]; suggestions: { rule: Rule; why: string }[]; /** Rules that the user seems to have, from what they told agents. */ lessons: { rule: Rule; said: { subject: string; task: string; text: string }[] }[]; remarks: number; tasks: number; read: number };
 export const learnRules = () => post<RulesReply>("/api/rules/learn");
 export const declineRule = (name: string) => post<RulesReply>("/api/rules/decline", { name });
+/** What was wrong and was stopped before the user had to find it. */
+export type Stop = { run: string; title: string; at: number; by: { kind: "check" | "review"; name: string }; times: number; said: string };
+export type NetPart = { dir: string; files: number; checks: { name: string; is_after_every_edit: boolean }[] };
+export type Net = { parts: NetPart[]; stops: Stop[]; tasks: number };
+export const fetchNet = () => request<Net>("/api/net");
 export const fetchRules = () => request<RulesReply>("/api/rules");
 export const saveRules = (rules: Rule[]) => post<RulesReply>("/api/rules", { rules });
 export const fetchSetup = () => request<{ toml: string }>("/api/setup");

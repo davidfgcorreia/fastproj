@@ -196,8 +196,7 @@ impl Lab {
     }
 
     fn active(&self) -> usize {
-        let is_active = |state| matches!(state, State::Working { .. } | State::Queued | State::Checking);
-        self.runs.list().unwrap().iter().filter(|run| is_active(run.run().unwrap().state)).count()
+        self.runs.list().unwrap().iter().filter(|run| is_active(&run.run().unwrap().state)).count()
     }
 
     fn on_branch(&self, id: &str) -> String {
@@ -207,6 +206,23 @@ impl Lab {
     fn run_of(&self, id: &str, number: u32) -> fastproj::run::RunDir {
         self.runs.get(self.features.get(id).unwrap().ticket(number).unwrap().run.as_ref().unwrap()).unwrap()
     }
+}
+
+fn is_active(state: &State) -> bool {
+    matches!(state, State::Working { .. } | State::Queued | State::Checking)
+}
+
+/// Drives a run until it stops. The feature may be driving it already, and then `drive` returns at once.
+async fn at_rest(run: &fastproj::run::RunDir) -> State {
+    for _ in 0..600 {
+        run.drive().await.unwrap();
+        let state = run.run().unwrap().state;
+        if !is_active(&state) {
+            return state;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the run never stopped");
 }
 
 fn design(title: &str, tables: &[&str]) -> Design {
@@ -464,11 +480,10 @@ async fn an_answer_counts_only_for_what_the_user_saw() {
     let run = lab.run_of(&id, 1);
     run.accept().unwrap();
     run.try_again().unwrap();
-    run.drive().await.unwrap();
-    assert_eq!(run.run().unwrap().state, State::Ready);
+    assert_eq!(at_rest(&run).await, State::Ready);
     run.resume("sh:echo '{ weaker }' > vitest.config.ts").unwrap();
-    run.drive().await.unwrap();
-    assert!(matches!(run.run().unwrap().state, State::NeedsYou { .. }), "a later change was accepted unseen");
+    let state = at_rest(&run).await;
+    assert!(matches!(state, State::NeedsYou { .. }), "a later change was accepted unseen: {state:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

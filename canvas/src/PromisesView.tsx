@@ -1,4 +1,5 @@
 import { Intro } from "./Intro";
+import { NetTabs } from "./NetTabs";
 import { type FormEvent, useEffect, useState } from "react";
 import { declinePromise, fetchPromises, findPromises, getProver, type Known, type PromisesReply, provePromises, type Run, stopPromises } from "./api";
 import { poll } from "./poll";
@@ -50,7 +51,7 @@ function Ideas({ reply, isBusy, onAct, onStarted }: { reply: PromisesReply; isBu
           {asking === says && <TaskForm title={`Prove: ${short(says)}`} promises={[says]} goal={`Prove this about ${name} in ${file}:\n\n"${says}" ${harm}\n\n${needs_work ? "The logic is part of a larger function. First move it into a small function without side effects, and use that function there. What the app does must stay the same.\n\n" : ""}If it is not true today, correct the code, and say for which input it was wrong.`} onStarted={onStarted} onCancel={() => setAsking(undefined)} />}
         </li>
       ))}</ul>}
-      <p><button className="action" disabled={isBusy} onClick={() => onAct(findPromises())}>{wasAsked ? "Look again" : "Find promises"}</button> <small className="quiet">Costs up to $1.</small></p>
+      <p><button className="action" disabled={isBusy} onClick={() => onAct(findPromises())}>{wasAsked ? "Look again" : "Let Claude look"}</button> <small className="quiet">Costs up to $1.</small></p>
     </section>
   );
 }
@@ -61,7 +62,7 @@ function Own({ onStarted }: { onStarted: (run: Run) => void }) {
   const submit = (event: FormEvent) => { event.preventDefault(); setIsAsking(true); };
   return (
     <section>
-      <h2>Write a promise</h2>
+      <h2>Or say it yourself</h2>
       {isAsking
         ? <TaskForm title={`Prove: ${short(says.trim())}`} promises={[says.trim()]} goal={`Prove this about the code: "${says.trim()}"\n\nFind the code that decides it. If it is not true today, correct the code, and say for which input it was wrong.`} onStarted={onStarted} onCancel={() => setIsAsking(false)} />
         : <form onSubmit={submit}>
@@ -89,6 +90,7 @@ export function PromisesView({ onStarted }: { onStarted: (run: Run) => void }) {
   const proven = promises.filter((known) => standingOf(known.proof, known.is_current).standing === "proven").length;
   return (
     <main className="page">
+      <NetTabs at="promises" />
       <Intro scene="proofs" title="True for every input" steps={[["Say what must hold", "Such as: a discount never makes a price negative. Claude can suggest some."], ["An agent writes the proof", "In your own code, next to what it is about."], ["It stays true", "Every later change is checked again. When it breaks, you see the input that breaks it."]]}>
         A test tries a few examples. A proof uses mathematics to check every possible one. Worth it for money, limits, dates and permissions.
       </Intro>
@@ -96,7 +98,7 @@ export function PromisesView({ onStarted }: { onStarted: (run: Run) => void }) {
       {!reply && !error && <p role="status">Reading the code…</p>}
       {reply?.problem && <pre role="alert">{reply.problem}</pre>}
       {isBusy && <div className="row left"><p role="status">{reply?.doing}…</p><button className="action" onClick={() => act(stopPromises())}>Stop</button></div>}
-      {reply && promises.length === 0 && <p className="quiet">Nothing is promised about this code yet. Start with a suggestion of Claude, or write a sentence of your own.</p>}
+      {reply && promises.length === 0 && <p className="quiet">Nothing is proven about this code yet. Let Claude find something worth proving, or write a sentence of your own.</p>}
       {promises.length > 0 && <>
         <h2>{proven} of {promises.length} proven</h2>
         {missing.length > 0
@@ -107,8 +109,8 @@ export function PromisesView({ onStarted }: { onStarted: (run: Run) => void }) {
       {reply && <Ideas reply={reply} isBusy={isBusy} onAct={act} onStarted={onStarted} />}
       {reply && <Own onStarted={onStarted} />}
       {reply && <section>
-        <h2>Provers</h2>
-        <p className="quiet">These programs do the proofs. fastproj keeps them in a folder of its own, so nothing else on your computer changes.</p>
+        <h2>The programs that check proofs</h2>
+        <p className="quiet">You need one only for the language you prove something in. fastproj keeps them in a folder of its own, so nothing else on your computer changes.</p>
         <ul className="requests">{reply.provers.map(({ prover, name, language, is_ready, megabytes }) => (
           <li key={prover} className="row">
             <span><b>{language}</b><small>{megabytes === null && !is_ready ? "A language made for proofs. It takes hours to build, so fastproj uses it once you have built it and installed Bazel" : name}</small></span>

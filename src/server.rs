@@ -40,11 +40,12 @@ use crate::{
     learn::{self, Learned, Lesson},
     local::{self, MergePlan, Work},
     mistakes::Mistake,
+    net::{self, Net},
     point::{self, Page, Picture},
     preview::Preview,
     progress::Step,
     reach::{Reached, reached},
-    report::{Shot, Side},
+    report::{Shot, Side, Speed},
     review::{News, Review},
     rules::{self, Break, Rule, Rules, Suggestion},
     run::{
@@ -211,6 +212,7 @@ pub fn router(project: Project, key: String) -> Router {
         .route("/api/health", get(health))
         .route("/api/speed", get(show_speed).post(measure_speed))
         .route("/api/speed/stop", post(stop_speed))
+        .route("/api/net", get(show_net))
         .route("/api/rules", get(show_rules).post(save_rules))
         .route("/api/rules/learn", post(learn_rules))
         .route("/api/rules/decline", post(decline_rule))
@@ -508,6 +510,30 @@ struct SpeedReply {
     commits: Vec<Commit>,
     points: BTreeMap<String, Point>,
     compared: Vec<Compared>,
+    /// How fast pages were in the code of the user when a task was checked, by path. Only the last time counts.
+    seen: BTreeMap<String, Seen>,
+}
+
+#[derive(Serialize)]
+struct Seen {
+    speed: Speed,
+    at: u64,
+    /// The task that was checked.
+    title: String,
+}
+
+/// The newest numbers that checking tasks has left behind.
+fn seen_speeds(runs: &Runs) -> Result<BTreeMap<String, Seen>> {
+    let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+    for dir in runs.list()? {
+        let run = dir.run()?;
+        for (path, speed) in dir.speeds_before() {
+            if seen.get(&path).is_none_or(|known| known.at < run.created_at) {
+                seen.insert(path, Seen { speed, at: run.created_at, title: run.design.title.clone() });
+            }
+        }
+    }
+    Ok(seen)
 }
 
 async fn show_speed(State(project): State<Arc<Project>>) -> Result<Json<SpeedReply>, Failure> {
@@ -520,7 +546,8 @@ async fn show_speed(State(project): State<Arc<Project>>) -> Result<Json<SpeedRep
         points.retain(|id, _| known(id));
         compared.retain(|it| known(&it.from) && known(&it.to));
         let pages = history::pages(&analyze(&project.root)?.architecture);
-        Ok(SpeedReply { can_run, doing, problem, pages, commits, points, compared })
+        let seen = seen_speeds(&project.runs)?;
+        Ok(SpeedReply { can_run, doing, problem, pages, commits, points, compared, seen })
     };
     Ok(Json(tokio::task::spawn_blocking(work).await??))
 }
@@ -1026,6 +1053,11 @@ impl RulesReply {
         let (read, lessons) = (learned.read, learned.open(&rules));
         Ok(Self { rules: rules.rules, breaks, suggestions, lessons, remarks: remarks.len(), tasks, read })
     }
+}
+
+/// What is checked on every change, and what that has stopped.
+async fn show_net(State(project): State<Arc<Project>>) -> Result<Json<Net>, Failure> {
+    Ok(Json(tokio::task::spawn_blocking(move || net::read(&project.root, &project.runs)).await??))
 }
 
 async fn show_rules(State(project): State<Arc<Project>>) -> Result<Json<RulesReply>, Failure> {

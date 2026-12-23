@@ -40,7 +40,7 @@ use crate::{
     config::{BrowserTest, Config},
     demo::{self, Demo, Recording},
     design::Design,
-    findings::{self, Findings, Severity, Status, Subject},
+    findings::{self, Finding, Findings, Severity, Status, Subject},
     git::IGNORED,
     git::{git, worktree_of, write_inside},
     github::{self, OpenRequest, Order, Plan, PullRequest},
@@ -50,7 +50,7 @@ use crate::{
     local::{self, MergePlan},
     preview::Preview,
     progress::{Progress, Step},
-    report::{self, App, Loaded, Look as PageLook, PageSpeed, Report, Shot, Side},
+    report::{self, App, Loaded, Look as PageLook, PageSpeed, Report, Shot, Side, Speed},
     review::{self, News, Review},
     rules::{self, Break, BreakKey, Rule, Rules},
     sandbox::{DOWNLOADS, Purpose},
@@ -1617,6 +1617,29 @@ impl RunDir {
             findings: read(FINDINGS).map(|name| self.read(name)).transpose()?,
             recording: read(RECORDING).map(|name| self.read(name)).transpose()?,
         })
+    }
+
+    /// What the checks said each time they sent the agent back to work.
+    pub fn sent_back(&self) -> Result<Vec<String>> {
+        activity::sent_back(&self.file("events.jsonl"))
+    }
+
+    /// What the agent that read the change found.
+    pub fn found(&self) -> Result<Vec<Finding>> {
+        if !self.file(FINDINGS).exists() {
+            return Ok(Vec::new());
+        }
+        Ok(self.read::<Findings>(FINDINGS)?.items)
+    }
+
+    /// How fast the pages were in the code from before the run, when they were measured then.
+    pub fn speeds_before(&self) -> Vec<(String, Speed)> {
+        let Ok(report) = self.read::<Report>(REPORT) else { return Vec::new() };
+        let shown = |page: PageSpeed| match page.before {
+            Loaded::Shown(speed) => Some((page.path, speed)),
+            _ => None,
+        };
+        report.pages.into_iter().filter_map(shown).collect()
     }
 
     /// What has to be known about a run before it is opened.

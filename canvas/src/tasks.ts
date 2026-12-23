@@ -5,7 +5,7 @@ import { isInProgress } from "./states";
 import { type Verdict, verdictOf } from "./verdict";
 
 export type Group = "needs-you" | "working" | "ready" | "finished";
-export type Task = { id: string; title: string; group: Group; note: string; created: number; route: Route; /** What to think of it, when it is the work of one agent. */ verdict?: Verdict; run?: Run; /** Nothing asks for it, and it is easily forgotten. */ isIdle?: boolean };
+export type Task = { id: string; title: string; group: Group; note: string; created: number; route: Route; /** What to think of it, when it is the work of one agent. */ verdict?: Verdict; run?: Run; /** When it began, for a task that has the name of another. */ moment?: string; /** Nothing asks for it, and it is easily forgotten. */ isIdle?: boolean };
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
 
@@ -48,6 +48,8 @@ function ofAttempts({ id, title, runs, created }: Attempts): Task {
 
 const rankOf = ({ group, verdict, isIdle }: Task) => (group === "finished" ? 0 : verdict?.rank ?? (isIdle ? 9 : 2));
 
+const momentOf = (time: number) => new Date(time).toLocaleString("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
 /** Everything that is going on, what needs the user first. The run of a ticket shows in its feature. */
 export function tasksOf(runs: Run[], features: Feature[]): Task[] {
   const newest = new Map<string, Run>();
@@ -67,5 +69,9 @@ export function tasksOf(runs: Run[], features: Feature[]): Task[] {
   const open = attempts.filter(({ kept }) => !kept);
   const isShown = (run: Run) => !run.part?.ticket && (!run.attempt || attempts.some(({ kept }) => kept === run));
   const tasks = [...open.map(ofAttempts), ...features.flatMap((feature) => ofFeature(feature) ?? []), ...runs.filter(isShown).map(ofRun)];
+  // Tasks with the same name only differ in when they began.
+  const names = new Map<string, number>();
+  for (const { title } of tasks) names.set(title, (names.get(title) ?? 0) + 1);
+  for (const task of tasks) if ((names.get(task.title) ?? 0) > 1) task.moment = momentOf(task.created);
   return tasks.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || rankOf(a) - rankOf(b) || b.created - a.created);
 }

@@ -29,7 +29,9 @@ const START_LIMIT: usize = 600;
 const END_LIMIT: usize = 2_400;
 
 /// The scripts of a `package.json` that check something, in the order they run in.
-const CHECK_SCRIPTS: [&str; 4] = ["lint", "typecheck", "test", "build"];
+const CHECK_SCRIPTS: [&str; 6] = ["lint", "typecheck", "type-check", "check-types", "test", "build"];
+/// The names that projects give to the script that checks the types.
+const TYPE_SCRIPTS: [&str; 3] = ["typecheck", "type-check", "check-types"];
 
 /// A test that hangs must not keep a run busy forever.
 const TIME_LIMIT_SECONDS: &str = "900";
@@ -177,7 +179,7 @@ fn leave_to_members(packages: &mut [Package]) {
     }
 }
 
-fn is_inside(path: &str, dir: &str) -> bool {
+pub fn is_inside(path: &str, dir: &str) -> bool {
     dir.is_empty() || path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
 }
 
@@ -268,7 +270,7 @@ fn javascript(dir: &str, manifest: &Value, manager: &str, owns_lockfile: bool) -
         setup: owns_lockfile.then(|| words(&setup)),
         format: None,
         scripts: scripts.clone(),
-        on_edit: commands(&["typecheck"]),
+        on_edit: commands(&TYPE_SCRIPTS),
         on_finish: commands(&CHECK_SCRIPTS),
     }
 }
@@ -292,6 +294,14 @@ impl Package {
     /// The checks that leave something the app can need, such as a bundle.
     pub fn builds(&self) -> impl Iterator<Item = &Vec<String>> {
         self.on_finish.iter().filter(|command| command.ends_with(&["run".to_owned(), "build".to_owned()]))
+    }
+
+    pub fn dir(&self) -> &str {
+        &self.dir
+    }
+
+    pub fn on_edit(&self) -> &[Vec<String>] {
+        &self.on_edit
     }
 
     pub fn on_finish(&self) -> &[Vec<String>] {
@@ -757,5 +767,17 @@ mod tests {
                       \x20 2) tests/a.spec.ts:7:1 › Mail ──\n  3 failed\n    [chromium] › tests/items.spec.ts:69:3 › Items\n";
         let expected = ["[chromium] › tests/items.spec.ts › Items › Title is required", "tests/a.spec.ts › Mail"];
         assert_eq!(failed_browser_tests(report), expected.map(str::to_owned).into());
+    }
+
+    #[test]
+    fn the_script_for_the_types_has_several_names() {
+        for script in TYPE_SCRIPTS {
+            let package =
+                javascript("ui", &serde_json::json!({ "scripts": { script: "tsc --noEmit" } }), "pnpm", false);
+            let name = |command: &Vec<String>| package.name(command);
+            let expected = format!("pnpm run {script} (ui)");
+            assert_eq!(package.on_finish().iter().map(name).collect::<Vec<_>>(), std::slice::from_ref(&expected));
+            assert_eq!(package.on_edit().iter().map(name).collect::<Vec<_>>(), [expected]);
+        }
     }
 }

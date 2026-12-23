@@ -6,10 +6,10 @@ import type { Group, Task } from "./tasks";
 
 const GROUPS: Record<Exclude<Group, "finished">, string> = { "needs-you": "Needs you", working: "Working", ready: "Ready" };
 
-function Item({ task: { title, note, route, id }, selected, onChoose }: { task: Task; selected: string | undefined; onChoose?: () => void }) {
+function Item({ task: { title, note, moment, route, id }, selected, onChoose }: { task: Task; selected: string | undefined; onChoose?: () => void }) {
   return (
     <button className="task" aria-current={id === selected ? "page" : undefined} title={`${title}: ${note}`} onClick={() => { go(route); onChoose?.(); }}>
-      <span>{title}</span><small>{note}</small>
+      <span>{title}</span><small>{moment && `${moment}. `}{note}</small>
     </button>
   );
 }

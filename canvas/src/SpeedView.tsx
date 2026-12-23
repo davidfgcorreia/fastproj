@@ -5,7 +5,8 @@ import { ms, verdict } from "./Numbers";
 import { poll } from "./poll";
 import { go } from "./route";
 import { SpeedChart } from "./SpeedChart";
-import { blamed, codeChange, dotsOf } from "./speeds";
+import { blamed, codeChange, dotsOf, feelOf, nowOf, type PageNow, waitsFor } from "./speeds";
+import { ago } from "./ago";
 import { TaskForm } from "./TaskForm";
 
 const SPANS = [10, 30, 100];
@@ -61,13 +62,6 @@ function Search({ history, onError }: { history: SpeedHistory; onError: (reason:
   });
   const [span, setSpan] = useState(SPANS[0] ?? 10);
   const toggle = (page: string) => setPages((old) => (old.includes(page) ? old.filter((other) => other !== page) : [...old, page]));
-  if (history.doing !== null) return (
-    <div className="panel-offer" role="status">
-      <p><b>{history.doing}…</b></p>
-      <p className="quiet">Each commit is installed and started on its own. You can leave this page.</p>
-      <button className="action" onClick={() => void stopSpeed().catch(onError)}>Stop after this one</button>
-    </div>
-  );
   const form = (
     <form className="search-speed" onSubmit={(event) => { event.preventDefault(); void measureSpeed(pages, span).catch(onError); }}>
       <fieldset>
@@ -84,10 +78,53 @@ function Search({ history, onError }: { history: SpeedHistory; onError: (reason:
       <p className="quiet">fastproj measures a few commits, and then only goes into the parts where something changed. It never measures more than 14 at a time, and what it already knows is kept. Other work on this computer makes the numbers less exact.</p>
     </form>
   );
-  return Object.keys(history.points).length > 0 ? <details><summary>Measure more pages or commits</summary>{form}</details> : form;
+  return history.compared.length > 0 || Object.keys(history.points).length > 1 ? <details><summary>Measure more pages or commits</summary>{form}</details> : form;
 }
 
-/** How fast the pages were in earlier commits, and which commit changed that. */
+const MOST_NOW = 12;
+
+function goalOf({ page, speed }: PageNow) {
+  const wait = waitsFor(speed);
+  const requests = Object.entries(speed.requests).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([path, time]) => `- ${path}: ${ms(time)}`).join("\n");
+  return `Make the page ${page} show its main content sooner. It takes ${ms(speed.shown)} today, measured in development mode.${requests ? `\n\nIt makes these requests:\n${requests}` : ""}\n\n${wait ? `It waits for ${wait.path} for much of that time, so begin there.` : "Its requests are quick, so look at what the page does before and after them: work that blocks it, code it loads but does not need at once, and requests that wait for each other."} Find the real cause before you change anything. What people see and can do must stay the same.`;
+}
+
+/** Every page with its newest number, so that there is an answer before anything is asked. */
+function Now({ history, onStarted, onError }: { history: SpeedHistory; onStarted: (run: Run) => void; onError: (reason: Error) => void }) {
+  const [asking, setAsking] = useState<string>();
+  const now = nowOf(history);
+  const most = Math.max(...now.map(({ speed }) => speed.range[1]), 1);
+  const missing = history.pages.filter((page) => !now.some((known) => known.page === page));
+  const last = history.commits.at(-1);
+  const elsewhere = missing.filter((page) => { const loaded = last && history.points[last.id]?.pages[page]; return loaded?.result === "failed"; });
+  const unknown = missing.length - elsewhere.length;
+  const [slowest] = now;
+  return (
+    <section>
+      <div className="row"><h2>Your pages today</h2>{history.can_run && history.doing === null && <button className={`action${now.length === 0 || unknown > 0 ? " primary" : ""}`} onClick={() => void measureSpeed(history.pages.slice(0, MOST_NOW), 1).catch(onError)}>{now.length === 0 ? "Measure my pages" : "Measure them all now"}</button>}</div>
+      {slowest && <p className="quiet">{feelOf(slowest.speed.shown) === "fast" ? `All of them feel fast. The slowest is ${slowest.page}.` : `${slowest.page} is the slowest, and people notice it.`} The time until the main content shows, and the thin line goes from the fastest load to the slowest.</p>}
+      {now.length === 0 && <p className="quiet">fastproj starts your last commit, opens every page a few times and puts the slowest on top. It is free.</p>}
+      <ol className="now">{now.map((it) => {
+        const { page, speed, at, task, behind } = it;
+        const wait = waitsFor(speed);
+        return (
+          <li key={page} data-feel={feelOf(speed.shown)}>
+            <b>{page}</b>
+            <span className="bar-of" aria-hidden="true"><i style={{ width: `${(speed.shown / most) * 100}%` }} /><u style={{ left: `${(speed.range[0] / most) * 100}%`, width: `${((speed.range[1] - speed.range[0]) / most) * 100}%` }} /></span>
+            <strong>{ms(speed.shown)}</strong>
+            {asking !== page && <button className="action" aria-label={`Make ${page} faster`} onClick={() => setAsking(page)}>Make it faster</button>}
+            <small>{wait ? `Waits ${ms(wait.ms)} for ${wait.path}. ` : ""}{task ? `Measured ${ago(at)}, while “${task}” was checked` : behind === 0 ? "Measured in your last commit" : `Measured ${behind} ${behind === 1 ? "commit" : "commits"} ago`}</small>
+            {asking === page && <TaskForm title={`Make ${page} faster`} goal={goalOf(it)} onStarted={onStarted} onCancel={() => setAsking(undefined)} />}
+          </li>
+        );
+      })}</ol>
+      {unknown > 0 && now.length > 0 && <p className="quiet">{unknown === 1 ? "One more page was" : `${unknown} more pages were`} never measured: {missing.filter((page) => !elsewhere.includes(page)).slice(0, 6).join(", ")}.</p>}
+      {elsewhere.length > 0 && <p className="quiet">Could not be measured, often because they are for people who are not signed in: {elsewhere.join(", ")}.</p>}
+    </section>
+  );
+}
+
+/** How fast the pages are, how fast they were in earlier commits, and which commit changed that. */
 export function SpeedView({ onStarted }: { onStarted: (run: Run) => void }) {
   const [history, setHistory] = useState<SpeedHistory>();
   const [error, setError] = useState<string>();
@@ -99,21 +136,32 @@ export function SpeedView({ onStarted }: { onStarted: (run: Run) => void }) {
   const broken = history?.commits.filter(({ id }) => history.points[id]?.problem) ?? [];
   return (
     <main className="page">
-      <Intro scene="speed" title="Find what made it slow" steps={[["Choose pages", "The ones people open most."], ["fastproj goes back", "It starts your app as it was in earlier commits and measures each page. Free, and it takes a few minutes."], ["The commit is named", "And an agent can undo the damage."]]}>
-        See how long the pages of your app took to show in earlier commits, and which commit changed that.
+      <Intro scene="speed" isShort={history !== undefined && nowOf(history).length > 0} title="Which page is slow, and since when" steps={[["Every page is measured", "In a real browser, a few times each. Checking a task does it as well."], ["fastproj goes back", "It starts your app as it was in earlier commits, until it knows which one changed something."], ["An agent repairs it", "It gets the numbers, and the result is measured again."]]}>
+        How long people wait for each page of your app, and which commit changed that.
       </Intro>
       {error && <pre role="alert">{error}</pre>}
       {!history && !error && <p role="status">Reading the history…</p>}
       {history?.problem && <pre role="alert">{history.problem}</pre>}
       {history && !history.can_run && <p>fastproj has to know how to start your app first. <button className="action" onClick={() => go({ type: "setup" })}>Go to Setup</button></p>}
       {history?.can_run && history.pages.length === 0 && <p className="quiet">There is no page that opens without a value in its address.</p>}
-      {history?.can_run && history.pages.length > 0 && <Search history={history} onError={fail} />}
-      {history && measured.length > 0 && <>
+      {history && history.doing !== null && (
+        <div className="panel-offer" role="status">
+          <p><b>{history.doing}…</b></p>
+          <p className="quiet">The app is installed and started on its own copy. You can leave this page.</p>
+          <button className="action" onClick={() => void stopSpeed().catch(fail)}>Stop after this one</button>
+        </div>
+      )}
+      {history && history.pages.length > 0 && (history.can_run || nowOf(history).length > 0) && <Now history={history} onStarted={onStarted} onError={fail} />}
+      {history?.can_run && history.pages.length > 0 && history.doing === null && <>
+        <h2>Find what made a page slower</h2>
+        <Search history={history} onError={fail} />
+      </>}
+      {history && measured.some(({ dots }) => dots.length > 1) && <>
         <h2>What changed the speed</h2>
         {changes.length === 0
           ? <p className="quiet">{history.doing === null ? "No commit that was measured made a clear difference." : "Nothing is certain yet."}</p>
           : <ul className="requests changes">{changes.map((compared) => <Change key={`${compared.from} ${compared.to}`} history={history} compared={compared} onStarted={onStarted} />)}</ul>}
-        {measured.map(({ page, dots }) => (
+        {measured.filter(({ dots }) => dots.length > 1).map(({ page, dots }) => (
           <section key={page}>
             <h2>{page}</h2>
             <SpeedChart page={page} dots={dots} isLatest={dots.at(-1)?.place === history.commits.length - 1} />
@@ -127,6 +175,7 @@ export function SpeedView({ onStarted }: { onStarted: (run: Run) => void }) {
         ))}
         <p className="quiet">Until the main content shows, median of 5 loads in development mode on this computer. Commits that only change texts are left out.</p>
       </>}
+      {history && <p className="quiet elsewhere">Something else is slow, such as a command or a build? <button className="link" onClick={() => go({ type: "attempts", id: undefined, isNumber: true })}>Let an agent improve any number, round after round</button></p>}
       {history && broken.length > 0 && <details><summary>{broken.length === 1 ? "One commit does" : `${broken.length} commits do`} not start with your fastproj.toml of today</summary>{broken.map(({ id, subject }) => <section key={id}><p><b>{subject}</b></p><pre>{history.points[id]?.problem}</pre></section>)}</details>}
     </main>
   );

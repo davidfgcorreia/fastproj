@@ -20,7 +20,7 @@ The map you design on, the map the agents fill in and the map you review on are 
 
 ## Operating Context
 
-- Pages: Architecture (view and design), Files, Review, Setup. Tasks are in a bar on top, with what needs the developer first.
+- Pages: Home, Architecture (view and design), Files with what needs care, Review, Speed, Safety net (what is checked, rules, proofs), Setup. A page answers one question of the developer, and answers it before anything is asked. Tasks are in a bar on top, with what needs the developer first.
 - Architecture is a matrix: a row for each thing the app is about, and columns for pages, components, API and data. It is zoomed from names down to code.
 - A review shows the whole project with icons where something changed. The right bar has the demo, how to check it, problems, checks, benchmarks and the decision buttons.
 - Sessions are long, at any time of day, in light or dark as the system says.

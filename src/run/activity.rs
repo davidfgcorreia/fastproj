@@ -154,6 +154,23 @@ pub fn effort(path: &Path) -> Result<Effort> {
     Ok(effort)
 }
 
+/// What the checks said each time they sent the agent back.
+pub fn sent_back(path: &Path) -> Result<Vec<String>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    // Few of many lines are about this, and reading each one as JSON takes long.
+    let events =
+        text.lines().filter(|line| line.contains(SENT_BACK)).filter_map(|line| serde_json::from_str(line).ok());
+    let said = |event: Value| {
+        let content = &event["message"]["content"];
+        content.as_str().or_else(|| content[0]["text"].as_str()).map(str::to_owned)
+    };
+    Ok(events.filter(is_sent_back).filter_map(said).collect())
+}
+
 impl Effort {
     fn count(&mut self, fresh: u64, cached: u64, output: u64) {
         self.input_tokens += fresh + cached;

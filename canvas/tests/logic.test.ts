@@ -1,3 +1,7 @@
+import { countOf, holesIn, kindOf } from "../src/net";
+import { storyOf } from "../src/story";
+import { nowOf, waitsFor } from "../src/speeds";
+import { brokenTest } from "../src/verdict";
 import { about, inOrder, standingOf } from "../src/promises";
 import { differences } from "../src/differences";
 import { obstaclesOf, requestFor } from "../src/hindering";
@@ -18,7 +22,7 @@ import { folderMap, foldersOf } from "../src/folders";
 import { marksOf } from "../src/marks";
 import { matrix } from "../src/matrix";
 import { instruction } from "../src/notes";
-import { plan, presence } from "../src/presence";
+import { plan, presence, touched } from "../src/presence";
 import { tasksOf } from "../src/tasks";
 import { heatIn } from "../src/marks";
 import { verdictOf } from "../src/verdict";
@@ -100,6 +104,14 @@ const seen = (id: string, ...items: Activity[]) => {
   const [kind, label] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
   return presence(items, plan(NOTHING, { title: "", goal: "", links: [], blocks: [{ kind: kind as "page", label, purpose: "" }] }), "/w").get(id);
 };
+
+test("work that nobody drew marks the blocks of the files it changes", () => {
+  const block = (id: string, file: string): GraphNode => ({ ...inCode("page", id), id, location: { file, line: 1 } });
+  const graph = { nodes: [block("a", "a.tsx"), ...["b", "c", "d", "e"].map((id) => block(id, "many.tsx"))], links: [] };
+  const shown = touched(graph, [used("x", "Edit", "a.tsx"), used("x", "Edit", "many.tsx")], "/w");
+  expect(shown.nodes.filter(({ change }) => change).map(({ id }) => id)).toEqual(["a"]);
+  expect(touched(graph, [used("x", "Read", "a.tsx")], "/w").nodes.some(({ change }) => change)).toBe(false);
+});
 
 test("agents are shown at the block whose name fits the file", () => {
   expect(seen("endpoint:POST /api/orders", used("a", "Edit", "blog/post.py"))).toBeUndefined();
@@ -459,4 +471,39 @@ test("the price of tickets comes from what earlier tasks have cost", () => {
 test("small words do not keep a search from finding something", () => {
   expect(wordsOf("Delete an item")).toEqual(["delete", "item"]);
   expect(wordsOf("a")).toEqual(["a"]);
+});
+
+test("the safety net counts what each check stopped, and finds parts that nothing checks", () => {
+  const stop = (kind: "check" | "review", name: string) => ({ run: "a", title: "A", at: 1, by: { kind, name }, times: 1, said: "" });
+  const count = countOf([stop("check", "bun run lint (web)"), stop("check", "bun run lint (web)"), stop("review", "bun run lint (web)")]);
+  expect(count("bun run lint (web)")).toBe(2);
+  expect(count("bun run build (web)")).toBe(0);
+  const part = (dir: string, files: number, ...names: string[]) => ({ dir, files, checks: names.map((name) => ({ name, is_after_every_edit: false })) });
+  expect(holesIn({ parts: [part("web", 90, "bun run lint (web)", "bun run build (web)"), part("api", 9, "uv run pytest (api)", "uv run ruff check (api)"), part("scripts", 2)] }))
+    .toEqual([{ dir: "web", files: 90, missing: ["tests"] }]);
+  expect(["cargo check --quiet", "npm run latest", "tsc -p .", "pnpm run check-types (ui)"].map(kindOf)).toEqual(["types", "other", "types", "types"]);
+});
+
+test("the newest number of each page counts, and the slowest page comes first", () => {
+  const speed = (shown: number, requests = {}) => ({ shown, range: [shown, shown] as [number, number], requests, code: 0 });
+  const commits = [{ id: "a", subject: "", at: 10 }, { id: "b", subject: "", at: 20 }];
+  const shown = (ms: number) => ({ result: "shown" as const, ...speed(ms) });
+  const points = { a: { pages: { "/": shown(100), "/old": shown(50) }, problem: null }, b: { pages: { "/": shown(300) }, problem: null } };
+  const seen = { "/": { speed: speed(1), at: 99_000, title: "T" }, "/old": { speed: speed(700), at: 15_000, title: "T" } };
+  const now = nowOf({ commits, points, seen, pages: ["/", "/old", "/never"] });
+  expect(now.map(({ page, speed, task }) => [page, speed.shown, task])).toEqual([["/old", 700, "T"], ["/", 300, undefined]]);
+  expect(waitsFor(speed(400, { "/api/a": 10, "/api/b": 200 }))).toEqual({ path: "/api/b", ms: 200 });
+  expect(waitsFor(speed(400, { "/api/a": 10 }))).toBeUndefined();
+});
+
+test("a broken test is called by its name", () => {
+  const output = "These tests passed before:\n[chromium] › tests/items.spec.ts › Item tags › Switching tags returns to the first page\ntests/test_a.py::test_b\n\nThe other 2 failed before as well.";
+  expect(brokenTest({ name: "bun run test (frontend)", output })).toBe("The test “Switching tags returns to the first page” fails now in frontend, and 1 more test");
+  expect(brokenTest({ name: "bun run test (frontend)", output: "2 failed" })).toBeUndefined();
+});
+
+test("while an agent works, its story is told without the names of tools", () => {
+  const used = (tool: string, target: string): Activity => ({ type: "used", agent: null, tool, target });
+  const story = storyOf([used("Read", "/w/a.ts"), { type: "said", agent: null, text: "I see." }, used("Edit", "/w/src/a.ts"), used("Edit", "/w/src/a.ts")], "/w/");
+  expect(story).toEqual({ now: "Changing a.ts", said: "I see.", read: 1, changed: [{ file: "src/a.ts", times: 2 }] });
 });
