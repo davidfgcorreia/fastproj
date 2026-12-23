@@ -5,7 +5,8 @@ import { PromiseItem } from "./PromiseItem";
 import { inOrder, isWeak, standingOf } from "./promises";
 import { TaskForm } from "./TaskForm";
 
-const EVERY_MS = 1000;
+const BUSY_MS = 1000;
+const IDLE_MS = 5000;
 const short = (says: string) => (says.length > 60 ? `${says.slice(0, 57)}…` : says);
 
 type Order = { title: string; goal: string; promises: string[] };
@@ -78,10 +79,10 @@ export function PromisesView({ onStarted }: { onStarted: (run: Run) => void }) {
   const [reply, setReply] = useState<PromisesReply>();
   const [error, setError] = useState<string>();
   const [round, setRound] = useState(0);
-  useEffect(() => poll(fetchPromises, (reply) => { setReply(reply); setError(undefined); }, (reason) => setError(reason.message), EVERY_MS), [round]);
+  const isBusy = reply?.doing != null;
+  useEffect(() => poll(fetchPromises, (reply) => { setReply(reply); setError(undefined); }, (reason) => setError(reason.message), isBusy ? BUSY_MS : IDLE_MS), [round, isBusy]);
   const act = (work: Promise<unknown>) => { work.then(() => setRound((round) => round + 1), (reason: Error) => setError(reason.message)); };
   const promises = reply?.promises ?? [];
-  const isBusy = reply?.doing != null;
   const left = promises.filter((known) => standingOf(known.proof, known.is_current).standing === "unknown").length;
   const missing = reply?.provers.filter((tool) => !tool.is_ready && promises.some((promise) => promise.prover === tool.prover)) ?? [];
   const proven = promises.filter((known) => standingOf(known.proof, known.is_current).standing === "proven").length;
