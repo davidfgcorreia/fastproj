@@ -2,27 +2,228 @@
   "name": "Gym classes",
   "idea": "An app where small gyms sell classes and members book them.",
   "stories": [
-    {"id":"book","text":"A member books a class. When it is full, they join a waiting list."},
-    {"id":"cancel","text":"A member cancels, and the one who has waited longest gets the place."},
-    {"id":"buy","text":"A member buys ten classes and can use them right after paying."},
-    {"id":"remind","text":"A member is reminded two hours before the class."},
-    {"id":"plan","text":"A gym plans its week and sees who is coming."},
-    {"id":"join","text":"A new gym signs up and sees only its own members."}
+    {
+      "id": "book",
+      "text": "A member books a class. When it is full, they join a waiting list."
+    },
+    {
+      "id": "cancel",
+      "text": "A member cancels any time before the class. The one who has waited longest is offered the place, and it is held until they confirm."
+    },
+    {
+      "id": "buy",
+      "text": "A member buys ten classes. One is used each time they come, not when they book."
+    },
+    {
+      "id": "remind",
+      "text": "A member is reminded two hours before the class."
+    },
+    {
+      "id": "plan",
+      "text": "A gym plans its week and sees who is coming."
+    },
+    {
+      "id": "join",
+      "text": "A new gym signs up and sees only its own members."
+    }
   ],
-  "limits": ["A class is never overbooked", "200 people can book at the same moment", "Under $20 a month to run"],
-  "guesses": "The stories and limits are my guesses, to have something to test. They are yours to change.",
+  "limits": [
+    "A class is never overbooked",
+    "200 people can book at the same moment",
+    "Under $20 a month to run"
+  ],
+  "guesses": "The first three answers are yours. The other stories and limits are my guesses, and yours to change.",
   "questions": [
-    {"ask":"Does booking use up one of the ten classes at once, or only when the member comes?","changes":"places and payments"},
-    {"ask":"Until when can a member cancel and get the class back?","changes":"payments"},
-    {"ask":"Must somebody from the waiting list confirm, or do they simply have the place?","changes":"places and reminders"}
+    {
+      "ask": "How long is a place held? I chose 30 minutes, or until the class begins.",
+      "changes": "offers"
+    },
+    {
+      "ask": "What happens to somebody who books and does not come? Today it costs them nothing.",
+      "changes": "arrival"
+    },
+    {
+      "ask": "May a member plan more classes than they have bought? I chose no.",
+      "changes": "arrival"
+    }
   ],
   "decisions": [
-    {"id":"places","title":"The database gives out places, one person after the other","stories":["book","cancel"],"why":"Two people who press at the same moment must not both get the last place. The class is locked for a moment, so there is always a first and a second.","instead":"Counting the bookings in the app and then adding one. It is what people write first, and it overbooked in our test.","against":"Everybody who wants the same class waits in one line.","wrong_if":"Thousands of people want the same class in the same second.","seen_in":["discord","seatgeek"],"docs":[{"name":"PostgreSQL on transactions","url":"https://www.postgresql.org/docs/current/transaction-iso.html"}]},
-    {"id":"payments","title":"Stripe takes the money, and each payment is counted once","stories":["buy"],"why":"Stripe can report the same payment more than once. The app remembers the number of each report and ignores the second one.","instead":"Adding ten classes whenever a report comes in.","against":"If the app is down for longer than Stripe keeps trying, which is up to three days, a payment is missed. Compare with Stripe once a day.","wrong_if":"The gyms want to be paid in cash or through their own bank.","seen_in":["stripe"],"docs":[{"name":"Stripe on reports of payments","url":"https://docs.stripe.com/webhooks"}]},
-    {"id":"gyms","title":"All gyms share the tables, and the database keeps them apart","stories":["join","plan"],"why":"Each row says which gym it belongs to. When a developer forgets to ask for one gym, the database still shows no other. It also lets us split the gyms over several databases later.","instead":"A database for each gym. That is safer, but it costs more with every gym.","against":"It only works while the app signs in as a user without special rights. The owner of the tables sees everything.","wrong_if":"A gym must have its data in a place of its own, for example by law.","seen_in":["notion"],"docs":[{"name":"PostgreSQL on row security","url":"https://www.postgresql.org/docs/current/ddl-rowsecurity.html"}]},
-    {"id":"jobs","title":"Reminders wait in the same database","stories":["remind"],"why":"A reminder is saved together with the booking, so none is lost. Several workers can send them without getting in each other's way.","instead":"A separate queue system. It is one more thing to run and to pay for.","against":"A worker that stops right after sending does not know that it has sent, so the member gets the reminder twice. Give each message a number that the mail service checks.","wrong_if":"Sending slows down booking.","seen_in":["37signals"]},
-    {"id":"one-app","title":"One app with clear parts, and one database","stories":["book","cancel","buy","remind","plan","join"],"why":"One person builds this, and booking, payment and members change together. One app is the least to run, and the parts can be separated later.","instead":"A service for each part.","against":"A mistake in one part can stop all of them, as Segment warns.","wrong_if":"Several teams work on it and wait for each other.","seen_in":["stack-overflow","shopify","segment","prime-video","figma"]},
-    {"id":"no-waiting-room","title":"No waiting room for now","stories":["book"],"why":"The database answered 200 people within about two seconds on a tenth of a processor, so there is nothing to wait for.","instead":"A waiting room in front of popular classes.","against":"We only measured the database. The app in front of it does not exist yet.","wrong_if":"The last of 200 people waits longer than three seconds in the real app.","seen_in":["seatgeek"],"rush_below_ms":3000},
-    {"id":"cost","title":"One small server and one small database","stories":[],"why":"At Render that is about $13 a month, $7 for the app and $6 for the database, so it stays under $20.","instead":"One server for both, at about €7 with backups. It is cheaper, but you look after the database yourself.","against":"Prices come from comparison sites, not from Render. Storage, mail and Stripe's fees come on top.","wrong_if":"The bill passes $20, or 256 MB of memory is too little.","seen_in":["stack-overflow"],"docs":[{"name":"Render prices","url":"https://render.com/pricing"},{"name":"Hetzner prices, by a reviewer","url":"https://costgoat.com/pricing/hetzner"}]}
+    {
+      "id": "places",
+      "title": "The database gives out places, one person after the other",
+      "stories": [
+        "book"
+      ],
+      "why": "Two people who press at the same moment must not both get the last place. The class is locked for a moment, so there is always a first and a second.",
+      "instead": "Counting the bookings in the app and then adding one. It is what people write first, and it overbooked in our test.",
+      "against": "Everybody who wants the same class waits in one line.",
+      "wrong_if": "Thousands of people want the same class in the same second.",
+      "seen_in": [
+        "discord",
+        "seatgeek"
+      ],
+      "docs": [
+        {
+          "name": "PostgreSQL on transactions",
+          "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
+        }
+      ]
+    },
+    {
+      "id": "offers",
+      "title": "A free place is held for who waited longest, until they confirm",
+      "stories": [
+        "cancel"
+      ],
+      "why": "Holding the place counts it as taken, so nobody can book it in between. When the time runs out, it goes to the next one.",
+      "instead": "Offering it to everybody who waits, and the fastest gets it. That is unfair to who waited longest.",
+      "against": "A held place can stay empty when somebody does not answer shortly before the class.",
+      "wrong_if": "Many offers run out without an answer. Then hold them for a shorter time near the class.",
+      "seen_in": [
+        "seatgeek"
+      ]
+    },
+    {
+      "id": "arrival",
+      "title": "A class is used when the gym marks the member as here",
+      "stories": [
+        "buy",
+        "plan"
+      ],
+      "why": "Members only pay for classes they come to. They can plan as many as they have left.",
+      "instead": "Using it up when they book, and giving it back when they cancel.",
+      "against": "Who books and does not come loses nothing, and somebody else missed the place.",
+      "wrong_if": "Many people book and do not come.",
+      "seen_in": []
+    },
+    {
+      "id": "payments",
+      "title": "Stripe takes the money, and each payment is counted once",
+      "stories": [
+        "buy"
+      ],
+      "why": "Stripe can report the same payment more than once. The app remembers the number of each report and ignores the second one.",
+      "instead": "Adding ten classes whenever a report comes in.",
+      "against": "If the app is down for longer than Stripe keeps trying, which is up to three days, a payment is missed. Compare with Stripe once a day.",
+      "wrong_if": "The gyms want to be paid in cash or through their own bank.",
+      "seen_in": [
+        "stripe"
+      ],
+      "docs": [
+        {
+          "name": "Stripe on reports of payments",
+          "url": "https://docs.stripe.com/webhooks"
+        }
+      ]
+    },
+    {
+      "id": "gyms",
+      "title": "All gyms share the tables, and the database keeps them apart",
+      "stories": [
+        "join",
+        "plan"
+      ],
+      "why": "Each row says which gym it belongs to. When a developer forgets to ask for one gym, the database still shows no other. It also lets us split the gyms over several databases later.",
+      "instead": "A database for each gym. That is safer, but it costs more with every gym.",
+      "against": "It only works while the app signs in as a user without special rights. The owner of the tables sees everything.",
+      "wrong_if": "A gym must have its data in a place of its own, for example by law.",
+      "seen_in": [
+        "notion"
+      ],
+      "docs": [
+        {
+          "name": "PostgreSQL on row security",
+          "url": "https://www.postgresql.org/docs/current/ddl-rowsecurity.html"
+        }
+      ]
+    },
+    {
+      "id": "jobs",
+      "title": "Reminders wait in the same database",
+      "stories": [
+        "remind"
+      ],
+      "why": "A reminder is saved together with the booking, so none is lost. Several workers can send them without getting in each other's way.",
+      "instead": "A separate queue system. It is one more thing to run and to pay for.",
+      "against": "A worker that stops right after sending does not know that it has sent, so the member gets the reminder twice. Give each message a number that the mail service checks.",
+      "wrong_if": "Sending slows down booking.",
+      "seen_in": [
+        "37signals"
+      ]
+    },
+    {
+      "id": "one-app",
+      "title": "One app with clear parts, and one database",
+      "stories": [
+        "book",
+        "cancel",
+        "buy",
+        "remind",
+        "plan",
+        "join"
+      ],
+      "why": "One person builds this, and booking, payment and members change together. One app is the least to run, and the parts can be separated later.",
+      "instead": "A service for each part.",
+      "against": "A mistake in one part can stop all of them, as Segment warns.",
+      "wrong_if": "Several teams work on it and wait for each other.",
+      "seen_in": [
+        "stack-overflow",
+        "shopify",
+        "segment",
+        "prime-video",
+        "figma"
+      ]
+    },
+    {
+      "id": "no-waiting-room",
+      "title": "No waiting room for now",
+      "stories": [
+        "book"
+      ],
+      "why": "On a very small server, the app answered 200 people fast enough, so there is nothing to wait for.",
+      "instead": "A waiting room in front of popular classes.",
+      "against": "All the people in our test were on this computer. Real networks are slower.",
+      "wrong_if": "The last of 200 people waits longer than three seconds.",
+      "seen_in": [
+        "seatgeek"
+      ],
+      "rush_below_ms": 3000
+    },
+    {
+      "id": "cost",
+      "title": "One small server and one small database",
+      "stories": [],
+      "why": "At Render that is about $13 a month, $7 for the app and $6 for the database, so it stays under $20.",
+      "instead": "One server for both, at about €7 with backups. It is cheaper, but you look after the database yourself.",
+      "against": "Prices come from comparison sites, not from Render. Storage, mail and Stripe's fees come on top.",
+      "wrong_if": "The bill passes $20, or 256 MB of memory is too little.",
+      "seen_in": [
+        "stack-overflow"
+      ],
+      "docs": [
+        {
+          "name": "Render prices",
+          "url": "https://render.com/pricing"
+        },
+        {
+          "name": "Hetzner prices, by a reviewer",
+          "url": "https://costgoat.com/pricing/hetzner"
+        }
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "ask": "When is a class used up?",
+      "answer": "When the member comes."
+    },
+    {
+      "ask": "Until when can a member cancel?",
+      "answer": "Any time before the class."
+    },
+    {
+      "ask": "Does somebody from the waiting list simply have the place?",
+      "answer": "It is held for them, and theirs once they confirm."
+    }
   ]
 }

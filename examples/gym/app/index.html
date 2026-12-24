@@ -1,0 +1,96 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>Northside Gym</title><style>
+:root{--ink:#13251f;--muted:#586a63;--line:#dbe3df;--soft:#f1f5f3;--paper:#fff;--main:#0b6b4b;--main-soft:#dff2e9;--hold:#8a4b00;--hold-soft:#fff0d6;--no:#a82a20;--ground:#e6ece9}
+*{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.45 "Mona Sans",system-ui,sans-serif}button,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,select:focus-visible{outline:3px solid #6aa9ff;outline-offset:2px}
+h1,h2,h3,p{margin:0}.muted{color:var(--muted)}small{font-size:13px}
+.try{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 28px;background:var(--ink);color:#fff}.try b{margin-right:auto}.try select,.try button,.try a{min-height:38px;padding:7px 13px;border:1px solid #ffffff59;border-radius:9px;background:transparent;color:#fff;text-decoration:none}.try option{color:#000}.try :is(button,a):hover{background:#ffffff1f}
+#said{min-height:44px;padding:11px 28px;background:var(--main-soft)}#said:empty{visibility:hidden}
+main{display:grid;grid-template-columns:390px minmax(0,1fr);gap:36px;max-width:1360px;margin:auto;padding:12px 28px 40px}main>section>h2{margin-bottom:10px;font-size:15px;font-weight:600;color:var(--muted)}
+.phone{display:flex;flex-direction:column;height:760px;overflow:hidden;border:9px solid var(--ink);border-radius:42px;background:var(--paper)}
+.phone header{padding:22px 22px 12px}.phone h1{font-size:25px;letter-spacing:-.02em}.left{display:inline-block;margin-top:8px;padding:4px 11px;border-radius:99px;background:var(--main-soft);color:var(--main);font-weight:600;font-size:13.5px}
+.screen{flex:1;overflow:auto;padding:4px 22px 22px}.day{margin:18px 0 4px;font-size:14px;font-weight:600;color:var(--muted)}
+.item{display:grid;grid-template-columns:52px 1fr auto;gap:2px 12px;align-items:center;padding:13px 0;border-top:1px solid var(--line)}.item time{font-weight:650;font-variant-numeric:tabular-nums}.item h3{font-size:16px}.item p{font-size:13.5px;color:var(--muted)}.item .wide{grid-column:2/-1;margin-top:4px;font-size:13.5px}
+.go,.plain{min-height:42px;padding:8px 16px;border-radius:11px;font-weight:600}.go{border:0;background:var(--main);color:#fff}.go:hover{background:#085239}.plain{border:1px solid var(--line);background:var(--paper)}.plain:hover{background:var(--soft)}:disabled{opacity:.5;cursor:default}
+.tag{font-size:13.5px;font-weight:650;color:var(--main);white-space:nowrap}.tag.wait{color:var(--hold)}
+.offer{margin:8px 0 14px;padding:16px;border-radius:16px;background:var(--hold-soft)}.offer h3{font-size:18px}.offer p{margin:4px 0 12px}.offer strong{color:var(--hold);font-variant-numeric:tabular-nums}.offer div{display:flex;gap:8px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);padding:6px 8px 14px}nav button{min-height:46px;border:0;border-radius:12px;background:none;font-weight:600;color:var(--muted)}nav button[aria-current]{color:var(--main);background:var(--main-soft)}
+.pack{margin-top:10px;padding:20px;border:1px solid var(--line);border-radius:18px}.pack h3{font-size:20px}.pack .price{margin:10px 0 14px;font-size:30px;font-weight:650}.pack button{width:100%}.empty{padding:30px 0;color:var(--muted)}
+.desk{overflow:hidden;border:1px solid var(--line);border-radius:18px;background:var(--paper);height:760px;display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr)}.plan{overflow:auto;border-right:1px solid var(--line);background:var(--soft);padding:18px 12px}.plan h1{padding:0 10px 4px;font-size:20px}
+.plan button{display:block;width:100%;margin-top:4px;padding:11px 12px;border:1px solid transparent;border-radius:12px;background:none;text-align:left}.plan button:hover{background:#fff}.plan button[aria-current]{background:#fff;border-color:var(--main)}.plan button span{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.bar{display:block;height:6px;margin-top:8px;overflow:hidden;border-radius:9px;background:var(--line)}.bar i{display:block;height:100%;background:var(--main)}
+.who{overflow:auto;padding:24px 28px}.who h1{font-size:25px;letter-spacing:-.02em}.facts{display:flex;flex-wrap:wrap;gap:6px 26px;margin:14px 0 10px}.facts b{font-size:20px}
+.who h3{margin:22px 0 4px;font-size:15px}.person{display:flex;align-items:center;gap:12px;min-height:54px;border-top:1px solid var(--line)}.person>span:first-child{flex:1;font-weight:550}.person .plain[aria-pressed=true]{background:var(--main-soft);border-color:var(--main);color:var(--main)}
+@media(max-width:900px){main{grid-template-columns:1fr;padding:12px}.phone{height:700px;width:100%;max-width:400px;margin:auto}.desk{height:auto;grid-template-columns:1fr}.plan{border:0}.try,#said{padding-inline:14px}}
+</style>
+<div class="try"><b>Thin version, with invented people</b><label>You are <select id="me"></select></label><button id="rush">200 people book at once</button><button id="expire">Let the offer run out</button><button id="restart">Start again</button><a href="/decisions">Decisions behind it</a></div>
+<div id="said" role="status"></div>
+<main><section><h2>What a member sees</h2><div class="phone"><header><h1 id="title"></h1><span class="left" id="left"></span></header><div class="screen" id="screen"></div><nav id="nav"></nav></div></section>
+<section><h2>What the gym sees</h2><div class="desk"><div class="plan" id="plan"></div><div class="who" id="who"></div></div></section></main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+/** Texts are never read as HTML. */
+const h = (tag, set = {}, ...inside) => { const it = document.createElement(tag); for (const [key, value] of Object.entries(set)) { if (key.startsWith("on")) it[key] = value; else if (value !== false && value !== undefined) it.setAttribute(key, value === true ? "" : value); } it.append(...inside.flat().filter((part) => part !== undefined && part !== false && part !== null)); return it; };
+let [me, tab, chosen, seen, offset, last] = [1, "Classes", 2, undefined, 0, ""];
+const time = (at) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const day = (at) => { const date = new Date(at), away = Math.round((new Date(date).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5); return away === 0 ? "Today" : away === 1 ? "Tomorrow" : date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }); };
+const many = (count, word, more = `${word}s`) => `${count} ${count === 1 ? word : more}`;
+const say = (text) => { $("said").textContent = text; };
+const post = async (body) => { const reply = await (await fetch("/api/do", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json(); if (reply.error) throw new Error(reply.error); return reply; };
+const nameOf = (id) => seen.classes.find((it) => it.id === id)?.name;
+const SAYS = {
+  booked: (name) => `You are in ${name}. It uses one of your classes only when you come.`, waiting: (name) => `${name} is full. You are on the waiting list.`, cancelled: (name) => `You are out of ${name}. A place that got free is offered to who waited longest.`,
+  "no classes left": () => "You have planned all the classes you bought. Buy more, or cancel one.", missed: () => "The offer ran out, and the place went to the next person.", started: () => "The class has started, so this cannot be changed.", came: () => "Marked as here. One class is used.", "too early": () => "Members can be marked from one hour before the class.",
+};
+const run = async (body, told) => { try { const reply = await post(body); say(told ? told(reply) : SAYS[reply.answer]?.(nameOf(body.class)) ?? ""); } catch (error) { say(`That did not work: ${error.message}`); } await look(true); };
+const mine = (what, id) => () => run({ what, class: id, member: me });
+const button = (kind, text, onclick, more = {}) => h("button", { class: kind, onclick, ...more }, text);
+const clock = (until) => { const left = Math.max(0, new Date(until) - Date.now() - offset); return `${Math.floor(left / 6e4)}:${String(Math.floor(left / 1e3) % 60).padStart(2, "0")}`; };
+const offerOf = (it) => h("div", { class: "offer" }, h("h3", {}, `A place in ${it.name} is free`), h("p", {}, `${day(it.starts_at)} at ${time(it.starts_at)}. We hold it for you for `, h("strong", { "data-until": it.offered_until }, clock(it.offered_until)), "."), h("div", {}, button("go", "Confirm my place", mine("confirm", it.id)), button("plain", "No, thanks", mine("cancel", it.id))));
+
+const row = (it) => {
+  const free = it.places - it.taken, has = { booked: "You are in", came: "You were here", waiting: `You are number ${it.position}`, offered: "Held for you" }[it.state], isOver = new Date(it.starts_at) < Date.now() + offset;
+  return h("div", { class: "item" }, h("time", {}, time(it.starts_at)), h("div", {}, h("h3", {}, it.name), h("p", {}, `${it.coach}, ${it.minutes} min`)),
+    has && it.state !== "came" ? button("plain", it.state === "waiting" ? "Leave the list" : "Cancel", mine("cancel", it.id), { "aria-label": `Cancel ${it.name}`, disabled: isOver }) : has ? h("span") : button(free > 0 ? "go" : "plain", free > 0 ? "Book" : "Wait", mine("book", it.id), { "aria-label": `${free > 0 ? "Book" : "Wait for"} ${it.name}`, disabled: isOver }),
+    h("p", { class: "wide" }, has ? h("span", { class: `tag${it.state === "waiting" || it.state === "offered" ? " wait" : ""}` }, has) : free > 0 ? `${many(free, "place")} free` : it.waiting > 0 ? `Full, ${it.waiting} waiting` : "Full"));
+};
+const list = (classes) => { let before; return classes.flatMap((it) => { const now = day(it.starts_at), head = now !== before && h("p", { class: "day" }, now); before = now; return [head, row(it)]; }); };
+const TABS = {
+  Classes: () => list(seen.classes),
+  "My plan": () => { const own = seen.classes.filter(({ state }) => ["booked", "waiting", "came"].includes(state)); return own.length ? list(own) : [h("p", { class: "empty" }, "Nothing planned yet. Book a class and it shows here.")]; },
+  Buy: () => [h("div", { class: "pack" }, h("h3", {}, "10 classes"), h("p", { class: "muted" }, "A class is used only when you come. Cancel any time before it starts."), h("p", { class: "price" }, "€90"), button("go", "Buy 10 classes", () => run({ what: "buy", member: me, payment: crypto.randomUUID() }, () => "10 classes added. No money was taken, because Stripe is not connected.")), h("p", { class: "muted" }, h("small", {}, "This is a try. Nothing is paid.")))],
+};
+const personOf = (it, cls) => h("div", { class: "person" }, h("span", {}, it.name),
+  it.state === "offered" ? h("span", { class: "tag wait" }, "Held, ", h("span", { "data-until": it.offered_until }, clock(it.offered_until))) : it.state === "waiting" ? h("span", { class: "muted" }, "Waiting") : new Date(cls.starts_at) - Date.now() - offset < 36e5 ? button("plain", it.state === "came" ? "✓ Here" : "Mark as here", () => run({ what: it.state === "came" ? "not-came" : "came", class: cls.id, member: it.member_id }, ({ answer }) => (answer === "came" ? `${it.name} is here. One class is used.` : answer === "booked" ? `${it.name} is not marked any more, and got the class back.` : SAYS[answer]?.() ?? "")), { "aria-pressed": it.state === "came", "aria-label": `${it.name} is here` }) : h("span", { class: "tag" }, "Booked"));
+const SHOWN = 12;
+const group = (title, people, cls) => people.length > 0 && [h("h3", {}, `${title} (${people.length})`), people.slice(0, SHOWN).map((it) => personOf(it, cls)), people.length > SHOWN && h("p", { class: "muted" }, `and ${people.length - SHOWN} more`)];
+
+const keep = (box, ...inside) => { const top = box.scrollTop; box.replaceChildren(...inside.flat(3).filter(Boolean)); box.scrollTop = top; };
+function draw() {
+  const cls = seen.classes.find(({ id }) => id === chosen) ?? seen.classes[0], people = seen.people.filter(({ class_id }) => class_id === cls.id), of = (...states) => people.filter(({ state }) => states.includes(state));
+  $("title").textContent = tab; $("left").textContent = `${many(seen.bought, "class", "classes")} left, ${seen.planned} planned`;
+  if (!$("me").options.length) $("me").append(...seen.members.map(({ id, name }) => h("option", { value: id }, name)));
+  $("me").value = me;
+  keep($("nav"), Object.keys(TABS).map((name) => h("button", { onclick: () => { tab = name; draw(); }, "aria-current": name === tab && "page" }, name)));
+  keep($("screen"), tab === "Buy" ? [] : seen.classes.filter(({ state }) => state === "offered").map(offerOf), TABS[tab]());
+  keep($("plan"), h("h1", {}, seen.gym), seen.classes.map((it) => h("button", { onclick: () => { chosen = it.id; draw(); }, "aria-current": it.id === cls.id && "true" }, h("span", {}, it.name, h("em", { style: "font-style:normal" }, `${it.taken}/${it.places}`)), h("small", { class: "muted" }, `${day(it.starts_at)}, ${time(it.starts_at)}${it.waiting ? `, ${it.waiting} waiting` : ""}`), h("div", { class: "bar" }, h("i", { style: `width:${(it.taken / it.places) * 100}%` })))));
+  keep($("who"), h("h1", {}, cls.name), h("p", { class: "muted" }, `${day(cls.starts_at)} at ${time(cls.starts_at)} with ${cls.coach}`),
+    h("div", { class: "facts" }, h("span", {}, h("b", {}, of("booked", "came").length), ` of ${cls.places} booked`), h("span", {}, h("b", {}, of("came").length), " here"), h("span", {}, h("b", {}, of("offered").length), " held"), h("span", {}, h("b", {}, cls.waiting), " waiting")),
+    people.length === 0 && h("p", { class: "empty" }, "Nobody has booked yet."), group("Coming", of("booked", "came"), cls), group("Offered, waiting for a yes", of("offered"), cls), group("Waiting list", of("waiting"), cls));
+  $("rush").textContent = `200 people book ${cls.name}`; $("expire").disabled = of("offered").length === 0;
+}
+async function look(isForced) {
+  const asked = me, reply = await fetch(`/api/look?member=${asked}`).then((it) => it.json()).catch(() => undefined);
+  if (!reply?.classes) { say("The app does not answer. Is it still running?"); return; }
+  if (asked !== me) return;
+  seen = reply; offset = reply.now - Date.now();
+  const { now, ...rest } = reply, text = JSON.stringify(rest);
+  // Drawing again would take the focus away from who uses the keyboard.
+  if (isForced || text !== last) { last = text; const active = document.activeElement, label = active?.getAttribute("aria-label") ?? active?.textContent, box = active?.closest("[id]")?.id; draw(); if (active && !active.isConnected && box) [...$(box).querySelectorAll("button")].find((it) => (it.getAttribute("aria-label") ?? it.textContent) === label)?.focus(); }
+}
+$("me").onchange = (event) => { me = Number(event.target.value); say(""); look(true); };
+$("rush").onclick = () => { const id = chosen; say("200 people press Book…"); run({ what: "rush", class: id }, ({ answer, ms }) => `${nameOf(id)}: ${answer.booked} got a place and ${answer.waiting} are waiting, all answered in ${(ms / 1000).toFixed(2)} seconds.`); };
+$("expire").onclick = () => run({ what: "expire", class: chosen }, () => "The offer ran out. The next person has it now.");
+$("restart").onclick = () => run({ what: "restart" }, () => "Everything is as at the beginning.");
+setInterval(() => look(false), 1500);
+setInterval(() => document.querySelectorAll("[data-until]").forEach((it) => { it.textContent = clock(it.dataset.until); }), 1000);
+look(true);
+</script></html>

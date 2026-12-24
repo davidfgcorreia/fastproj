@@ -9,20 +9,50 @@
     "decision": "places",
     "claim": "The same with count-then-insert",
     "held": false,
-    "seen": "up to 109 booked for 20 places",
+    "seen": "up to 108 booked for 20 places",
     "expected": "breaks"
   },
   {
-    "decision": "places",
-    "claim": "A free place goes to who waits",
+    "decision": "offers",
+    "claim": "A free place is always held for somebody who waits",
     "held": true,
-    "seen": "30 cancel while 60 book, 25 rounds: 0 rounds with an empty or lost place"
+    "seen": "30 cancel, 60 book and 60 confirm at once, 25 rounds: 0 rounds with an empty or lost place"
   },
   {
-    "decision": "places",
-    "claim": "Who waits longest is next",
+    "decision": "offers",
+    "claim": "Who waits longest gets the offer, and nobody can jump in",
     "held": true,
-    "seen": "member 2 got the place"
+    "seen": "the second is offered, the third is waiting, a newcomer is waiting"
+  },
+  {
+    "decision": "offers",
+    "claim": "An offer that ran out goes to the next one",
+    "held": true,
+    "seen": "confirming late: missed, the third is offered"
+  },
+  {
+    "decision": "offers",
+    "claim": "Confirming makes the place theirs",
+    "held": true,
+    "seen": "50 presses, 1 booking"
+  },
+  {
+    "decision": "arrival",
+    "claim": "Nobody plans more classes than they have bought",
+    "held": true,
+    "seen": "2 bought, 3 booked at once: booked, no classes left, booked. Still 2 left"
+  },
+  {
+    "decision": "arrival",
+    "claim": "Coming uses one class, however often it is pressed",
+    "held": true,
+    "seen": "20 presses, from 2 to 1"
+  },
+  {
+    "decision": "arrival",
+    "claim": "Cancelling works until the class begins",
+    "held": true,
+    "seen": "20 seconds before: cancelled. After it began: started"
   },
   {
     "decision": "places",
