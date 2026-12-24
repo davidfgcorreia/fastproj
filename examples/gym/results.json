@@ -1,0 +1,70 @@
+[
+  {
+    "decision": "places",
+    "claim": "A class is never overbooked, and everybody else waits",
+    "held": true,
+    "seen": "200 people, 20 places, 25 rounds: at most 20 booked, 25 rounds exact"
+  },
+  {
+    "decision": "places",
+    "claim": "The same with count-then-insert",
+    "held": false,
+    "seen": "up to 109 booked for 20 places",
+    "expected": "breaks"
+  },
+  {
+    "decision": "places",
+    "claim": "A free place goes to who waits",
+    "held": true,
+    "seen": "30 cancel while 60 book, 25 rounds: 0 rounds with an empty or lost place"
+  },
+  {
+    "decision": "places",
+    "claim": "Who waits longest is next",
+    "held": true,
+    "seen": "member 2 got the place"
+  },
+  {
+    "decision": "places",
+    "claim": "Pressing the button twice books once",
+    "held": true,
+    "seen": "50 presses, 1 booking"
+  },
+  {
+    "decision": "payments",
+    "claim": "A payment is counted once",
+    "held": true,
+    "seen": "reported 50 times, counted 1 time, 10 credits"
+  },
+  {
+    "decision": "gyms",
+    "claim": "A forgotten filter shows no other gym",
+    "held": true,
+    "seen": "gym 2 saw gyms [2], a request without a gym saw []"
+  },
+  {
+    "decision": "gyms",
+    "claim": "A request for one gym cannot book in another",
+    "held": true,
+    "seen": "the class was not found"
+  },
+  {
+    "decision": "gyms",
+    "claim": "A gym cannot write to another",
+    "held": true,
+    "seen": "the database refused"
+  },
+  {
+    "decision": "jobs",
+    "claim": "Every reminder is sent, and none twice",
+    "held": true,
+    "seen": "8 workers, 20 stopped before sending: 500 of 500 sent, 0 twice"
+  },
+  {
+    "decision": "jobs",
+    "claim": "A worker that stops right after sending does not send again",
+    "held": false,
+    "seen": "the member got 2 messages",
+    "expected": "gap"
+  }
+]

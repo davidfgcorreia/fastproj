@@ -250,3 +250,13 @@ Pages that were empty on the first day now give something for free. *Review* lis
 Every task begins in a folder of its own, and its code was read again although it was the same. It is now recognised by what is in the files, so on dub the second folder takes 0.1 instead of 4.6 seconds. fastproj keeps the last 40 versions on the disk.
 
 Known gaps: The requests that *Speed* counts still include some that wait for a click outside of a dialog.
+
+## From an idea to an app (asked for on 2026-12-24)
+
+The user wants to begin with an idea instead of a repo, and to know why an architecture can be trusted. What was agreed:
+
+- **The user says what people do in the app**, as stories with screens to click through, and sets limits.
+- **Every choice has evidence.** A decision card says why, what was not chosen, what speaks against it, when it is wrong, which real systems teach it, and what a test saw. Only a check that ran can make a card *tested*.
+- **It is a loop.** One story at a time goes through design, build and test, and what is learned reopens a story or a card.
+
+The first try is by hand, for a gym app: `examples/gym` with the cards, the checks (`check.sh`, or `CPUS=0.1 MEMORY=256m check.sh --rush`) and the page made from them (`bun page.ts`). `library/systems.json` has ten real systems, each read at its source, except Prime Video, which was read in a report by InfoQ. Nothing of this is in fastproj itself yet.
