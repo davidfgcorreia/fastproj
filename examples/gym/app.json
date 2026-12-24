@@ -180,8 +180,8 @@
       "stories": [
         "book"
       ],
-      "why": "On a very small server, the app answered 200 people fast enough, so there is nothing to wait for.",
-      "instead": "A waiting room in front of popular classes.",
+      "why": "Reopened by a test. Once the app is warm, a very small server answers 200 people in about 2.5 seconds. Right after a start it took over 4 seconds, which is more than we allow.",
+      "instead": "A waiting room, a server that costs a little more, or getting the app ready before popular classes open. The last is the cheapest to try first.",
       "against": "All the people in our test were on this computer. Real networks are slower.",
       "wrong_if": "The last of 200 people waits longer than three seconds.",
       "seen_in": [
